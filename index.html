@@ -308,7 +308,12 @@
         var id = +list[n].item_id;
         var when = Math.round(+list[n].game_time_s);
         if (!isFinite(id) || !isFinite(when)) continue;
-        if (!upgrade[id]) { if (levels[levels.length - 1] !== when) levels.push(when); continue; }
+        // An ability is not a purchase: keep the id so the row can be named, and drop a repeat at the same second.
+        if (!upgrade[id]) {
+          var last = levels.length ? levels[levels.length - 1] : null;
+          if (!last || last[0] !== when || last[1] !== id) levels.push([when, id]);
+          continue;
+        }
         items.push([id, when, Math.round(+list[n].sold_time_s) || 0, +list[n].upgrade_id || 0]);
       }
       items.sort(function (a, b) { return a[1] - b[1]; });
