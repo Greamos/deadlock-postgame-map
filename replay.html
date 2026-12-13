@@ -369,6 +369,10 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tb .nm i{width:7px;height:7px;flex:0 0 7px;background:var(--amber)}
 .tb.t2 .nm i{background:var(--sapphire)}
 .tb .souls{font-family:var(--f-display);font-size:20px;line-height:1;letter-spacing:.5px;color:var(--ink)}
+/* the half that stays flat says why, in words, under the souls figure */
+.tb .never{font-family:var(--f-block);font-size:7.5px;letter-spacing:1.1px;color:var(--ink44);line-height:1.2;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb .never:empty{display:none}
 .tb .row2{display:flex;align-items:center;gap:6px;white-space:nowrap;line-height:1.25;
   font-family:var(--f-block);font-size:8.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink53)}
 .tb .row2 b{font-weight:400;color:var(--ink20)}
@@ -377,7 +381,11 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tb .heroes .av{width:20px;height:20px;flex:0 0 20px;font-size:7px;box-shadow:0 0 0 1px rgba(232,146,12,.55)}
 .tb.t2 .heroes .av{box-shadow:0 0 0 1px rgba(77,127,224,.55)}
 .tb .heroes .av.dead{opacity:.25}
-.graph{position:relative;height:70px;margin:0;border-bottom:1px solid var(--ink06);overflow:hidden}
+/* 92px, not 70: each half needs room for a real lead and a real deficit to end visibly inside the plate instead of
+   lying on its border. The height comes out of the plot, which fitPlot() measures and re-fits. */
+.graph{position:relative;height:92px;margin:0;border-bottom:1px solid var(--ink06);overflow:hidden}
+.graph .leadlab{position:absolute;left:4px;top:50%;transform:translateY(-50%);font-family:var(--f-block);
+  font-size:7.5px;letter-spacing:1.4px;color:var(--ink44);pointer-events:none;z-index:4}
 .graph svg{position:absolute;inset:0;width:100%;height:100%}
 .strips{position:absolute;inset:0;pointer-events:none}
 /* decoration only: the press, the drag and the hover are all computed from the pointer's x against the band's own
@@ -472,34 +480,24 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .line2{grid-column:2 / -1;display:flex;align-items:center;gap:8px;min-width:0}
 .pc .nums{font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pc .build{display:flex;gap:2px;align-items:center;min-width:0;overflow:hidden}
-.pc .build img,.pc .build .ph{width:15px;height:15px;display:block;flex:0 0 15px;object-fit:contain;
+/* two labelled rows, because the match's purchases are two different things: the build and the ability upgrades */
+.pc .kit{grid-column:1 / -1;display:flex;flex-direction:column;gap:2px;min-width:0;margin-top:1px}
+.pc .kit:empty{display:none}
+.pc .krow{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}
+.pc .krow b{flex:0 0 54px;width:54px;font-weight:400;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.3px;
+  text-transform:uppercase;color:var(--ink20)}
+.pc .krow .bk{display:flex;gap:2px;align-items:center;min-width:0;overflow:hidden}
+.pc .krow.b .bk img,.pc .krow.b .bk .ph{width:15px;height:15px;display:block;flex:0 0 15px;object-fit:contain;
   background:var(--ink03);border:1px solid var(--ink06)}
-.pc .build .sold{opacity:.32}
+.pc .krow.ab .bk img,.pc .krow.ab .bk .ph{width:13px;height:13px;display:block;flex:0 0 13px;object-fit:contain;
+  background:var(--ink03);border:1px solid var(--ink06);opacity:.72}
+.pc .krow .sold{opacity:.32}
+.pc .krow.ab .sold{opacity:.24}
 .pc .marks{display:flex;gap:4px;margin-left:auto}
 .pc .mk{font-family:var(--f-block);font-size:7px;letter-spacing:1px;text-transform:uppercase;color:var(--gold);
   border:1px solid var(--ink11);padding:0 3px;white-space:nowrap}
 
-.bmoney{display:flex;flex-direction:column;flex:1 1 auto;min-height:130px;border:1px solid var(--ink11);
-  background:linear-gradient(180deg,#0b0d09,#080a07);padding:6px 10px 1px}
-.bmoney .key{display:flex;gap:14px;padding:0 0 4px;font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;
-  text-transform:uppercase;color:var(--ink27)}
-.bmoney .key i{display:inline-block;width:8px;height:2px;margin-right:5px;vertical-align:middle}
-.bmoney .key .a i{background:var(--amber)}
-.bmoney .key .b i{background:var(--sapphire)}
-.bmoney .key .v{margin-left:auto;color:var(--ink44)}
-.bmoney .plot2{position:relative;height:78px;flex:1 1 auto}
-.bmoney svg{position:absolute;inset:0;width:100%;height:100%}
-.bmoney polyline{fill:none;stroke-width:2}
-.bmoney polyline.t1{stroke:var(--amber)}
-.bmoney polyline.t2{stroke:var(--sapphire)}
-.bmoney .grid{stroke:var(--ink06);stroke-width:1}
-.bmoney polyline.rest{opacity:.28}
-.bmoney .cur{stroke:var(--ink27);stroke-width:1}
-.baxis{position:relative;height:14px}
-.baxis .lab{position:absolute;top:0;transform:translateX(-50%);font-family:var(--f-sans);font-size:10px;color:#CCCCCC}
-
-/* ---------------- notes drawer ---------------- */
+/* ---------------- notes drawer/* ---------------- notes drawer ---------------- */
 .drawer{position:fixed;inset:0;z-index:60;display:none;overflow-y:auto;padding:22px;
   background:rgba(4,6,4,.93);backdrop-filter:blur(3px)}
 .drawer.on{display:block}
@@ -774,28 +772,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 <div class="board" id="board">
   <div class="rb" id="rb"></div>
   <div class="bcols" id="bcols"></div>
-  <div class="bmoney">
-    <div class="key" id="mkey">
-      <span class="a"><i></i><span id="mk1">Hidden King</span></span>
-      <span class="b"><i></i><span id="mk2">Archmother</span></span>
-      <span class="v" id="mkn">souls, absolute</span>
-    </div>
-    <div class="plot2">
-      <svg viewBox="0 0 1000 100" preserveAspectRatio="none">
-        <line class="grid" x1="0" y1="25" x2="1000" y2="25"/>
-        <line class="grid" x1="0" y1="50" x2="1000" y2="50"/>
-        <line class="grid" x1="0" y1="75" x2="1000" y2="75"/>
-        <polyline id="money1" class="t1" points=""/>
-        <polyline id="money2" class="t2" points=""/>
-        <!-- the part of each line that has not happened at the clock yet: same path, low alpha, so the graph and the
-             cards cannot disagree about where "now" is -->
-        <polyline id="money1r" class="t1 rest" points=""/>
-        <polyline id="money2r" class="t2 rest" points=""/>
-        <line id="mcursor" class="cur" x1="0" y1="0" x2="0" y2="100"/>
-      </svg>
-    </div>
-    <div class="baxis" id="baxis"></div>
-  </div>
+
+</div>
+  <!-- ============ TIMELINE
 </div>
   <!-- ============ TIMELINE ============ -->
   <div class="tl nomatch" id="tl">
@@ -814,7 +793,6 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         <option value="4">4x</option>
         <option value="8">8x</option>
       </select>
-      <button class="btn" id="btnHeat">Heat</button>
     </div>
 
     <!-- One band, three columns: the team that owns the top half of the band on the left, the team that owns the
@@ -824,6 +802,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       <div class="tb" id="tb1">
         <div class="nm"><i></i><span>The Hidden King</span></div>
         <div class="souls" id="tb1Souls">&mdash;</div>
+        <div class="never" id="tb1Never"></div>
         <div class="row2"><b>k / d</b><span id="tb1KD">&mdash;</span></div>
         <div class="row2"><b>standing</b><span id="tb1St">&mdash;</span></div>
         <div class="heroes" id="tb1Heroes"></div>
@@ -848,12 +827,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           <div class="cursor" id="cursor"></div>
           <div class="cursordot" id="cursordot"></div>
           <div class="chip" id="chip"></div>
+          <span class="leadlab">lead</span>
         </div>
         <div class="axis" id="axis"></div>
       </div>
       <div class="tb t2" id="tb2">
         <div class="nm"><i></i><span>The Archmother</span></div>
         <div class="souls" id="tb2Souls">&mdash;</div>
+        <div class="never" id="tb2Never"></div>
         <div class="row2"><b>k / d</b><span id="tb2KD">&mdash;</span></div>
         <div class="row2"><b>standing</b><span id="tb2St">&mdash;</span></div>
         <div class="heroes" id="tb2Heroes"></div>
@@ -1003,7 +984,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       // a match's builds and its ability_stats name items by NUMBER, not by class_name: this is the only way to put a
       // name or an icon on one
       if (it.id !== undefined && it.id !== null){
-        ITEM_BY_ID[it.id] = { name: it.name || "", icon: it.image_webp || it.image || "" };
+        // the type comes along because a card splits its purchases: an "ability" is an ability upgrade bought at a
+        // time, an "upgrade" (and a "weapon", if a patch ever puts one in a build) is an item in the build
+        ITEM_BY_ID[it.id] = { name: it.name || "", icon: it.image_webp || it.image || "", type: it.type || "" };
       }
     });
   }
@@ -3249,19 +3232,30 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      The marks on the centre line are the record's own times: one triangle per kill (up for team 1, down for team
      2), a gold diamond for each objective that fell, drawn toward the side of the team that LOST it, and a hollow
      gold circle for the mid boss, which belongs to neither team. */
-  var LEAD_MAX = 1;
+  var LEAD_MAX = 1, LEAD_P90 = 0;
   /* A linear band is honest and useless: this match ends 34 288 souls apart, so a 1 000-soul lead — which is what
      the first twenty minutes look like — is a 2px sliver against the centre line. The scale is therefore square
      root, which keeps the sign, the ordering and the zero point and only compresses the top. The exact soul
      numbers are in the two blocks, the chip and the titles; the band is the shape of the match, not its ledger. */
+  /* 42 of the 50 units, so even a clamped value keeps 8% of the band's height between itself and the plate's border —
+     at 92px that is 7px of air, which is the difference between "a big swing, clipped" and "a bottom rule". */
   function bandY(v){
     var f = LEAD_MAX > 0 ? Math.min(1, Math.abs(v) / LEAD_MAX) : 0;
-    return 50 - (v < 0 ? -1 : 1) * Math.sqrt(f) * 44;
+    return 50 - (v < 0 ? -1 : 1) * Math.sqrt(f) * 42;
   }
 
+  /* The scale is the 90th percentile of |lead|, not the maximum. One late rout otherwise owns it: on match 153386736
+     the maximum is 34 288, so an early 300-soul lead would map to sqrt(0.01)*42 = 4px and the whole first half of the
+     match would read as a flat line. At the 90th percentile the middle of the match fills the band, and only the two
+     biggest swings clamp to the edge. A match with no lead at all falls back to 1, and the title says so. */
+  function leadPercentile(){
+    if (!SERIES.lead.length) return 0;
+    var vals = SERIES.lead.map(function(v){ return Math.abs(v); }).sort(function(a, b){ return a - b; });
+    return vals[Math.ceil(vals.length * 0.9) - 1] || 0;
+  }
   function buildBandCurve(){
-    LEAD_MAX = 1;
-    SERIES.lead.forEach(function(v){ if (Math.abs(v) > LEAD_MAX) LEAD_MAX = Math.abs(v); });
+    LEAD_P90 = leadPercentile();
+    LEAD_MAX = LEAD_P90 > 0 ? LEAD_P90 : 1;
     var line = [], up = [], dn = [], c;
     for (c = 0; c < COLUMNS; c++){
       var x = ((c / (COLUMNS - 1)) * 1000).toFixed(1);
@@ -3287,14 +3281,44 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       if (SERIES.lead[i] < SERIES.lead[lo]) lo = i;
     }
     var best = SERIES.lead[hi] || 0, worst = SERIES.lead[lo] || 0;
+    var scale = LEAD_P90 > 0
+      ? "The vertical scale is square root on the 90th percentile of the lead (" + thousands(LEAD_P90) + "), so the " +
+        "middle of the match fills the band and the two biggest swings clip."
+      : "There is no lead to scale: every column of this match is level, so the band is a straight line.";
     var out = "Soul lead from stats[].net_worth, sampled every ~3 minutes. Amber fills above the centre line for " +
       teamLabel(1) + ", sapphire below it for " + teamLabel(2) + ". Largest lead " + teamLabel(1) + " +" +
       thousands(best > 0 ? best : 0) + " at " + fmt(COL_T[hi] || 0) + ", " + teamLabel(2) + " \u2212" +
       thousands(worst < 0 ? -worst : 0) + " at " + fmt(COL_T[lo] || 0) + ". " +
-      "The vertical scale is square root, so an early 300-soul lead is still visible beside a late rout.";
+      scale;
     if (!(worst < 0)) out += " " + teamLabel(2) + " never led in this match, so the half below the centre is empty by fact, not by a bug.";
     if (!(best > 0)) out += " " + teamLabel(1) + " never led in this match, so the half above the centre is empty.";
     document.getElementById("graph").setAttribute("title", out);
+    paintLeadNotes();
+  }
+
+  /* A half that stays flat is not a broken chart, but the picture cannot say which it is. The block of a side that never
+     led says so in words, with its closest approach and when, computed from the same 40 columns the curve is drawn from
+     so the sentence and the shape cannot disagree. A side that did lead gets no extra line. */
+  function paintLeadNotes(){
+    /* Column 0 is kickoff, where both teams are level by construction (souls start at zero), so it is excluded: left
+       in, every "best" would be 0 at 00:00, which is noise rather than a fact about the match. */
+    var hi = 1, lo = 1, i;
+    for (i = 2; i < SERIES.lead.length; i++){
+      if (SERIES.lead[i] > SERIES.lead[hi]) hi = i;
+      if (SERIES.lead[i] < SERIES.lead[lo]) lo = i;
+    }
+    function line(el, best, idx, team){
+      if (!el) return;
+      if (!SERIES.lead.length || best > 0){ el.textContent = ""; el.title = ""; return; }
+      el.textContent = best < 0
+        ? "never led \u00b7 best \u2212" + thousands(Math.abs(best)) + " at " + fmt(COL_T[idx] || 0)
+        : "never led";
+      el.title = "no column of this match puts " + teamLabel(team) + " ahead of " + teamLabel(team === 1 ? 2 : 1) +
+        "; the " + (team === 1 ? "amber" : "sapphire") + " half of the band stays empty by fact, not by a bug. " +
+        "Computed from the 40 columns the curve is drawn from.";
+    }
+    line(document.getElementById("tb1Never"), SERIES.lead.length ? SERIES.lead[hi] : 0, hi, 1);
+    line(document.getElementById("tb2Never"), SERIES.lead.length ? -SERIES.lead[lo] : 0, lo, 2);
   }
 
   function buildBandMarks(){
@@ -3784,13 +3808,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   window.addEventListener("pointerup", bandRelease);
   window.addEventListener("mouseup", bandRelease);
 
+  /* Heat is a map layer, and the Display menu is where layers live: this function is the only way it is turned on or
+     off, so the switch in Overlays and the layer itself can never disagree. The timeline header's own Heat button was
+     the second control for the same thing, which is the redundancy the owner kept noticing; it is gone. */
   function setHeat(on){
     heatOn = on;
-    document.getElementById("btnHeat").classList.toggle("on", on);
     document.getElementById("menuHeat").classList.toggle("on", on);
     heatSig = ""; paintHeat();
   }
-  document.getElementById("btnHeat").addEventListener("click", function(){ setHeat(!heatOn); });
   document.getElementById("menuHeat").addEventListener("click", function(){ setHeat(!heatOn); });
 
   /* menu */
@@ -4688,23 +4713,35 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return s && isFinite(+s.level) ? +s.level : 0;
   }
   function setText(el, txt){ if (el && el.textContent !== txt) el.textContent = txt; }
-  /* The whole build, in the build's own title: every item, when it was bought, when it was sold. */
-  function buildTitle(p){
-    return (p.items || []).map(function(it){
+  /* THE BUILD AND THE ABILITIES ARE TWO ROWS, the way the game's own screen draws them. Measured on match 153386736,
+     players[].items holds 229 entries of type "upgrade" and 188 of type "ability" — ability upgrades are purchases too,
+     with their own game_time_s — so one purchase-ordered row reads as "nothing but abilities". Split by type:
+       BUILD      type "upgrade" (and "weapon" if it ever appears) — the item build, primary row, 15px icons;
+       ABILITIES  type "ability" — a second, smaller row (13px), dimmed more, same titles.
+     An id the table cannot type is drawn with the build, which is where it was before the split. */
+  function kitKind(it){
+    var known = ITEM_BY_ID[it.item_id] || null;
+    var kind = known && known.type ? known.type : "";
+    return kind === "ability" ? "ab" : "b";
+  }
+  /* The whole of one row, in that row's title: every item, when it was bought, when it was sold. */
+  function kitTitle(p, kind){
+    return (p.items || []).filter(function(it){ return kitKind(it) === kind; }).map(function(it){
       var known = ITEM_BY_ID[it.item_id] || null;
       var sold = (Number(it.sold_time_s) || 0) > 0;
       return (known ? known.name : "item " + it.item_id) + " @ " + fmt(Number(it.game_time_s) || 0) +
         (sold ? " (sold " + fmt(Number(it.sold_time_s)) + ")" : "");
     }).join(" \u00b7 ");
   }
-  /* The build AS OWNED at clockT: an item bought later is not on the card yet, and one sold by then stays on it,
+  /* One row AS OWNED at clockT: something bought later is not on the card yet, and something sold by then stays on it,
      dimmed, because it was part of the build and the record says when it left. At the end of the clock this is the
-     final build the card has always shown, item for item. */
-  function buildIcons(p, t){
+     final row the card has always shown. */
+  function kitIcons(p, t, kind){
     var items = p.items || [], out = [];
     for (var i = 0; i < items.length && out.length < 14; i++){
       var it = items[i], bought = Number(it.game_time_s) || 0;
       if (bought > t) continue;
+      if (kitKind(it) !== kind) continue;
       var soldAt = Number(it.sold_time_s) || 0;
       var sold = soldAt > 0 && soldAt <= t;
       var known = ITEM_BY_ID[it.item_id] || null;
@@ -4715,6 +4752,15 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         : '<span class="ph' + (sold ? " sold" : "") + '" title="' + esc(title) + '"></span>');
     }
     return out.join("");
+  }
+  function kitRow(p, t, kind, label){
+    var icons = kitIcons(p, t, kind);
+    if (!icons) return "";                       // one kind only: no empty labelled row
+    return '<span class="krow ' + kind + '"><b>' + label + '</b>' +
+      '<span class="bk" title="' + esc(kitTitle(p, kind)) + '">' + icons + "</span></span>";
+  }
+  function kitHtml(p, t){
+    return kitRow(p, t, "b", "build") + kitRow(p, t, "ab", "abilities");
   }
   /* Rebuilding fourteen item images sixty times a second is not free, so the build is only re-made when the owned
      set actually changes: this is the signature of that set. */
@@ -4757,7 +4803,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
   function cardHtml(p){
     var t = clockT, s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
-    var bits = sampleBits(s), icons = buildIcons(p, t), bt = buildTitle(p), nm = nameOf(p);
+    var bits = sampleBits(s), kit = kitHtml(p, t), nm = nameOf(p);
     var face = p.icon
       ? '<img class="face" src="' + esc(p.icon) + '" alt="">'
       : '<span class="face ph"></span>';
@@ -4768,8 +4814,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       '<span class="kda">' + esc(kdaText(kda)) + "</span>" +
       '<span class="net">' + (worth === null ? "&mdash;" : thousands(worth)) + "</span>" +
       '<span class="line2"><span class="nums">' + (bits.join(" \u00b7 ") || "&mdash;") + "</span>" +
-      (icons ? '<span class="build" title="' + esc(bt) + '">' + icons + "</span>" : "") +
-      marksOf(p) + "</span></button>";
+      marksOf(p) + "</span>" +
+      '<span class="kit">' + kit + "</span></button>";
   }
   function renderResult(host){
     var win = winnerTeam(), out = [];
@@ -4813,7 +4859,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var p = players[Number(el.getAttribute("data-i"))];
       if (!p) return;
       p._el = { root: el, who: el.querySelector(".who i"), kda: el.querySelector(".kda"),
-        net: el.querySelector(".net"), nums: el.querySelector(".nums"), build: el.querySelector(".build"),
+        net: el.querySelector(".net"), nums: el.querySelector(".nums"), kit: el.querySelector(".kit"),
         sig: buildSig(p, clockT) };
     });
   }
@@ -4831,7 +4877,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       setText(el.who, lvl ? "LV " + lvl : "");
       if (el.root) el.root.title = cardTitle(p, t) + " \u00b7 opens this player on the map";
       var sig = buildSig(p, t);
-      if (el.build && sig !== el.sig){ el.sig = sig; el.build.innerHTML = buildIcons(p, t); }
+      if (el.kit && sig !== el.sig){ el.sig = sig; el.kit.innerHTML = kitHtml(p, t); }
     });
     // the strip's own tally, unless the record carries a real team_score (then that number is final, not a tally)
     if (!(MI && MI.team_score && MI.team_score.length)){
@@ -4839,106 +4885,6 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         var sc = document.querySelector('#rb .sc[data-team="' + team + '"]');
         if (sc) sc.innerHTML = thousands(teamKillsAt(team, t)) + " <small>kills</small>";
       });
-    }
-    paintMoney();
-  }
-  function worthSeries(){
-    var times = [];
-    players.forEach(function(p){
-      (p.stats || []).forEach(function(r){
-        var t = Number(r.time_stamp_s);
-        if (isFinite(t) && times.indexOf(t) < 0) times.push(t);
-      });
-    });
-    times.sort(function(a, b){ return a - b; });
-    var one = [], two = [];
-    times.forEach(function(t){
-      var w1 = 0, w2 = 0;
-      players.forEach(function(p){
-        var w = worthAt(p, t);
-        if (w === null) return;
-        if (p.team === 1) w1 += w; else w2 += w;
-      });
-      one.push([t, w1]);
-      two.push([t, w2]);
-    });
-    return { times: times, one: one, two: two };
-  }
-  function paintMoney(){
-    var one = document.getElementById("money1"), two = document.getElementById("money2"),
-        oneR = document.getElementById("money1r"), twoR = document.getElementById("money2r"),
-        cur = document.getElementById("mcursor"), axis = document.getElementById("baxis");
-    if (!one || !two) return;
-    if (!MATCH.loaded || !players.length || !DURATION){
-      if (one) one.setAttribute("points", "");
-      if (two) two.setAttribute("points", "");
-      if (oneR) oneR.setAttribute("points", "");
-      if (twoR) twoR.setAttribute("points", "");
-      if (cur) cur.setAttribute("visibility", "hidden");
-      if (axis) axis.innerHTML = "";
-      return;
-    }
-    var series = worthSeries(), max = 1;
-    series.one.concat(series.two).forEach(function(pt){ if (pt[1] > max) max = pt[1]; });
-    function toXY(list){
-      return list.map(function(pt){
-        return [(pt[0] / DURATION) * 1000, 96 - (pt[1] / max) * 90];
-      });
-    }
-    function str(pts){
-      return pts.map(function(q){ return q[0].toFixed(1) + "," + q[1].toFixed(1); }).join(" ");
-    }
-    var t1 = players.filter(function(p){ return p.team === 1; });
-    var t2 = players.filter(function(p){ return p.team === 2; });
-    /* Both lines are drawn to the clock at full strength and after it faintly. At the end of the clock there is no
-       faint part and the points are exactly the ones the final render has always produced. */
-    function split(list, teamPlayers){
-      var full = toXY(list);
-      if (!list.length) return { head: [], tail: [] };
-      if (clockT >= list[list.length - 1][0]) return { head: full, tail: [] };
-      if (clockT <= list[0][0]) return { head: [], tail: full };
-      var head = [], n = 0, i;
-      for (i = 0; i < list.length; i++) if (list[i][0] <= clockT){ head.push(full[i]); n++; }
-      var w = worthSum(teamPlayers, clockT);
-      var cut = [(clockT / DURATION) * 1000, 96 - ((w.known ? w.w : 0) / max) * 90];
-      head.push(cut);
-      return { head: head, tail: [cut].concat(full.slice(n)) };
-    }
-    var s1 = split(series.one, t1), s2 = split(series.two, t2);
-    one.setAttribute("points", str(s1.head));
-    two.setAttribute("points", str(s2.head));
-    if (oneR) oneR.setAttribute("points", str(s1.tail));
-    if (twoR) twoR.setAttribute("points", str(s2.tail));
-    if (cur){
-      var cx = ((clockT / DURATION) * 1000).toFixed(1);
-      cur.setAttribute("x1", cx); cur.setAttribute("x2", cx);
-      cur.setAttribute("visibility", "visible");
-    }
-    // the legend is the value AT the clock, and the record's final is the line's title
-    var k1 = document.getElementById("mk1"), k2 = document.getElementById("mk2"), kn = document.getElementById("mkn");
-    var w1 = worthSum(t1, clockT), w2 = worthSum(t2, clockT);
-    var f1 = series.one.length ? series.one[series.one.length - 1][1] : null;
-    var f2 = series.two.length ? series.two[series.two.length - 1][1] : null;
-    if (k1){
-      k1.textContent = teamLabel(1) + " " + (w1.known ? thousands(w1.w) : "\u2014");
-      k1.title = "souls at " + fmt(clockT) + "; final " + (f1 === null ? "\u2014" : thousands(f1)) + " at " + fmt(DURATION);
-    }
-    if (k2){
-      k2.textContent = teamLabel(2) + " " + (w2.known ? thousands(w2.w) : "\u2014");
-      k2.title = "souls at " + fmt(clockT) + "; final " + (f2 === null ? "\u2014" : thousands(f2)) + " at " + fmt(DURATION);
-    }
-    if (kn) kn.textContent = "souls, absolute \u00b7 " + fmt(DURATION);
-    if (axis){
-      axis.innerHTML = "";
-      for (var m = 0; m * 60 <= DURATION; m += 5){
-        var frac = (m * 60) / DURATION;
-        if (frac > 0.985) continue;
-        var lab = document.createElement("div");
-        lab.className = "lab";
-        lab.style.left = (frac * 100) + "%";
-        lab.textContent = m + " min";
-        axis.appendChild(lab);
-      }
     }
   }
   function renderBoard(){
@@ -4950,13 +4896,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         '<div class="side t2 r"><span class="nm"><i></i>' + esc(teamLabel(2)) + '</span>' +
         '<span class="sc">&mdash;</span></div>';
       cols.innerHTML = "";
-      paintMoney();
       return;
     }
     try {
       renderResult(rb);
       renderTeams(cols);
-      paintMoney();
     } catch (e) {
       // one bad field must not leave a blank screen with no reason: say so in the strip, in the page's own voice
       rb.innerHTML = '<div class="side t1"><span class="nm"><i></i>the board could not be drawn</span>' +
@@ -4980,13 +4924,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     demoClusters = null; demoClustersId = "";
     sel = null; hoverCol = -1; clockT = 0;
-    ["rb", "bcols", "baxis"].forEach(function(id){
+    ["rb", "bcols"].forEach(function(id){
       var el = document.getElementById(id);
       if (el) el.innerHTML = "";
-    });
-    ["money1", "money2"].forEach(function(id){
-      var el = document.getElementById(id);
-      if (el) el.setAttribute("points", "");
     });
     // the caches that decide whether a paint happens at all: a stale one is a blank frame, not a slow one
     heatSig = ""; structSig = ""; demoSig = ""; blocksSig = "";
@@ -5004,7 +4944,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       if (el) el.setAttribute("d", "");
     });
     [["tb1Souls", "\u2014"], ["tb2Souls", "\u2014"], ["tb1KD", "\u2014"], ["tb2KD", "\u2014"],
-     ["tb1St", "\u2014"], ["tb2St", "\u2014"]].forEach(function(pair){
+     ["tb1St", "\u2014"], ["tb2St", "\u2014"], ["tb1Never", ""], ["tb2Never", ""]].forEach(function(pair){
       var el = document.getElementById(pair[0]);
       if (el) el.textContent = pair[1];
     });
