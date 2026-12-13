@@ -1407,12 +1407,20 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   /* ---------------- boot ---------------- */
   // #m=<matchId> is the whole contract with the mod, and #t=900 or #t=15:00 opens the view paused at that
   // second. Nothing else crosses the boundary: no payload, no chunking, no base64.
+  // WHERE THE MATCH COMES FROM. Both, because they behave differently: a changed QUERY is a new document (a full
+  // load, which is what the game needs when you switch matches), while a changed FRAGMENT is a same-document
+  // navigation that reloads nothing. Read the query first and let the hash override, so #m= still works for a quick
+  // look in a browser and ?m= is what the mod passes.
   var HASH = (function(){
-    var out = {}, raw = String(location.hash || "").replace(/^#/, "");
-    raw.split("&").forEach(function(kv){
-      var m = /^([a-z]+)=(.+)$/.exec(kv);
-      if (m) out[m[1]] = decodeURIComponent(m[2]);
-    });
+    var out = {};
+    function add(raw){
+      String(raw || "").replace(/^[?#]/, "").split("&").forEach(function(kv){
+        var m = /^([a-z]+)=(.+)$/.exec(kv);
+        if (m) out[m[1]] = decodeURIComponent(m[2]);
+      });
+    }
+    add(location.search);
+    add(location.hash);
     return out;
   })();
 
