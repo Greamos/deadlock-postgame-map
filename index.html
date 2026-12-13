@@ -231,6 +231,8 @@ are never sent anywhere.</p>
     var best = null;
     var bestGap = Infinity;
     for (var d = 0; d < deaths.length; d++) {
+      // Only a death that HAS a position can place a dead keyframe (the caller falls back to the last living sample).
+      if (deaths[d][1] === null || deaths[d][2] === null) continue;
       var gap = Math.abs(deaths[d][0] - seconds);
       if (gap < bestGap) { best = deaths[d]; bestGap = gap; }
     }
@@ -283,8 +285,13 @@ are never sent anywhere.</p>
       for (var d = 0; d < details.length; d++) {
         var t = Math.round(+details[d].game_time_s);
         if (!isFinite(t)) continue;
-        var pos = details[d].death_pos || {};
-        deaths.push([t, round(+pos.x || 0, 2), round(+pos.y || 0, 2),
+        // A DEATH IS A PLACE ONLY IF THE API GAVE ONE. `+pos.x || 0` wrote the WORLD ORIGIN for a missing death_pos, and the
+        // origin projects to the centre of the map: every positionless death became the same hotspot in the middle. The row
+        // keeps its time; the position travels as null and the view skips it (pg_map.js deathPlace).
+        var pos = details[d].death_pos || null;
+        var px = pos && isFinite(+pos.x) ? round(+pos.x, 2) : null;
+        var py = pos && isFinite(+pos.y) ? round(+pos.y, 2) : null;
+        deaths.push([t, px === null || py === null ? null : px, px === null || py === null ? null : py,
           isFinite(+details[d].killer_player_slot) ? +details[d].killer_player_slot : -1,
           Math.round(+details[d].death_duration_s || 0)]);
       }
