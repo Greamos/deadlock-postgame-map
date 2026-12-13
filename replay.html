@@ -1700,16 +1700,24 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      so its number is preferred to one inferred from the provider's own body. Nothing is returned unless it was read. */
   function statusWait(st){
     if (!st) return 0;
-    var gate = st.quota || null;
+    var gate = st.quota || null, wait = 0, i;
     var v = [st.retry_after, st.next_request_in, st.wait_s, gate && gate.retry_after, gate && gate.next_request_in];
-    for (var i = 0; i < v.length; i++) if (isFinite(+v[i]) && +v[i] > 0) return Math.round(+v[i]);
+    for (i = 0; i < v.length; i++) if (isFinite(+v[i]) && +v[i] > 0){ wait = Math.round(+v[i]); break; }
+    /* The companion's own schedule for the next pull. Epoch seconds or milliseconds, and later than the quota answer
+       wins: whichever is further away is when something can actually happen. */
+    if (st.next_pull_at !== undefined && st.next_pull_at !== null && isFinite(+st.next_pull_at)){
+      var at = +st.next_pull_at;
+      if (at > 1e12) at = at / 1000;
+      var pull = Math.round(at - Date.now() / 1000);
+      if (pull > wait) wait = pull;
+    }
     if (gate && gate.until !== undefined && isFinite(+gate.until)){
       var until = +gate.until;
       if (until > 1e12) until = until / 1000;
       var left = Math.round(until - Date.now() / 1000);
-      if (left > 0) return left;
+      if (left > wait) wait = left;
     }
-    return 0;
+    return wait > 0 ? wait : 0;
   }
 
   function periodWord(seconds){
@@ -4069,7 +4077,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (!DEMO.ok){
       note.textContent = head + " " + (LOCAL.ok ? "The companion answered but had no demo for this match (" +
         DEMO.why + "), so the four switches stay off." : "No companion answered on " + LOCAL_BASE +
-        ", so the four switches stay off.") + (gateNote ? " " + gateNote : "") +
+        ", so the four switches stay off.") +
+        // the map is not waiting on this: say what is drawn and what is merely late
+        (MATCH.loaded ? " The map, the board and the events are drawn from the match record already on disk; these four " +
+          "layers need the match's replay and will appear when the companion has it and you switch one on." : "") +
+        (gateNote ? " " + gateNote : "") +
         " \u201cFetch from provider\u201d asks api.deadlock-api.com for the same artifacts: one job for all five " +
         "families, one at a time, at most ten an hour, and only when pressed.";
       return;
@@ -4284,7 +4296,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      out, and the two the helper added say what they are: `absent` (nothing cached at all) and `stale` (cached, but
      under an older contract). An id from a newer helper falls through as itself rather than being called unknown. */
   var STATE_WORD = { ready: "ready", partial: "partial", demo: "demo", "no-demo": "no demo", "api-error": "api error",
-    absent: "absent", stale: "stale" };
+    absent: "absent", stale: "stale", noted: "noted, nothing published yet" };
   function stateWord(state){
     var key = String(state || "");
     return STATE_WORD[key] || key || "no status";
@@ -4765,7 +4777,20 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      /match/{id}/status is the only thing that knows: `metadata`, `demo` and `partial` mean "not yet, ask again", and it
      is also the only source asked — the provider is never polled, and never re-asked. Nothing here invents a progress
      figure: the helper reports none, so the bar is indeterminate and the numbers that do appear are the helper's own. */
-  var PENDING_STEP = { metadata: "reading its metadata", demo: "running the demo", partial: "finishing the parts it has" };
+  /* `noted` is the helper's word for "I know the id, nothing is published yet". `demo`/`partial` are only waiting
+     states when there is no record on disk — see recordAvailable() — because everything except the four demo layers
+     draws from metadata alone. */
+  var PENDING_STEP = { noted: "waiting for the provider to publish it", metadata: "reading its metadata",
+    demo: "running the demo", partial: "finishing the parts it has" };
+
+  /* THE INVARIANT: if the match record exists for this id, the map draws. Only the demo layers need the parsed demo,
+     so a failure card is for "no record", never for "no demo". A HEAD on the companion's copy answers this without a
+     body, without a byte of quota and without guessing from a state word. */
+  function recordAvailable(id){
+    return fetchIn(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/metadata.json",
+      { method: "HEAD", mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS, "the local companion")
+      .then(function(r){ return !!r.ok; }).catch(function(){ return false; });
+  }
   var WAIT = { id: "", timer: 0, polls: 0, tick: 0, until: 0, st: null };
 
   /* The countdown: the companion's own number, kept in step locally so it moves between polls instead of standing still
@@ -4800,12 +4825,22 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
   function waitBody(st){
     var state = String((st && st.state) || "");
-    var bits = ["The local companion has this match and is " + (PENDING_STEP[state] || "working on it") + "."];
-    var wait = statusWait(st);
-    if (wait > 0) bits.push("Its own estimate is about " + waitWord(wait) + ".");
-    var quota = (st && st.quota) || null;
-    if (quota && isFinite(+quota.limit) && isFinite(+quota.period) && +quota.limit > 0 && +quota.period > 0){
-      bits.push("The provider's window is " + Math.round(+quota.limit) + " requests " + periodWord(+quota.period) + ".");
+    var wait = statusWait(st), bits = [];
+    if (state === "noted"){
+      // the id is known and nothing is published: say what happens, and when the companion will ask again
+      bits.push("The local companion knows this match's id, and nothing is published for it yet.");
+      bits.push("The provider publishes a match 5 to 15 minutes after it ends.");
+      if (wait > 0) bits.push("The next try is in about " + waitWord(wait) + ".");
+      if (isFinite(+st.retry_after) && +st.retry_after > 0 && wait <= 0) bits.push("The provider asked us to wait.");
+      var pulls = Number(st.pulls);
+      if (isFinite(pulls) && pulls > 0) bits.push("It has asked " + pulls + (pulls === 1 ? " time so far." : " times so far."));
+    } else {
+      bits.push("The local companion has this match and is " + (PENDING_STEP[state] || "working on it") + ".");
+      if (wait > 0) bits.push("Its own estimate is about " + waitWord(wait) + ".");
+      var quota = (st && st.quota) || null;
+      if (quota && isFinite(+quota.limit) && isFinite(+quota.period) && +quota.limit > 0 && +quota.period > 0){
+        bits.push("The provider's window is " + Math.round(+quota.limit) + " requests " + periodWord(+quota.period) + ".");
+      }
     }
     bits.push("This page asks the companion only, every 2 seconds, and opens the match by itself when it is ready.");
     return bits.join(" ");
@@ -4845,6 +4880,18 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       statusOf(id).then(function(st){
         if (mine !== LOAD_GEN || WAIT.id !== id) return;
         var state = String((st && st.state) || "");
+        // the record can land before the demo does: from that moment this match is loadable
+        if (state === "demo" || state === "partial"){
+          return recordAvailable(id).then(function(have){
+            if (mine !== LOAD_GEN || WAIT.id !== id) return;
+            if (have){ stopWaiting(true); startLoad(id, mine); return; }
+            var s2 = document.getElementById("wStep"), b2 = document.getElementById("wBody");
+            if (s2) s2.textContent = state;
+            if (b2) b2.textContent = waitBody(st);
+            waitSet(st);
+            pollWaiting(id, mine);
+          });
+        }
         if (PENDING_STEP[state]){
           var step = document.getElementById("wStep"), body = document.getElementById("wBody");
           if (step) step.textContent = state;
@@ -5261,6 +5308,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       return statusOf(id).then(function(st){
         if (mine !== LOAD_GEN) return;
         var state = String((st && st.state) || "");
+        // the demo is not a reason to withhold a map: if the record is on disk, load, and let the layers arrive later
+        if (state === "demo" || state === "partial"){
+          return recordAvailable(id).then(function(have){
+            if (mine !== LOAD_GEN) return;
+            if (have){ startLoad(id, mine); return; }
+            showWaiting(id, st); pollWaiting(id, mine);
+          });
+        }
         if (PENDING_STEP[state]){ showWaiting(id, st); pollWaiting(id, mine); return; }
         startLoad(id, mine);
       });
