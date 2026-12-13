@@ -97,6 +97,10 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .mrow.locked .lb{color:var(--ink44)}
 .mrow.locked{background:var(--ink03)}
 /* calibration rows: two step controls and a readout in one line, and a row you can select with the mouse */
+.mrow .keyin{width:88px;font-family:var(--f-sans);font-size:11px;color:var(--ink);background:var(--ink03);
+  border:1px solid var(--ink11);padding:3px 5px;outline:none;min-width:0}
+.mrow .keyin:focus{border-color:var(--ink27)}
+.mrow .keyin::placeholder{color:var(--ink20)}
 /* a small action inside a menu row: the fetch button and its cancel, no new colour, same hairline grammar */
 .mrow .mini{font-family:var(--f-block);font-size:8px;letter-spacing:1.1px;text-transform:uppercase;
   padding:3px 7px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer;white-space:nowrap}
@@ -464,6 +468,19 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           <div class="mnote" id="demoJobNote" style="display:none"></div>
           <div class="mnote" id="demoNote">Needs the local companion: api.deadlock-api.com has no route for these &mdash; the
             artifacts come from the match's demo file, archived locally.</div>
+          <div class="grp">Assets</div>
+          <div class="mrow"><span class="lb">Refresh assets</span>
+            <button class="mini" id="btnRefresh">refresh</button></div>
+          <div class="mnote" id="assetNote">Map, heroes and items are read here first, then from this browser, then from the
+            copy shipped beside this page, and only then from api.deadlock-api.com.</div>
+          <div class="grp">API key</div>
+          <div class="mrow"><span class="lb">Your key</span>
+            <input class="keyin" id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="none">
+            <button class="mini" id="keySave">save</button>
+            <button class="mini" id="keyClear">clear</button></div>
+          <div class="mnote" id="keyNote">Optional, and yours: it is stored in this browser, sent as <code>X-API-KEY</code>
+            to api.deadlock-api.com and to nothing else, and never put in a URL or a log. It buys a larger share of the
+            provider's queue, nothing more. Empty means no header at all.</div>
           <div class="grp">Calibrate</div>
           <div class="mrow calrow" data-cal="s" title="Nudge the structures only. Arrow keys move the selected row; shift steps 5.">
             <span class="lb">Structures</span>
@@ -788,6 +805,33 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   // /v1/assets/items, keyed by the class_name the damage matrix uses: the damage sources that resolve to a real
   // item or ability (125 of the 165 names in a real match do) get their own icon; the generic ones do not.
   var ITEM_ICON = {}, ITEM_NAME = {}, DMG = null, MID_BOSS = [];
+
+  /* The item table, on first use. A kill row that resolves to a real ability needs it; nothing else does. It is one
+     request through the same cached path as the other assets (so the local companion serves it too, and it is held for
+     24 h), it is asked for once per page, and until it lands every kill row keeps the coarse type glyph it would fall
+     back to anyway. When it arrives the rows are repainted in place: no placeholder, no spinner, no layout shift. */
+  var itemsAsked = null;
+  function absorbItems(items){
+    ITEM_ICON = {}; ITEM_NAME = {};
+    (items || []).forEach(function(it){
+      if (!it || !it.class_name) return;
+      if (it.image_webp) ITEM_ICON[it.class_name] = it.image_webp;
+      if (it.name) ITEM_NAME[it.class_name] = it.name;
+    });
+  }
+  function ensureItems(){
+    if (itemsAsked) return itemsAsked;
+    // One macrotask later, so the frame that first asked is drawn with the glyphs it already had and the request never
+    // stands between the reader and the map. The order is what matters: three documents for a cold open, then this.
+    itemsAsked = new Promise(function(resolve){ setTimeout(resolve, 0); }).then(function(){
+      return getJSON(API + "/assets/items", TTL_ASSET);
+    }).then(function(list){
+      absorbItems(list);
+      paintEvents();                       // the rows that wanted an icon upgrade here, in place
+      return true;
+    }).catch(function(){ return false; });
+    return itemsAsked;
+  }
   // objectives the map asset has no position for: listed, never placed
   var OBJ_OFFMAP = [], OBJ_BY_KEY = {}, STRUCT_KEYS = { 1: [], 2: [] };
   // per-column series, filled in loadMatch from worthAt and the death list
@@ -825,7 +869,34 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      fails at once, it does not wait for a timeout — and it never blocks a render. */
   var LOCAL_BASE = "http://127.0.0.1:47615";
   var LOCAL = { ok: false, why: "not asked", root: "" };
-  var SOURCE = { local: 0, api: 0, browser: 0 };
+  var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
+  /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
+     map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
+     no quota — and they are the third step of: local files first, then the provider. */
+  var VENDORED = { map: "assets/map.json", heroes: "assets/heroes.json", items: "assets/items.json" };
+  function bundledPath(url){
+    if (url.indexOf(API + "/assets/") !== 0) return "";
+    return VENDORED[url.slice((API + "/assets/").length)] || "";
+  }
+
+  /* THE KEY IS THE READER'S. It is stored in this browser under its own key, sent as X-API-KEY to api.deadlock-api.com
+     and to nothing else — never to the companion, never in a URL, never logged — and when it is empty nothing changes. */
+  var KEY_STORE = CACHE_PREFIX + "key";
+  function apiKey(){
+    try { return String(localStorage.getItem(KEY_STORE) || ""); } catch (e) { return ""; }
+  }
+  function providerKey(url){
+    var key = apiKey();
+    return key && url.indexOf(API) === 0 ? { "X-API-KEY": key } : null;
+  }
+  // for the two demo-query calls, which are provider URLs by construction
+  function withKey(headers){
+    var out = {}, k;
+    for (k in (headers || {})) if (Object.prototype.hasOwnProperty.call(headers, k)) out[k] = headers[k];
+    var key = apiKey();
+    if (key) out["X-API-KEY"] = key;
+    return out;
+  }
   var localProbe = null;
   function probeLocal(){
     if (localProbe) return localProbe;
@@ -1295,9 +1366,79 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     e.timedOut = true;
     return e;
   }
-  function fetchIn(url, opts, ms, what){
+  /* ---------------- what a 429 actually said ----------------
+     The provider's own numbers: the anonymous allowance is error.quota.limit per error.quota.period seconds from one
+     address, with requests/remaining and next_request_in alongside. A body that is not JSON, or is JSON without those
+     fields, yields null and the card keeps the sentence it always had — nothing here throws, and nothing prints a number
+     it did not read. `Retry-After` wins when it is present, and nothing claims more than one quota window. */
+  function quotaFrom(text, retryHeader){
+    var out = { limit: 0, period: 0, remaining: null, wait: 0 };
+    var body = null;
+    try { body = JSON.parse(String(text || "")); } catch (e) { body = null; }
+    if (!body || typeof body !== "object") body = null;
+    var quota = (body && body.error && body.error.quota) || null;
+    if (quota){
+      if (isFinite(+quota.limit) && +quota.limit > 0) out.limit = Math.round(+quota.limit);
+      if (isFinite(+quota.period) && +quota.period > 0) out.period = Math.round(+quota.period);
+    }
+    // The measured body keeps them beside the quota, inside `error`: {"status":429,"error":{"type":"IP",
+    // "quota":{"limit":3,"period":3600},"requests":3,"remaining":0,"next_request_in":3566}}. Some answers put them at the
+    // root instead, so both are read and the error object wins where it speaks.
+    var inner = (body && body.error) || {};
+    var remaining = inner.remaining !== undefined ? inner.remaining : (body ? body.remaining : undefined);
+    if (remaining !== undefined && remaining !== null && isFinite(+remaining)) out.remaining = Math.round(+remaining);
+    var next = inner.next_request_in !== undefined ? inner.next_request_in : (body ? body.next_request_in : undefined);
+    if (isFinite(+next) && +next > 0) out.wait = Math.round(+next);
+    var told = parseInt(retryHeader, 10);
+    if (told > 0) out.wait = told;
+    if (out.period && out.wait > out.period) out.wait = out.period;   // never claim more than one window
+    if (!out.limit && !out.period && !out.wait && out.remaining === null) return null;
+    return out;
+  }
+  function periodWord(seconds){
+    var s = Number(seconds) || 0;
+    if (s === 60) return "a minute";
+    if (s === 3600) return "an hour";
+    if (s > 0 && s % 3600 === 0) return (s / 3600) + " hours";
+    if (s > 0 && s % 60 === 0) return (s / 60) + " minutes";
+    return s + " seconds";
+  }
+  function waitWord(seconds){
+    var s = Number(seconds) || 0;
+    if (s >= 3600) return Math.round(s / 3600) + (Math.round(s / 3600) === 1 ? " hour" : " hours");
+    if (s >= 60) return Math.round(s / 60) + " minutes";
+    return s + " seconds";
+  }
+  // The rate-limited card's body, from the numbers when there are any and from the old sentence when there are not.
+  function rateLimitedBody(err){
+    var q = (err && err.quota) || null;
+    if (!q){
+      return "api.deadlock-api.com rate-limits per address, and this one has been asked for a lot of matches in a short " +
+        "time. Wait a minute, then Retry.";
+    }
+    var out;
+    if (q.limit && q.period){
+      out = "api.deadlock-api.com allows " + q.limit + (q.limit === 1 ? " request" : " requests") + " " +
+        periodWord(q.period) + " from this address";
+      if (q.remaining === 0) out += " and none are left";
+      else if (q.remaining > 0) out += " and " + q.remaining + " are left";
+      out += ";";
+    } else {
+      out = "api.deadlock-api.com has nothing left for this address;";
+    }
+    out += q.wait ? " try again in about " + waitWord(q.wait) + "." : " wait a minute, then Retry.";
+    out += " A match the local companion already has needs none of this.";
+    return out;
+  }
+
+  function fetchIn(url, opts, ms, what, headers){
     var o = {}, k;
     for (k in (opts || {})) if (Object.prototype.hasOwnProperty.call(opts, k)) o[k] = opts[k];
+    if (headers){
+      o.headers = {};
+      for (k in headers) if (Object.prototype.hasOwnProperty.call(headers, k)) o.headers[k] = headers[k];
+      if (opts && opts.headers) for (k in opts.headers) if (Object.prototype.hasOwnProperty.call(opts.headers, k)) o.headers[k] = opts.headers[k];
+    }
     // one controller per request: the timer aborts THIS request, and a Retry builds a fresh one
     var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
     if (controller) o.signal = controller.signal;
@@ -1334,10 +1475,39 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       }).catch(function(){ return null; });
     }).then(function(fromLocal){
       if (fromLocal) { SOURCE.local++; if (ttlMs) cachePut(key, fromLocal); return fromLocal; }
-      return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com").then(function(r){
-        if (!r.ok) throw new Error(url.replace(API, "") + " -> HTTP " + r.status);
+      // THIRD: the copy that ships with the page. Deliberately not cached — it is same-origin and free, so keeping a
+      // second copy in localStorage would only blur which one answered.
+      var shipped = bundledPath(url);
+      if (shipped){
+        return fetchIn(shipped, {}, LOCAL_TIMEOUT_MS, "this page's own assets").then(function(r){
+          return r.ok ? r.json() : null;
+        }).catch(function(){ return null; }).then(function(fromPage){
+          if (fromPage){ SOURCE.bundled++; return fromPage; }
+          return askProvider();
+        });
+      }
+      return askProvider();
+
+      function askProvider(){
+      return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url)).then(function(r){
+        if (!r.ok){
+          // a 429 body says how much allowance is left and when it comes back: carry it on the error, and let the card
+          // decide whether it is allowed to print it
+          var told = r.headers && r.headers.get ? r.headers.get("retry-after") : null;
+          return r.text().then(function(text){
+            var e = new Error(url.replace(API, "") + " -> HTTP " + r.status);
+            e.status = r.status;
+            e.quota = r.status === 429 ? quotaFrom(text, told) : null;
+            throw e;
+          }, function(){
+            var e2 = new Error(url.replace(API, "") + " -> HTTP " + r.status);
+            e2.status = r.status;
+            throw e2;
+          });
+        }
         return r.json().then(function(data){ SOURCE.api++; if (ttlMs) cachePut(key, data); return data; });
       });
+      }
     });
   }
   var TTL_ASSET = 24 * 3600 * 1000;   // the map art and the hero table: once a day is enough
@@ -1491,23 +1661,17 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function loadMatch(id){
     var jobs = [getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH), getJSON(API + "/assets/map", TTL_ASSET)];
     jobs.push(getJSON(API + "/assets/heroes", TTL_ASSET).catch(function(){ return []; }));
-    // the item table rides in the same batch and the same localStorage TTL as the hero and map tables: it is one
-    // more request for the whole session, and it is what turns a damage-source name into a recognisable icon
-    jobs.push(getJSON(API + "/assets/items", TTL_ASSET).catch(function(){ return []; }));
+    // NOT the item table. This address gets THREE requests an hour from the provider, and /v1/assets/items — 782 entries
+    // that only the kill feed's icons read — was the fourth. It is asked for on first use instead (ensureItems below),
+    // so a cold open is metadata + map + heroes and fits the allowance exactly.
     return Promise.all(jobs).then(function(res){
-      var info = (res[0] && res[0].match_info) || {}, assets = res[1] || {}, heroes = res[2] || [], items = res[3] || [];
+      var info = (res[0] && res[0].match_info) || {}, assets = res[1] || {}, heroes = res[2] || [];
       heroes.forEach(function(h){
         if (!h || !h.id) return;
         HERO_NAME[h.id] = h.name;
         // the game's own minimap hero icon; the small portrait is the fallback
         var im = h.images || {};
         HERO_ICON[h.id] = im.minimap_image_webp || im.minimap_image || im.icon_image_small_webp || im.icon_image_small || "";
-      });
-      ITEM_ICON = {}; ITEM_NAME = {};
-      (items || []).forEach(function(it){
-        if (!it || !it.class_name) return;
-        if (it.image_webp) ITEM_ICON[it.class_name] = it.image_webp;
-        if (it.name) ITEM_NAME[it.class_name] = it.name;
       });
       DURATION = Number(info.duration_s) || 0;
       MATCH = { id: String(id), loaded: true, why: "" };
@@ -1524,13 +1688,17 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min";
       var src = document.getElementById("srcLine");
       if (src){
-        var reads = SOURCE.local + SOURCE.api + SOURCE.browser;
-        src.textContent = SOURCE.local ? "local" : SOURCE.api ? "api" : reads ? "browser cache" : "api";
-        src.title = SOURCE.local
-          ? "This map's data came from the local companion at " + LOCAL_BASE + " (" + SOURCE.local + " of " + reads +
-            " documents), cache " + (LOCAL.root || "?")
-          : "This map's data came from api.deadlock-api.com; no local companion answered on " + LOCAL_BASE +
-            " (" + LOCAL.why + ")";
+        var reads = SOURCE.local + SOURCE.api + SOURCE.browser + SOURCE.bundled;
+        // Every source that answered, named: the copy bundled with the page is not "api" and not this browser's cache.
+        src.textContent = SOURCE.local ? "local" : SOURCE.bundled ? "bundled" : SOURCE.api ? "api" : reads ? "browser cache" : "api";
+        var parts = [];
+        if (SOURCE.local) parts.push(SOURCE.local + " from the local companion at " + LOCAL_BASE);
+        if (SOURCE.bundled) parts.push(SOURCE.bundled + " from the copy shipped beside this page (assets/)");
+        if (SOURCE.browser) parts.push(SOURCE.browser + " from this browser's cache");
+        if (SOURCE.api) parts.push(SOURCE.api + " from api.deadlock-api.com");
+        src.title = "This map was assembled from " + reads + " document" + (reads === 1 ? "" : "s") + ": " +
+          (parts.join(", ") || "nothing") + "." +
+          (SOURCE.local ? "" : " No local companion answered on " + LOCAL_BASE + " (" + LOCAL.why + ").");
       }
       var tot = document.getElementById("clockTot");
       if (tot) tot.textContent = " / " + fmt(DURATION);
@@ -1750,7 +1918,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      successful job the two sources are indistinguishable and the next open costs nothing. */
   var DQ = { LOCK: "ps2d:lock", JOB: "ps2d:job:", MISS: "ps2d:nodemo:", BUDGET: "ps2d:jobs:",
     LOCK_MS: 90 * 1000, MISS_MS: 24 * 3600 * 1000, MAX_PER_HOUR: 10, POLL_CAP_S: 10, JOB_MAX_AGE: 15 * 60 * 1000 };
-  var JOB = { phase: "", id: "", fams: null, started: 0, ctrl: null, poll: 0, tick: 0, note: "" };
+  var JOB = { phase: "", id: "", fams: null, started: 0, ctrl: null, poll: 0, tick: 0, note: "", waitS: 0 };
 
   function qStore(k, v){ try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }
     catch (e) { /* no store: the guards still bound this tab */ } }
@@ -1793,6 +1961,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     var b = document.getElementById("btnDemoFetch");
     if (b){
       var t = label;
+      if (phase === "wait" && JOB.waitS) t = "wait " + waitWord(JOB.waitS);
       if (phase === "running" || phase === "queued"){
         var secs = Math.max(0, Math.round((Date.now() - JOB.started) / 1000));
         t = label + (phase === "running" ? " " + secs + " s" : " " + secs + " s");
@@ -1895,7 +2064,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     JOB.ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     fetch(API + "/matches/demo/query", {
       method: "POST", mode: "cors",
-      headers: { "Content-Type": "application/json" },
+      headers: withKey({ "Content-Type": "application/json" }),
       body: JSON.stringify(demoRequest(id, fams)),
       signal: JOB.ctrl ? JOB.ctrl.signal : undefined
     }).then(function(r){
@@ -1931,9 +2100,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
 
   function demoWait(rep){
-    var wait = jobWait(rep.body, rep.retry);
+    var capped = jobWait(rep.body, rep.retry);                   // what any automatic retry would use, if there were one
+    var quota = quotaFrom(rep.text, rep.retry);                  // what the provider actually said
+    var shown = (quota && quota.wait) || capped;
     jobRelease();
-    jobSay("wait", "the provider asked us to wait " + wait + " s. Nothing was retried; press again when the wait is over.");
+    JOB.waitS = shown;
+    jobSay("wait", "the provider asked us to wait " + waitWord(shown) + "." +
+      (quota && quota.limit && quota.period ? " The allowance is " + quota.limit + " requests " + periodWord(quota.period) +
+        " from this address." : "") + " Nothing was retried; press again when the wait is over.");
   }
 
   function demoPoll(){
@@ -1941,12 +2115,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     var id = MATCH.id;
     JOB.ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     fetch(API + "/matches/demo/query/" + encodeURIComponent(JOB.id), {
-      mode: "cors", signal: JOB.ctrl ? JOB.ctrl.signal : undefined
+      mode: "cors", headers: withKey({}), signal: JOB.ctrl ? JOB.ctrl.signal : undefined
     }).then(function(r){
       return r.text().then(function(text){
         var parsed = null;
         try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
-        return { status: r.status, retry: r.headers.get("retry-after"), body: parsed };
+        return { status: r.status, retry: r.headers.get("retry-after"), body: parsed, text: text };
       });
     }).then(function(rep){
       if (rep.status === 429){ demoWait(rep); return; }
@@ -2159,6 +2333,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
   function killIcon(e){
     var s = e.src;
+    // The table is only worth a request while the feed is on screen and a row wants an icon. Until then this row shows
+    // the coarse glyph, and ensureItems repaints it when the table arrives.
+    if (!itemsAsked){
+      var pane = document.getElementById("pane-events");
+      if (!pane || pane.className.indexOf("on") >= 0) ensureItems();
+    }
     if (s && s.share >= 0.4 && ITEM_ICON[s.name]){
       var share = Math.round(s.share * 100);
       var title = "~ " + (ITEM_NAME[s.name] || s.name) + " \u2014 " + share + "% of the damage " +
@@ -3501,6 +3681,88 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     note.textContent = head + " " + bits.join(", ") + " rows decoded" +
       (DEMO.why === "browser cache" ? " (from this browser's cache)." : ".");
   }
+  /* ---------------- Refresh assets: the deliberate escape hatch ----------------
+     Everything above is local-first. This is the one action that asks the provider for the three asset documents again,
+     for the day a patch changes them: it drops the three cache entries, asks ONCE per document, stores what arrived and
+     reports the sizes. A refusal (429, 404, a dead network) leaves the copy already in use exactly where it is — the
+     bundled one, the helper's or this browser's — and prints the provider's own quota sentence when that is what it said.
+     Nothing here runs on load and nothing retries. */
+  var ASSET_DOCS = ["map", "heroes", "items"];
+  function assetNote(text){ var el = document.getElementById("assetNote"); if (el) el.textContent = text; }
+  function refreshAssets(){
+    var btn = document.getElementById("btnRefresh");
+    if (btn) btn.disabled = true;
+    assetNote("asking api.deadlock-api.com for map, heroes and items \u2014 once each, no retry\u2026");
+    var got = [], failed = null;
+    var jobs = ASSET_DOCS.map(function(name){
+      var url = API + "/assets/" + name;
+      try { localStorage.removeItem(CACHE_PREFIX + url); } catch (e) { /* no cache */ }
+      return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url))
+        .then(function(r){
+          if (!r.ok){
+            return r.text().then(function(text){
+              var e = new Error("HTTP " + r.status);
+              e.status = r.status;
+              e.quota = r.status === 429 ? quotaFrom(text, r.headers ? r.headers.get("retry-after") : null) : null;
+              throw e;
+            }, function(){ throw new Error("HTTP " + r.status); });
+          }
+          return r.text().then(function(text){
+            var data = JSON.parse(text);                       // a document that does not parse is a failed refresh
+            cachePut(CACHE_PREFIX + url, data);
+            got.push(name + " " + Math.round(text.length / 1024) + " KB");
+          });
+        })
+        .catch(function(e){ if (!failed) failed = e; });
+    });
+    Promise.all(jobs).then(function(){
+      if (btn) btn.disabled = false;
+      if (failed){
+        // the copy in use stays in use: nothing in memory was cleared, and the bundled files are untouched
+        var wait = failed.quota && failed.quota.wait;
+        assetNote("the provider refused (" + (failed.message || "error") + ")" +
+          (failed.quota ? ". " + rateLimitedBody(failed) : "") +
+          (wait ? "" : "") + " The copy already in use is still in use" +
+          (SOURCE.bundled ? " \u2014 the bundled assets beside this page" : "") + ".");
+        return;
+      }
+      if (!got.length){ assetNote("no document came back; the copy already in use is still in use."); return; }
+      assetNote("refreshed " + got.join(", ") + ". They are read on the next open; this map keeps the tables it was built with.");
+      demoSig = "";
+    });
+  }
+  document.getElementById("btnRefresh").addEventListener("click", refreshAssets);
+
+  /* ---------------- the key ----------------
+     Stored in this browser, sent to api.deadlock-api.com and nowhere else. The field shows the first four characters back
+     so a reader can tell which key is in there without it being readable across a shoulder. */
+  var keyInput = document.getElementById("keyInput");
+  function keyEcho(){
+    var key = apiKey(), note = document.getElementById("keyNote");
+    if (!note) return;
+    var base = "Optional, and yours: it is stored in this browser, sent as X-API-KEY to api.deadlock-api.com and to " +
+      "nothing else, and never put in a URL or a log. It buys a larger share of the provider's queue, nothing more.";
+    note.textContent = key
+      ? "Stored: " + key.slice(0, 4) + "\u2026 (" + key.length + " characters). " + base
+      : "No key stored, so no header is sent. " + base;
+    if (keyInput) keyInput.placeholder = key ? key.slice(0, 4) + "\u2026" : "none";
+  }
+  if (keyInput){
+    keyInput.addEventListener("keydown", function(ev){ if (ev.key === "Enter"){ ev.preventDefault(); document.getElementById("keySave").click(); } });
+  }
+  document.getElementById("keySave").addEventListener("click", function(){
+    var key = keyInput ? String(keyInput.value || "").trim() : "";
+    try { if (key) localStorage.setItem(KEY_STORE, key); else localStorage.removeItem(KEY_STORE); } catch (e) { /* no store */ }
+    if (keyInput) keyInput.value = "";
+    keyEcho();
+  });
+  document.getElementById("keyClear").addEventListener("click", function(){
+    try { localStorage.removeItem(KEY_STORE); } catch (e) { /* no store */ }
+    if (keyInput) keyInput.value = "";
+    keyEcho();
+  });
+  keyEcho();
+
   document.getElementById("btnDemoFetch").addEventListener("click", demoFetchPress);
   document.getElementById("btnDemoCancel").addEventListener("click", demoCancel);
 
@@ -3882,8 +4144,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       // A 429 is not a missing match: the provider is well and asking us to slow down, which is a different thing to
       // say and a different thing to do about it. Both leave the Retry button useful.
       if (/HTTP 429/.test(why)){
-        failPage("THE PROVIDER ASKED US TO WAIT",
-          "api.deadlock-api.com rate-limits per address, and this one has been asked for a lot of matches in a short time. Wait a minute, then Retry.", "rate-limited");
+        failPage("THE PROVIDER ASKED US TO WAIT", rateLimitedBody(e), "rate-limited");
       } else if (/HTTP 404/.test(why)){
         failPage("MATCH NOT IN THE API YET",
           "The provider has no record of this match. One played in the last few minutes has usually not been ingested; anything much older than that is not coming.", "not-ingested");
