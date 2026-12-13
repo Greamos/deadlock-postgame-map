@@ -63,8 +63,18 @@
       done("no request", null);
       return;
     }
+    var retried429 = false;
     xhr.onload = function () {
       if (xhr.status === 404) { done("404", null); return; }
+      if (xhr.status === 429 && !retried429) {
+        // The API asks for a pause; take it once rather than reporting a failure the user cannot act on.
+        retried429 = true;
+        var wait = parseInt(xhr.getResponseHeader("Retry-After"), 10);
+        if (!(wait > 0)) wait = 3;
+        say("rate limited, retrying in " + wait + " s");
+        setTimeout(function () { try { xhr.send(); } catch (error) { done("no request", null); } }, wait * 1000);
+        return;
+      }
       if (xhr.status !== 200) { done("http " + xhr.status, null); return; }
       if (limit && xhr.responseText.length > limit) { done("too big", null); return; }
       var data = null;
@@ -77,8 +87,21 @@
   }
   // The 250 upgrade ids and the 16 objective slots, so the page classifies and places with the API's own data rather
   // than with a copy of the mod's generated tables.
+  var CACHE_ASSETS = "pgmap-assets-v1";
   function loadAssets(done) {
     if (assets.items && assets.positions) { done(""); return; }
+    if (!assets.triedCache) {
+      assets.triedCache = true;
+      try {
+        var saved = JSON.parse(localStorage.getItem(CACHE_ASSETS) || "null");
+        if (saved && saved.items && saved.positions) {
+          assets.items = saved.items;
+          assets.positions = saved.positions;
+          done("");
+          return;
+        }
+      } catch (error) { /* no cache, fetch it */ }
+    }
     if (assets.waiting) { assets.waiting.push(done); return; }
     assets.waiting = [done];
     var left = 2;
@@ -88,6 +111,9 @@
       if (left > 0) return;
       var waiters = assets.waiting || [];
       assets.waiting = null;
+      if (assets.items && assets.positions) {
+        try { localStorage.setItem(CACHE_ASSETS, JSON.stringify({ items: assets.items, positions: assets.positions })); } catch (save) { /* quota */ }
+      }
       for (var w = 0; w < waiters.length; w++) waiters[w](assets.items && assets.positions ? "" : (error || "no assets"));
     };
     get(API + "/v1/assets/items", 0, function (error, list) {
@@ -110,6 +136,15 @@
     var entry = matches[id];
     if (entry && entry.state !== "loading") { done(entry.error, entry.payload); return; }
     if (entry) { entry.waiters.push(done); return; }
+    try {
+      var cached = localStorage.getItem("pgmap-match-" + id);
+      if (cached) {
+        var stored = JSON.parse(cached);
+        matches[id] = { state: "done", payload: stored, error: "", waiters: [] };
+        done("", stored);
+        return;
+      }
+    } catch (miss) { /* fetch it */ }
     entry = matches[id] = { state: "loading", payload: null, error: "", waiters: [done] };
     var finish = function (error, payload) {
       entry.state = error ? "error" : "done";
@@ -125,6 +160,7 @@
         if (error) { finish(error, null); return; }
         var payload = null;
         try { payload = encode(data && data.match_info ? data.match_info : data); } catch (problem) { finish("encode", null); return; }
+        try { localStorage.setItem("pgmap-match-" + id, JSON.stringify(payload)); } catch (save) { /* quota: no cache, still answered */ }
         finish("", payload);
       });
     });
