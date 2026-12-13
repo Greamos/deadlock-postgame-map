@@ -331,6 +331,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         </div>
       </span>
   <button class="btn" id="btnNotes">Notes</button>
+  <!-- In the game the page sits in a CEF panel that Panorama draws; this is how it gives the screen back, over the
+       title channel (no Panorama chrome on top of the page, so nothing can overlap the header). In a plain browser
+       the button is inert and the title simply changes. -->
+  <button class="btn" id="btnBack" title="Back to the post-game page">Close</button>
 </header>
 
 <div class="stage">
@@ -1378,6 +1382,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     plot.style.height = size + "px";
   }
   window.addEventListener("resize", fitPlot);
+
+  // The way out of the panel. Panorama reads the page's title and matches this sentinel; in a browser nothing
+  // listens and the title just changes, which is harmless.
+  var btnBack = document.getElementById("btnBack");
+  if (btnBack) btnBack.addEventListener("click", function(){ document.title = "2DPS:CLOSE"; });
 
   document.getElementById("btnNotes").addEventListener("click", function(){
     document.getElementById("drawer").classList.toggle("on");
