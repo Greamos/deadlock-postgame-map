@@ -39,8 +39,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .top .sp{flex:1}
 
 .stage{flex:1 1 auto;min-height:0;display:grid;gap:9px;
-  grid-template-columns:minmax(0,1fr) 330px;grid-template-rows:minmax(0,1fr) auto}
-@media (max-width:1080px){.stage{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,180px) auto}}
+  grid-template-columns:minmax(0,1fr) 330px;grid-template-rows:minmax(0,1fr)}
+@media (max-width:1080px){.stage{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,180px)}}
 
 /* ---------------- map ---------------- */
 .mapbox{position:relative;grid-column:1;grid-row:1;min-height:0;min-width:0;display:flex;flex-direction:column;
@@ -343,7 +343,9 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   letter-spacing:1px;text-transform:uppercase;color:var(--ink27);padding-top:3px}
 
 /* ---------------- timeline (postgame grammar) ---------------- */
-.tl{grid-column:1/-1;grid-row:2;border:1px solid var(--ink11);
+/* One timeline for both views: a footer of .wrap beside the stage and beside the board, never a second copy.
+   The band is the only scrubber in the page, and the board reads the clock this plate owns. */
+.tl{flex:0 0 auto;border:1px solid var(--ink11);
   background:linear-gradient(180deg,#0b0d09,#080a07);display:flex;flex-direction:column;min-height:0}
 .tl .head{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--ink06)}
 /* no match, no band: a 45-minute axis, a 00:00 clock and two blocks reading 0 / 0 is the same lie as a header naming
@@ -456,7 +458,11 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   box-shadow:0 0 0 1px rgba(232,146,12,.55)}
 .pc .face.ph{background:var(--ink11)}
 .bteam.t2 .pc .face{box-shadow:0 0 0 1px rgba(77,127,224,.55)}
-.pc .who{display:flex;align-items:baseline;gap:6px;min-width:0}
+.pc .who{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0;overflow:hidden}
+.pc .who .top{display:flex;align-items:baseline;gap:6px;min-width:0;max-width:100%}
+/* the player's own name, when the companion has resolved it: a second line, quieter than the hero's */
+.pc .who .acct{font-family:var(--f-sans);font-size:10.5px;line-height:1.15;color:var(--ink27);max-width:100%;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc .who b{font-family:var(--f-sans);font-size:12px;font-weight:400;color:var(--ink);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc .who i{font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
@@ -488,6 +494,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bmoney polyline.t1{stroke:var(--amber)}
 .bmoney polyline.t2{stroke:var(--sapphire)}
 .bmoney .grid{stroke:var(--ink06);stroke-width:1}
+.bmoney polyline.rest{opacity:.28}
+.bmoney .cur{stroke:var(--ink27);stroke-width:1}
 .baxis{position:relative;height:14px}
 .baxis .lab{position:absolute;top:0;transform:translateX(-50%);font-family:var(--f-sans);font-size:10px;color:#CCCCCC}
 
@@ -607,9 +615,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           </div>
           <div class="mrow"><span class="lb">Brighten art</span><button class="sw" id="swBright"><span class="knob"></span></button></div>
           <div class="mnote"><span id="calNote">structures dx 0 dy 0 &middot; all ink dx 0 dy 0</span><br>
-            The art and the grid disagree by a pixel or two, so this nudges what the page DRAWS and never the art it
-            draws on: put a cross on its base pocket by eye, then read the line above out. Clean preset and Everything
-            on both zero the two nudges, and Clean preset also drops the brightening.</div>
+            The art and the grid disagree, so this nudges what the page DRAWS and never the art it draws on. The
+            structures already ship with the owner&rsquo;s own offset, +54 right and +50 down, applied before these
+            rows are read: 0 / 0 here means <i>as shipped</i>, not <i>no correction</i>. Everything these rows say is
+            extra on top of that. Clean preset and Everything on zero the two nudges and leave the shipped offset
+            alone, and Clean preset also drops the brightening.</div>
           <div class="foot">
             <button id="menuClean">Clean preset</button>
             <button id="menuAll">Everything on</button>
@@ -758,6 +768,35 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     <div class="pane" id="pane-net"></div>
   </div>
 
+</div>
+
+<!-- ============ BOARD: the post-game screen the pak replaced ============ -->
+<div class="board" id="board">
+  <div class="rb" id="rb"></div>
+  <div class="bcols" id="bcols"></div>
+  <div class="bmoney">
+    <div class="key" id="mkey">
+      <span class="a"><i></i><span id="mk1">Hidden King</span></span>
+      <span class="b"><i></i><span id="mk2">Archmother</span></span>
+      <span class="v" id="mkn">souls, absolute</span>
+    </div>
+    <div class="plot2">
+      <svg viewBox="0 0 1000 100" preserveAspectRatio="none">
+        <line class="grid" x1="0" y1="25" x2="1000" y2="25"/>
+        <line class="grid" x1="0" y1="50" x2="1000" y2="50"/>
+        <line class="grid" x1="0" y1="75" x2="1000" y2="75"/>
+        <polyline id="money1" class="t1" points=""/>
+        <polyline id="money2" class="t2" points=""/>
+        <!-- the part of each line that has not happened at the clock yet: same path, low alpha, so the graph and the
+             cards cannot disagree about where "now" is -->
+        <polyline id="money1r" class="t1 rest" points=""/>
+        <polyline id="money2r" class="t2 rest" points=""/>
+        <line id="mcursor" class="cur" x1="0" y1="0" x2="0" y2="100"/>
+      </svg>
+    </div>
+    <div class="baxis" id="baxis"></div>
+  </div>
+</div>
   <!-- ============ TIMELINE ============ -->
   <div class="tl nomatch" id="tl">
     <div class="head">
@@ -821,30 +860,6 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       </div>
     </div>
   </div>
-</div>
-
-<!-- ============ BOARD: the post-game screen the pak replaced ============ -->
-<div class="board" id="board">
-  <div class="rb" id="rb"></div>
-  <div class="bcols" id="bcols"></div>
-  <div class="bmoney">
-    <div class="key" id="mkey">
-      <span class="a"><i></i><span id="mk1">Hidden King</span></span>
-      <span class="b"><i></i><span id="mk2">Archmother</span></span>
-      <span class="v" id="mkn">souls, absolute</span>
-    </div>
-    <div class="plot2">
-      <svg viewBox="0 0 1000 100" preserveAspectRatio="none">
-        <line class="grid" x1="0" y1="25" x2="1000" y2="25"/>
-        <line class="grid" x1="0" y1="50" x2="1000" y2="50"/>
-        <line class="grid" x1="0" y1="75" x2="1000" y2="75"/>
-        <polyline id="money1" class="t1" points=""/>
-        <polyline id="money2" class="t2" points=""/>
-      </svg>
-    </div>
-    <div class="baxis" id="baxis"></div>
-  </div>
-</div>
 
 <!-- ============ NOTES DRAWER ============ -->
 <div class="drawer" id="drawer">
@@ -1035,6 +1050,80 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function cachePut(key, data){
     try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) { /* quota: no cache */ }
   }
+  /* ---------------- who these people are ----------------
+     The match record carries no player name, only an `account_id`: a hero name is all the record has to call somebody.
+     The local companion resolves ids in ONE batched call (/players?ids=…), caches them for a week and answers an
+     unknown id in `missing` rather than inventing one. What this page learns is persisted under its own key with the
+     same 7-day TTL, merged rather than replaced, so a browser without the companion keeps the names it has seen.
+     NO PROVIDER CALL IS MADE FOR A NAME, ever: spending a three-an-hour window on cosmetics before the map has drawn
+     is the wrong trade, so with no companion this asks nobody and the second line simply does not appear. */
+  var NAMES_STORE = CACHE_PREFIX + "names", NAMES_TTL = 7 * 24 * 3600 * 1000;
+  var NAMES = (function(){
+    var stored = cacheGet(NAMES_STORE, NAMES_TTL), out = {};
+    if (stored && typeof stored === "object"){
+      for (var k in stored){
+        if (!Object.prototype.hasOwnProperty.call(stored, k)) continue;
+        if (typeof stored[k] === "string" && stored[k]) out[k] = stored[k];
+      }
+    }
+    return out;
+  })();
+  function nameOf(p){
+    var k = (p && p.account !== undefined && p.account !== null) ? String(p.account) : "";
+    return k && Object.prototype.hasOwnProperty.call(NAMES, k) ? NAMES[k] : "";
+  }
+  /* hero first, the player's own name after it: the hero is what the game calls a player during a match, so it stays
+     the label and the account name only joins the line that has room for it. */
+  function whoTitle(p){
+    if (!p) return "?";
+    var n = nameOf(p);
+    return p.hero + (n ? " \u00b7 " + n : "");
+  }
+  function fetchNames(){
+    if (!LOCAL.ok || !players.length) return Promise.resolve(false);
+    var ids = [], seen = {};
+    players.forEach(function(p){
+      var a = p.account;
+      if (a === undefined || a === null || a === "") return;
+      var k = String(a);
+      if (seen[k]) return;
+      seen[k] = 1;
+      if (NAMES[k]) return;                     // already known here: do not spend the call on it
+      ids.push(encodeURIComponent(k));
+    });
+    if (!ids.length) return Promise.resolve(false);        // nothing to ask: not even a request
+    return fetchIn(LOCAL_BASE + "/players?ids=" + ids.join(","), { mode: "cors", cache: "no-store" }, 8000,
+      "the local companion").then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(doc){
+      var names = doc && doc.names, added = 0, k, v;
+      if (names && typeof names === "object"){
+        for (k in names){
+          if (!Object.prototype.hasOwnProperty.call(names, k)) continue;
+          v = names[k];
+          if (typeof v !== "string") continue;  // missing / null / a number is not a name
+          v = v.trim();
+          if (!v) continue;                    // an empty answer stays an absent line, never a blank one
+          if (NAMES[k] !== v){ NAMES[k] = v; added++; }
+        }
+      }
+      if (added){
+        cachePut(NAMES_STORE, NAMES);          // merged, so a name once learned is kept
+        namesArrived();
+      }
+      return added > 0;
+    }).catch(function(){ return false; });      // a name is decoration: its absence changes nothing on screen
+  }
+  /* Late names repaint only what shows them; nothing is rebuilt that does not carry one. */
+  function namesArrived(){
+    if (!players.length) return;
+    buildMarkers();
+    paintMarkers();
+    paintStats();
+    paintEvents();
+    if (VIEW === "board") renderBoard();
+  }
+
   /* ---------------- the local companion ----------------
      A helper on loopback that archives the provider's answers for each match, so a match you have opened once opens
      with no network at all, and a match the provider has not ingested yet can still draw if the helper got it first.
@@ -2702,8 +2791,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var el = document.createElement("div");
       el.className = "mark" + (p.team === 2 ? " t2" : "");
       var face = p.icon
-        ? '<img class="face" src="' + p.icon + '" alt="' + p.hero + '" title="' + p.hero + '">'
-        : '<div class="dot" title="' + p.hero + '"></div>';
+        ? '<img class="face" src="' + esc(p.hero) + '" alt="' + esc(p.hero) + '" title="' + esc(whoTitle(p)) + '">'
+        : '<div class="dot" title="' + esc(whoTitle(p)) + '"></div>';
       el.innerHTML = '<div class="ring"></div><div class="nose"></div>' + face + '<div class="hp">100</div>';
       el.addEventListener("click", function(ev){ ev.stopPropagation(); sel = (sel === p.i) ? null : p.i; paintAll(); });
       markersHost.appendChild(el);
@@ -2825,7 +2914,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function rowTitle(e){
     var head = fmt(e.t) + " \u00b7 ";
     if (e.kind === "objective") return head + e.obj.label + " fell (" + teamLabel(e.obj.owner) + " lost it).";
-    var out = head + (e.who ? e.who.name : "?") + " killed " + (e.whom ? e.whom.name : "?");
+    var out = head + whoTitle(e.who) + " killed " + whoTitle(e.whom);
     if (e.ttk > 0) out += " \u00b7 " + e.ttk.toFixed(1) + "s from first hit to death";
     if (e.src) out += " \u00b7 biggest damage source in the 3-minute sample before it: " + e.src.name +
       " (" + Math.round(e.src.share * 100) + "% of the damage that killer dealt that victim). Inferred, not a killing blow.";
@@ -2865,7 +2954,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     var host = document.getElementById("pane-stats");
     host.innerHTML = players.map(function(p){
       var off = teamFilter && p.team !== teamFilter;
-      return '<div class="pl' + (p.team === 2 ? " t2" : "") + (off ? " off" : "") + '" data-i="' + p.i + '">' +
+      return '<div class="pl' + (p.team === 2 ? " t2" : "") + (off ? " off" : "") + '" data-i="' + p.i +
+        '" title="' + esc(whoTitle(p)) + '">' +
         '<span class="sw"></span><span class="nm">' + p.name + '</span><span class="kd">' + p.k + '/' + p.d + '</span></div>';
     }).join("");
     Array.prototype.forEach.call(host.querySelectorAll(".pl"), function(row){
@@ -3598,6 +3688,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     document.getElementById("clock").textContent = fmt(clockT);
     document.getElementById("colCap").textContent = "column " + (activeCol() + 1) + " / " + COLUMNS;
     paintBlocks(hoverCol >= 0 ? COL_T[hoverCol] : clockT);
+    if (VIEW === "board") paintBoardClock();
   }
 
   function fmt(t){
@@ -3764,6 +3855,17 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      Units are the plot's own 0..1000 grid, the same units left_relative is expressed in: 1 unit = 0.1% of the plot,
      which is the same for the SVG's 1000-unit viewBox and for the HTML overlays' percentage positions. That is why
      one pair of numbers can move both without them drifting apart. */
+  /* THE SHIPPED OFFSET, in plot units (the 0..1000 grid, 1000 units wide for both the viewBox and the overlays).
+     It is not invented and it is not a fix to the data: /v1/assets/map puts team0_core at 0.2905 / 0.92, the match's own
+     demo objective entities agree with that table to the unit, and the cross nevertheless lands in the black margin
+     under the city — so the TABLE is right and the ART is shifted. Three things measured the same residual:
+       - the owner's eye, moving a cross onto its base pocket, on 2026-12-13: +54 / +50;
+       - an independent nearest-feature fit over the 16 published slots: +7.0% / +5.9% (70 / 59 units);
+       - the demo, which places the same structures where the table does, ruling out a table error.
+     It is a constant here rather than per-browser storage, so a first-time browser draws the structures where he put
+     them. The two Calibrate rows are a nudge ON TOP of this, and 0/0 there means "as shipped". */
+  var CAL_BAKED = { s: { dx: 54, dy: 50 } };
+  var CAL_VERSION = 2;
   var CAL = { s: { dx: 0, dy: 0 }, a: { dx: 0, dy: 0 }, bright: false };
   var CAL_SEL = "s", CAL_RANGE = 60;
   // The map can be turned to put your side at the bottom. It is a property of the view, so it lives with the other
@@ -3776,6 +3878,16 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function calLoad(){
     var saved = cacheGet(CACHE_PREFIX + "cal", Infinity);
     if (!saved) return;
+    /* A nudge stored before the offset was baked has no meaning against it: his browser carries s 54/50, and on top of
+       a baked 54/50 that would draw the structures at 108/100. A pre-version entry is therefore DISCARDED rather than
+       subtracted — silently rewriting somebody's numbers is worse than starting them at zero — and only the two
+       switches it carries survive, because a flip and a brightening are not nudges. What an old entry now sees: 0 / 0
+       in both rows, with the shipped offset applied once. */
+    if (saved.v !== CAL_VERSION){
+      CAL.bright = !!saved.bright;
+      FLIP = !!saved.flip;
+      return;
+    }
     ["s", "a"].forEach(function(k){
       var v = saved[k];
       if (!v) return;
@@ -3785,7 +3897,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     CAL.bright = !!saved.bright;
     FLIP = !!saved.flip;
   }
-  function calSave(){ cachePut(CACHE_PREFIX + "cal", { s: CAL.s, a: CAL.a, bright: CAL.bright, flip: FLIP }); }
+  function calSave(){ cachePut(CACHE_PREFIX + "cal", { v: CAL_VERSION, s: CAL.s, a: CAL.a, bright: CAL.bright, flip: FLIP }); }
 
   function calSvg(el, dx, dy){
     if (!el) return;
@@ -3803,8 +3915,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function applyCal(){
     var a = CAL.a, st = CAL.s, i;
     for (i = 0; i < CAL_GROUPS.length; i++) calSvg(document.getElementById(CAL_GROUPS[i]), a.dx, a.dy);
-    // structures get their own nudge ON TOP of all ink, in one transform, so the two compose and never overwrite
-    calSvg(document.getElementById("gStructures"), a.dx + st.dx, a.dy + st.dy);
+    // structures carry the shipped offset plus all-ink plus their own nudge, in ONE transform, so the three compose
+    // and never overwrite each other
+    calSvg(document.getElementById("gStructures"),
+      a.dx + st.dx + CAL_BAKED.s.dx, a.dy + st.dy + CAL_BAKED.s.dy);
     calHtml(document.getElementById("markers"), a.dx, a.dy);
     calHtml(document.getElementById("pings"), a.dx, a.dy);
     var arts = ["artBase", "artTunnels", "artRats", "artFrame"];
@@ -3829,7 +3943,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     var note = document.getElementById("calNote");
     if (note){
       note.textContent = "structures dx " + CAL.s.dx + " dy " + CAL.s.dy +
-        " \u00b7 all ink dx " + CAL.a.dx + " dy " + CAL.a.dy;
+        " \u00b7 all ink dx " + CAL.a.dx + " dy " + CAL.a.dy +
+        " \u00b7 plus the shipped structures offset " + signed(CAL_BAKED.s.dx) + " / " + signed(CAL_BAKED.s.dy) +
+        ", already applied";
     }
   }
 
@@ -4515,39 +4631,118 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (remember !== false) cachePut(VIEW_STORE, VIEW);
   }
 
-  function lastSample(p){
-    var list = p.stats || [];
-    return list.length ? list[list.length - 1] : null;
-  }
   function winnerTeam(){
     var w = Number(MI && MI.winning_team);
     if (!isFinite(w) || MI.winning_team === null || MI.winning_team === undefined) return 0;
     return w === 0 ? 1 : w === 1 ? 2 : 0;
   }
-  function teamKillsOf(team){
+  /* ---------------- the board reads the clock ----------------
+     Everything on the board is a value AT clockT, not a total for the match. Three sources, kept apart on purpose:
+       - kills and deaths come from `deaths`, one entry per death carrying the killer's slot: exact to the second;
+       - assists, damage, healing and level come from `stats[]`, the record's ~3-minute samples, so the nearest
+         sample at or before clockT is used and the card's title says exactly that;
+       - souls are `stats[].net_worth` interpolated by worthAt, the same helper the band's blocks read.
+     Nothing is invented: before the first sample the sampled fields read an em dash rather than 0, and at the end of
+     the clock every one of them lands on the record's own last row, so the board's last state IS the scoreboard. */
+  function sampleAt(p, t){
+    var rows = p.stats || [], best = null, bestT = -Infinity;
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i], ts = r ? Number(r.time_stamp_s) : NaN;
+      if (!isFinite(ts) || ts > t || ts < bestT) continue;
+      best = r; bestT = ts;
+    }
+    return best;
+  }
+  function kdaAt(p, t){
+    var k = 0, d = 0;
+    for (var i = 0; i < deaths.length; i++){
+      var dd = deaths[i];
+      if (dd.t > t) continue;
+      if (dd.killer === p.slot) k++;
+      if (dd.slot === p.slot) d++;
+    }
+    var s = sampleAt(p, t);
+    return { k: k, d: d, a: s && isFinite(+s.assists) ? +s.assists : null };
+  }
+  function teamKillsAt(team, t){
     var n = 0;
-    deaths.forEach(function(d){ if (d.kTeam === team) n++; });
+    for (var i = 0; i < deaths.length; i++) if (deaths[i].t <= t && deaths[i].kTeam === team) n++;
     return n;
   }
-  function buildIcons(p){
-    var items = p.items || [], out = [], i;
-    var all = items.map(function(it){
+  function worthSum(list, t){
+    var w = 0, known = 0;
+    list.forEach(function(p){ var v = worthAt(p, t); if (v === null) return; w += v; known++; });
+    return { w: w, known: known };
+  }
+  function sampleBits(s){
+    var bits = [];
+    if (!s) return bits;
+    if (isFinite(+s.player_damage)) bits.push(thousands(+s.player_damage) + " dmg");
+    if (isFinite(+s.player_healing)) bits.push(thousands(+s.player_healing) + " heal");
+    if (isFinite(+s.player_damage_taken)) bits.push(thousands(+s.player_damage_taken) + " taken");
+    return bits;
+  }
+  function kdaText(kda){ return kda.k + " / " + kda.d + " / " + (kda.a === null ? "\u2014" : kda.a); }
+  function levelAt(p, t){
+    var s = sampleAt(p, t);
+    return s && isFinite(+s.level) ? +s.level : 0;
+  }
+  function setText(el, txt){ if (el && el.textContent !== txt) el.textContent = txt; }
+  /* The whole build, in the build's own title: every item, when it was bought, when it was sold. */
+  function buildTitle(p){
+    return (p.items || []).map(function(it){
       var known = ITEM_BY_ID[it.item_id] || null;
       var sold = (Number(it.sold_time_s) || 0) > 0;
       return (known ? known.name : "item " + it.item_id) + " @ " + fmt(Number(it.game_time_s) || 0) +
         (sold ? " (sold " + fmt(Number(it.sold_time_s)) + ")" : "");
     }).join(" \u00b7 ");
-    for (i = 0; i < items.length && i < 14; i++){
-      var it2 = items[i], known2 = ITEM_BY_ID[it2.item_id] || null;
-      var sold2 = (Number(it2.sold_time_s) || 0) > 0;
-      var title = (known2 ? known2.name : "item " + it2.item_id) + " \u00b7 bought " + fmt(Number(it2.game_time_s) || 0) +
-        (sold2 ? " \u00b7 sold " + fmt(Number(it2.sold_time_s)) : "");
-      out.push(known2 && known2.icon
-        ? '<img class="' + (sold2 ? "sold" : "") + '" src="' + esc(known2.icon) + '" alt="" title="' + esc(title) + '">'
-        : '<span class="ph' + (sold2 ? " sold" : "") + '" title="' + esc(title) + '"></span>');
+  }
+  /* The build AS OWNED at clockT: an item bought later is not on the card yet, and one sold by then stays on it,
+     dimmed, because it was part of the build and the record says when it left. At the end of the clock this is the
+     final build the card has always shown, item for item. */
+  function buildIcons(p, t){
+    var items = p.items || [], out = [];
+    for (var i = 0; i < items.length && out.length < 14; i++){
+      var it = items[i], bought = Number(it.game_time_s) || 0;
+      if (bought > t) continue;
+      var soldAt = Number(it.sold_time_s) || 0;
+      var sold = soldAt > 0 && soldAt <= t;
+      var known = ITEM_BY_ID[it.item_id] || null;
+      var title = (known ? known.name : "item " + it.item_id) + " \u00b7 bought " + fmt(bought) +
+        (soldAt > 0 ? " \u00b7 sold " + fmt(soldAt) : "");
+      out.push(known && known.icon
+        ? '<img class="' + (sold ? "sold" : "") + '" src="' + esc(known.icon) + '" alt="" title="' + esc(title) + '">'
+        : '<span class="ph' + (sold ? " sold" : "") + '" title="' + esc(title) + '"></span>');
     }
-    if (!out.length) return "";
-    return '<span class="build" title="' + esc(all) + '">' + out.join("") + "</span>";
+    return out.join("");
+  }
+  /* Rebuilding fourteen item images sixty times a second is not free, so the build is only re-made when the owned
+     set actually changes: this is the signature of that set. */
+  function buildSig(p, t){
+    var parts = [];
+    (p.items || []).forEach(function(it){
+      var bought = Number(it.game_time_s) || 0;
+      if (bought > t) return;
+      var soldAt = Number(it.sold_time_s) || 0;
+      parts.push(it.item_id + (soldAt > 0 && soldAt <= t ? "s" : ""));
+    });
+    return parts.join(",");
+  }
+  /* The card's own sentence about where its numbers come from. It is long because the difference matters: kills and
+     deaths are exact, assists / damage / healing / level are the record's ~3-minute samples, souls are interpolated. */
+  function cardTitle(p, t){
+    var s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
+    var head = [p.name, lvl ? "LV " + lvl : "", kdaText(kda),
+      worth === null ? "souls \u2014" : thousands(worth) + " souls"].concat(sampleBits(s));
+    var ab = (p.abilities || []).slice().sort(function(a, b){
+      return (Number(b.ability_value) || 0) - (Number(a.ability_value) || 0);
+    })[0];
+    if (ab && ITEM_BY_ID[ab.ability_id]){
+      head.push("top ability " + ITEM_BY_ID[ab.ability_id].name + " (" + ab.ability_value + ") over the whole match");
+    }
+    head.push("values at " + fmt(t) + ": souls interpolated between the record's ~3-minute samples; damage, healing, level and assists are the nearest sample at or before this time" +
+      (kda.a === null ? " (no sample yet, so assists read \u2014)" : ""));
+    return head.join(" \u00b7 ");
   }
   function marksOf(p){
     var out = [];
@@ -4561,29 +4756,20 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return out.length ? '<span class="marks">' + out.join("") + "</span>" : "";
   }
   function cardHtml(p){
-    var last = lastSample(p);
-    var bits = [], ability = "";
-    if (last && isFinite(+last.player_damage)) bits.push(thousands(+last.player_damage) + " dmg");
-    if (last && isFinite(+last.player_healing)) bits.push(thousands(+last.player_healing) + " heal");
-    if (last && isFinite(+last.player_damage_taken)) bits.push(thousands(+last.player_damage_taken) + " taken");
-    var ab = (p.abilities || []).slice().sort(function(a, b){
-      return (Number(b.ability_value) || 0) - (Number(a.ability_value) || 0);
-    })[0];
-    if (ab && ITEM_BY_ID[ab.ability_id]){
-      ability = "top ability " + ITEM_BY_ID[ab.ability_id].name + " (" + ab.ability_value + ")";
-    }
-    var title = [p.name, p.level ? "LV " + p.level : "", p.k + " / " + p.d + " / " + p.a,
-      thousands(p.net) + " souls"].concat(bits).concat(ability ? [ability] : []).join(" \u00b7 ");
+    var t = clockT, s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
+    var bits = sampleBits(s), icons = buildIcons(p, t), bt = buildTitle(p), nm = nameOf(p);
     var face = p.icon
       ? '<img class="face" src="' + esc(p.icon) + '" alt="">'
       : '<span class="face ph"></span>';
-    return '<button class="pc" data-i="' + p.i + '" title="' + esc(title) + ' · opens this player on the map">' +
+    return '<button class="pc" data-i="' + p.i + '" title="' + esc(cardTitle(p, t)) + ' \u00b7 opens this player on the map">' +
       face +
-      '<span class="who"><b>' + esc(p.name) + "</b>" + (p.level ? "<i>LV " + esc(p.level) + "</i>" : "") + "</span>" +
-      '<span class="kda">' + p.k + " / " + p.d + " / " + p.a + "</span>" +
-      '<span class="net">' + thousands(p.net) + "</span>" +
+      '<span class="who"><span class="top"><b>' + esc(p.name) + "</b><i>" + (lvl ? "LV " + esc(lvl) : "") + "</i></span>" +
+      (nm ? '<span class="acct">' + esc(nm) + "</span>" : "") + "</span>" +
+      '<span class="kda">' + esc(kdaText(kda)) + "</span>" +
+      '<span class="net">' + (worth === null ? "&mdash;" : thousands(worth)) + "</span>" +
       '<span class="line2"><span class="nums">' + (bits.join(" \u00b7 ") || "&mdash;") + "</span>" +
-      buildIcons(p) + marksOf(p) + "</span></button>";
+      (icons ? '<span class="build" title="' + esc(bt) + '">' + icons + "</span>" : "") +
+      marksOf(p) + "</span></button>";
   }
   function renderResult(host){
     var win = winnerTeam(), out = [];
@@ -4591,8 +4777,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var score = (MI && MI.team_score && MI.team_score.length) ? MI.team_score[team === 1 ? 0 : 1] : null;
       var badge = MI ? Number(team === 1 ? MI.average_badge_team0 : MI.average_badge_team1) : 0;
       var bits = ['<span class="nm"><i></i>' + esc(teamLabel(team)) + "</span>"];
-      bits.push('<span class="sc">' + (score === null || score === undefined || score === ""
-        ? thousands(teamKillsOf(team)) + " <small>kills</small>"
+      bits.push('<span class="sc" data-team="' + team + '">' + (score === null || score === undefined || score === ""
+        ? thousands(teamKillsAt(team, clockT)) + " <small>kills</small>"
         : esc(score) + " <small>score</small>") + "</span>");
       if (badge > 0) bits.push('<span class="nm">avg badge ' + badge + "</span>");
       if (win === team) bits.push('<span class="win">winner</span>');
@@ -4618,6 +4804,43 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         list.map(cardHtml).join('') + '</div></div>');
     });
     host.innerHTML = out.join("");
+    bindCards(host);
+  }
+  /* The card holds five values that move with the clock. They are cached here so a repaint writes text instead of
+     rebuilding twelve buttons (and their item images) on every frame. */
+  function bindCards(host){
+    Array.prototype.forEach.call(host.querySelectorAll(".pc"), function(el){
+      var p = players[Number(el.getAttribute("data-i"))];
+      if (!p) return;
+      p._el = { root: el, who: el.querySelector(".who i"), kda: el.querySelector(".kda"),
+        net: el.querySelector(".net"), nums: el.querySelector(".nums"), build: el.querySelector(".build"),
+        sig: buildSig(p, clockT) };
+    });
+  }
+  /* Everything on the board that moves with the clock, written once per clock move - and only while the board is the
+     visible view, on the frame the map already runs. No second loop. */
+  function paintBoardClock(){
+    if (VIEW !== "board" || !MATCH.loaded || !players.length) return;
+    var t = clockT;
+    players.forEach(function(p){
+      var el = p._el; if (!el) return;
+      var s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
+      setText(el.kda, kdaText(kda));
+      setText(el.net, worth === null ? "\u2014" : thousands(worth));
+      setText(el.nums, sampleBits(s).join(" \u00b7 ") || "\u2014");
+      setText(el.who, lvl ? "LV " + lvl : "");
+      if (el.root) el.root.title = cardTitle(p, t) + " \u00b7 opens this player on the map";
+      var sig = buildSig(p, t);
+      if (el.build && sig !== el.sig){ el.sig = sig; el.build.innerHTML = buildIcons(p, t); }
+    });
+    // the strip's own tally, unless the record carries a real team_score (then that number is final, not a tally)
+    if (!(MI && MI.team_score && MI.team_score.length)){
+      [1, 2].forEach(function(team){
+        var sc = document.querySelector('#rb .sc[data-team="' + team + '"]');
+        if (sc) sc.innerHTML = thousands(teamKillsAt(team, t)) + " <small>kills</small>";
+      });
+    }
+    paintMoney();
   }
   function worthSeries(){
     var times = [];
@@ -4643,26 +4866,67 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
   function paintMoney(){
     var one = document.getElementById("money1"), two = document.getElementById("money2"),
-        axis = document.getElementById("baxis");
+        oneR = document.getElementById("money1r"), twoR = document.getElementById("money2r"),
+        cur = document.getElementById("mcursor"), axis = document.getElementById("baxis");
     if (!one || !two) return;
     if (!MATCH.loaded || !players.length || !DURATION){
-      one.setAttribute("points", ""); two.setAttribute("points", "");
+      if (one) one.setAttribute("points", "");
+      if (two) two.setAttribute("points", "");
+      if (oneR) oneR.setAttribute("points", "");
+      if (twoR) twoR.setAttribute("points", "");
+      if (cur) cur.setAttribute("visibility", "hidden");
       if (axis) axis.innerHTML = "";
       return;
     }
     var series = worthSeries(), max = 1;
     series.one.concat(series.two).forEach(function(pt){ if (pt[1] > max) max = pt[1]; });
-    function points(list){
+    function toXY(list){
       return list.map(function(pt){
-        return ((pt[0] / DURATION) * 1000).toFixed(1) + "," + (96 - (pt[1] / max) * 90).toFixed(1);
-      }).join(" ");
+        return [(pt[0] / DURATION) * 1000, 96 - (pt[1] / max) * 90];
+      });
     }
-    one.setAttribute("points", points(series.one));
-    two.setAttribute("points", points(series.two));
-    // what the two lines end at, so "by how much" is readable and not only a shape
+    function str(pts){
+      return pts.map(function(q){ return q[0].toFixed(1) + "," + q[1].toFixed(1); }).join(" ");
+    }
+    var t1 = players.filter(function(p){ return p.team === 1; });
+    var t2 = players.filter(function(p){ return p.team === 2; });
+    /* Both lines are drawn to the clock at full strength and after it faintly. At the end of the clock there is no
+       faint part and the points are exactly the ones the final render has always produced. */
+    function split(list, teamPlayers){
+      var full = toXY(list);
+      if (!list.length) return { head: [], tail: [] };
+      if (clockT >= list[list.length - 1][0]) return { head: full, tail: [] };
+      if (clockT <= list[0][0]) return { head: [], tail: full };
+      var head = [], n = 0, i;
+      for (i = 0; i < list.length; i++) if (list[i][0] <= clockT){ head.push(full[i]); n++; }
+      var w = worthSum(teamPlayers, clockT);
+      var cut = [(clockT / DURATION) * 1000, 96 - ((w.known ? w.w : 0) / max) * 90];
+      head.push(cut);
+      return { head: head, tail: [cut].concat(full.slice(n)) };
+    }
+    var s1 = split(series.one, t1), s2 = split(series.two, t2);
+    one.setAttribute("points", str(s1.head));
+    two.setAttribute("points", str(s2.head));
+    if (oneR) oneR.setAttribute("points", str(s1.tail));
+    if (twoR) twoR.setAttribute("points", str(s2.tail));
+    if (cur){
+      var cx = ((clockT / DURATION) * 1000).toFixed(1);
+      cur.setAttribute("x1", cx); cur.setAttribute("x2", cx);
+      cur.setAttribute("visibility", "visible");
+    }
+    // the legend is the value AT the clock, and the record's final is the line's title
     var k1 = document.getElementById("mk1"), k2 = document.getElementById("mk2"), kn = document.getElementById("mkn");
-    if (k1 && series.one.length) k1.textContent = teamLabel(1) + " " + thousands(series.one[series.one.length - 1][1]);
-    if (k2 && series.two.length) k2.textContent = teamLabel(2) + " " + thousands(series.two[series.two.length - 1][1]);
+    var w1 = worthSum(t1, clockT), w2 = worthSum(t2, clockT);
+    var f1 = series.one.length ? series.one[series.one.length - 1][1] : null;
+    var f2 = series.two.length ? series.two[series.two.length - 1][1] : null;
+    if (k1){
+      k1.textContent = teamLabel(1) + " " + (w1.known ? thousands(w1.w) : "\u2014");
+      k1.title = "souls at " + fmt(clockT) + "; final " + (f1 === null ? "\u2014" : thousands(f1)) + " at " + fmt(DURATION);
+    }
+    if (k2){
+      k2.textContent = teamLabel(2) + " " + (w2.known ? thousands(w2.w) : "\u2014");
+      k2.title = "souls at " + fmt(clockT) + "; final " + (f2 === null ? "\u2014" : thousands(f2)) + " at " + fmt(DURATION);
+    }
     if (kn) kn.textContent = "souls, absolute \u00b7 " + fmt(DURATION);
     if (axis){
       axis.innerHTML = "";
@@ -4806,6 +5070,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       paintAll();
       paintStats();
       if (VIEW === "board") renderBoard();
+      fetchNames();                  // never awaited: a name arrives when it arrives, and its absence changes nothing
       restartLoop();                 // one chain, restarted: never a second one beside it
     }).catch(function(e){
       if (mine !== LOAD_GEN) return;
