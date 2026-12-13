@@ -61,13 +61,22 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .plotWrap{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .plot{position:relative;background:#070907;overflow:hidden;flex:0 0 auto}
 .plot svg{position:absolute;inset:0;width:100%;height:100%}
-.plot .shade{position:absolute;inset:0;box-shadow:inset 0 0 130px 44px rgba(0,0,0,.78);pointer-events:none}
+/* "Your team at the bottom" turns the VIEW, not the marks: the whole SVG turns 180deg, so the four art images and
+   every ink group inside it turn together. The plot is square (fitPlot), so a half turn maps it exactly onto
+   itself. Nothing outside the SVG is rotated — the HTML overlays mirror their positions instead. */
+.plot.flip svg{transform:rotate(180deg)}
+.plot .shade{position:absolute;inset:0;box-shadow:inset 0 0 90px 20px rgba(0,0,0,.5);pointer-events:none}
 
 /* ---------------- display menu ---------------- */
 .menuWrap{position:relative}
 .menu{position:absolute;right:0;top:calc(100% + 6px);width:296px;z-index:40;display:none;
   border:1px solid var(--ink11);background:linear-gradient(180deg,rgba(13,16,11,.99),rgba(7,9,6,.99));
-  box-shadow:0 24px 60px rgba(0,0,0,.8)}
+  box-shadow:0 24px 60px rgba(0,0,0,.8);
+  /* the menu is now taller than a 1152-high window at this type size, so it scrolls inside itself rather than
+     running its last group off the bottom of a fixed viewport. The page itself still never scrolls. */
+  max-height:calc(100vh - 58px);overflow-y:auto}
+.menu::-webkit-scrollbar{width:5px}
+.menu::-webkit-scrollbar-thumb{background:var(--ink11)}
 .menu.on{display:block}
 .menu .h{display:flex;align-items:center;padding:9px 11px;border-bottom:1px solid var(--ink06)}
 .menu .h span{font-family:var(--f-block);font-size:9px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink53)}
@@ -87,6 +96,21 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   letter-spacing:.6px;color:var(--ink67)}
 .mrow.locked .lb{color:var(--ink44)}
 .mrow.locked{background:var(--ink03)}
+/* calibration rows: two step controls and a readout in one line, and a row you can select with the mouse */
+/* a small action inside a menu row: the fetch button and its cancel, no new colour, same hairline grammar */
+.mrow .mini{font-family:var(--f-block);font-size:8px;letter-spacing:1.1px;text-transform:uppercase;
+  padding:3px 7px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer;white-space:nowrap}
+.mrow .mini:hover{color:var(--ink);border-color:var(--ink27)}
+.mrow .mini:disabled{opacity:.45;cursor:default;border-color:var(--ink06)}
+.mrow.calrow{gap:6px;flex-wrap:nowrap;cursor:pointer}
+.mrow.calrow .lb{font-size:12px}
+.step.cal{gap:2px}
+.step.cal b{min-width:32px;font-size:7.5px;letter-spacing:.2px}
+.calrow .sep{font-family:var(--f-block);font-size:8.5px;color:var(--ink20)}
+.mrow.calsel{background:var(--ink06);box-shadow:inset 2px 0 0 var(--brand)}
+.mrow.calsel .lb{color:var(--ink)}
+/* the art, and only the art: the ink has its own transform and never sees this */
+#artBase.bright,#artTunnels.bright,#artRats.bright,#artFrame.bright{filter:brightness(1.7) contrast(1.15)}
 .sw{position:relative;width:32px;height:16px;flex:0 0 32px;border:1px solid var(--ink20);background:var(--ink03);cursor:pointer;padding:0;transition:.12s}
 .sw .knob{position:absolute;top:2px;left:2px;width:10px;height:10px;background:var(--ink27);transition:left .13s,background .13s}
 .sw.on{border-color:rgba(95,230,158,.5);background:rgba(95,230,158,.1)}
@@ -118,6 +142,40 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .mark.sel .ring{border-color:var(--ink);box-shadow:0 0 0 3px rgba(255,239,215,.15),0 0 12px rgba(255,239,215,.35)}
 .mark.off{opacity:.14}
 
+/* ---------------- event pings ----------------
+   A click on an Events row already seeks; now it also says WHERE. Three concentric rings on transform/opacity only —
+   `r` is not animated, because transform is what CEF interpolates reliably — each 140ms behind the last, plus a
+   centre dot that fades with the first ring. The layer never takes a pointer event, sits above the markers and below
+   .reason, and each element removes itself on its last ring's animationend: no timer is left behind, so a second
+   click cannot stack anything. */
+/* #markers is a plain div whose absolutely positioned children resolve against .plot. It has to become a box of
+   its own before it can carry a translate: a transform on it makes it the containing block, and a static div has no
+   height, which would fold every marker onto the top edge. inset:0 is the same rect .plot gives them today. */
+#markers{position:absolute;inset:0}
+#pings{position:absolute;inset:0;pointer-events:none;z-index:6}
+.ping{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;pointer-events:none}
+.ping i{position:absolute;inset:0;border-radius:50%;border:2px solid currentColor;opacity:0;
+  will-change:transform,opacity;animation:pingRing 1000ms cubic-bezier(.2,.65,.35,1) forwards}
+.ping i:nth-child(2){animation-delay:140ms}
+.ping i:nth-child(3){animation-delay:280ms}
+.ping b{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;
+  background:currentColor;will-change:transform,opacity;animation:pingDot 1000ms linear forwards}
+/* the killer-to-victim thread: 1px, low alpha, gone with the rings */
+.ping .lnk{position:absolute;left:50%;top:50%;height:1px;background:currentColor;opacity:0;
+  transform-origin:0 50%;will-change:opacity;animation:pingLink 1000ms linear forwards}
+.ping.soft i{animation:none;opacity:0}
+.ping.soft b{animation:pingSoft 600ms linear forwards}
+@keyframes pingRing{0%{transform:scale(.35);opacity:1}100%{transform:scale(2.4);opacity:0}}
+@keyframes pingDot{0%{opacity:1;transform:scale(1)}55%{opacity:.85;transform:scale(1)}100%{opacity:0;transform:scale(.6)}}
+@keyframes pingSoft{0%{opacity:1}70%{opacity:1}100%{opacity:0}}
+@keyframes pingLink{0%{opacity:.3}70%{opacity:.16}100%{opacity:0}}
+
+/* the clicked row answers in its own team colour, so the eye connects row to map */
+.ev.ack{animation:ackAmber 400ms linear forwards}
+.ev.sapphire.ack{animation-name:ackSapphire}
+@keyframes ackAmber{0%{background:rgba(232,146,12,.12)}100%{background:transparent}}
+@keyframes ackSapphire{0%{background:rgba(77,127,224,.12)}100%{background:transparent}}
+
 /* reason */
 .reason{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,5,.93);z-index:20}
 .reason.on{display:flex}
@@ -128,6 +186,36 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .reason .retry{margin-top:14px;font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;
   padding:6px 12px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
 .reason .retry:hover{color:var(--brand);border-color:rgba(95,230,158,.4)}
+
+/* which match? — the same plate as the reason card, left-aligned because it holds a list and an input. It is a
+   different question from the card next door: that one is about a match we know, this one is about not knowing which */
+.picker{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,5,.93);z-index:21}
+.picker.on{display:flex}
+.picker .card{width:340px;padding:20px 20px 18px;border:1px solid var(--ink11);
+  background:linear-gradient(180deg,#0d100a,#080a07);text-align:left}
+.picker .code{font-family:var(--f-block);font-size:8.5px;letter-spacing:2px;text-transform:uppercase;color:var(--ink27)}
+.picker h3{font-family:var(--f-block);font-size:12px;letter-spacing:1.8px;text-transform:uppercase;margin:9px 0 7px}
+.picker p{margin:0 0 12px;font-size:11.5px;color:var(--ink44);line-height:1.6}
+.picker .pickList{display:flex;flex-direction:column;gap:2px;max-height:210px;overflow-y:auto;margin:0 0 12px}
+.picker .pickList:empty{display:none;margin:0}
+.picker .pickList::-webkit-scrollbar{width:5px}
+.picker .pickList::-webkit-scrollbar-thumb{background:var(--ink11)}
+.picker .pick{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border:1px solid var(--ink06);
+  background:transparent;color:var(--ink80);cursor:pointer;text-align:left}
+.picker .pick:hover,.picker .pick:focus{color:var(--ink);border-color:var(--ink27);outline:none}
+.picker .pick .id{font-family:var(--f-display);font-size:13px;letter-spacing:1px}
+.picker .pick .st{margin-left:auto;font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;
+  text-transform:uppercase;color:var(--ink27)}
+.picker .pick:hover .st{color:var(--ink44)}
+.picker .pickRow{display:flex;gap:6px}
+.picker input{flex:1;min-width:0;font-family:var(--f-sans);font-size:12px;color:var(--ink);
+  background:var(--ink03);border:1px solid var(--ink11);padding:6px 8px;outline:none}
+.picker input::placeholder{color:var(--ink20)}
+.picker input:focus{border-color:var(--ink27)}
+.picker .go{font-family:var(--f-block);font-size:9px;letter-spacing:1.4px;text-transform:uppercase;padding:6px 12px;
+  border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
+.picker .go:hover:not(:disabled){color:var(--ink);border-color:var(--ink27)}
+.picker .go:disabled{opacity:.45;cursor:default}
 
 /* ---------------- side panel ---------------- */
 .side{grid-column:2;grid-row:1;min-height:0;min-width:0;border:1px solid var(--ink11);
@@ -145,6 +233,13 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .ev{display:flex;align-items:center;gap:7px;padding:5px 0;border-bottom:1px solid var(--ink03);font-size:11.5px;color:var(--ink67)}
 .ev .t{font-family:var(--f-block);font-size:8.5px;color:var(--ink27);min-width:33px;letter-spacing:.5px}
 .ev .ic{width:15px;height:15px;flex:0 0 15px}
+.ev[data-t]{cursor:pointer}
+.ev[data-t]:hover{background:var(--ink03)}
+/* a kill's damage source is a 3-minute inference, so its icon wears a dotted underline to say so */
+.ev .icw{width:16px;height:16px;flex:0 0 16px;padding-bottom:1px;border-bottom:1px dotted var(--ink27)}
+.ev .icw img{width:15px;height:15px;display:block;object-fit:contain}
+.ev .icw.coarse{opacity:.55}
+.ev .ttk{font-family:var(--f-block);font-size:8px;letter-spacing:.6px;color:var(--ink27);flex:0 0 auto}
 .ev .tx{flex:1;line-height:1.35}
 .ev .tx b{color:var(--ink);font-weight:400}
 .ev.amber .t{color:var(--t1)}
@@ -163,14 +258,15 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .nw .bar{flex:1;height:7px;background:var(--ink06);position:relative}
 .nw .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--amber)}
 .nw.t2 .bar i{background:var(--sapphire)}
-.nw .v{font-family:var(--f-block);font-size:9px;color:var(--ink44);width:38px;text-align:right}
+.nw .v{font-family:var(--f-block);font-size:9px;color:var(--ink44);width:46px;text-align:right}
 
-/* player avatars in the feed */
+/* player avatars in the feed: the hero's own minimap icon inside the team ring, initials only as a fallback */
 .av{width:16px;height:16px;flex:0 0 16px;border-radius:50%;display:flex;align-items:center;justify-content:center;
   font-family:var(--f-block);font-size:6.5px;letter-spacing:.2px;color:#10130D;background:var(--amber);
-  box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+  box-shadow:0 0 0 1px rgba(0,0,0,.5);overflow:hidden}
+.av img{width:100%;height:100%;object-fit:cover;display:block}
 .av.t2{background:var(--sapphire);color:#0B1224}
-.av.pair{display:flex;gap:2px;background:transparent;box-shadow:none;width:auto;flex:0 0 auto;border-radius:0}
+.av.pair{display:flex;gap:2px;background:transparent;box-shadow:none;width:auto;flex:0 0 auto;border-radius:0;overflow:visible}
 .av.pair .av{width:15px;height:15px;flex:0 0 15px}
 
 /* generic pane rows */
@@ -194,10 +290,15 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 /* objective rows */
 .obj{display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--ink03);font-size:11px}
 .obj .d{width:7px;height:7px;flex:0 0 7px;transform:rotate(45deg);background:var(--ink27)}
+/* Team colour comes from a class, never an inline style: an inline fill outranks these rules, which is why
+   .obj.down (the fallen state) used to be unreachable. Neutral keeps the --ink27 base, not a team colour. */
+.obj.t1 .d{background:var(--amber)}
+.obj.t2 .d{background:var(--sapphire)}
 .obj.down .d{background:var(--bad)}
 .obj .nm{flex:1;color:var(--ink67);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .obj.down .nm{color:var(--ink27);text-decoration:line-through}
 .obj .t{font-family:var(--f-block);font-size:8.5px;color:var(--ink27)}
+.obj.down .t{color:var(--ink44)}
 
 /* damage mix */
 .dmg{margin:3px 0 7px}
@@ -222,6 +323,9 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tl{grid-column:1/-1;grid-row:2;border:1px solid var(--ink11);
   background:linear-gradient(180deg,#0b0d09,#080a07);display:flex;flex-direction:column;min-height:0}
 .tl .head{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--ink06)}
+/* no match, no band: a 45-minute axis, a 00:00 clock and two blocks reading 0 / 0 is the same lie as a header naming
+   a match that is not on screen */
+.tl.nomatch .band{display:none}
 .tl .head .cap{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
 .tl .head .clock{font-family:var(--f-display);font-size:15px;letter-spacing:1px;margin-left:6px}
 .tl .head .clock small{font-family:var(--f-block);font-size:9px;color:var(--ink27)}
@@ -229,11 +333,34 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tl .head select{font-family:var(--f-block);font-size:9px;letter-spacing:1.2px;background:#0d1009;color:var(--ink67);
   border:1px solid var(--ink11);padding:4px 5px}
 
-.graph{position:relative;height:62px;margin:0 10px;border-bottom:1px solid var(--ink06);overflow:hidden}
+/* The band: two team blocks flanking one mirrored souls band. 210 / 1fr / 210 with 8px gaps, and nothing in a
+   block scrolls — six 20px hero icons and the three readouts all fit inside 210px. */
+.band{display:grid;grid-template-columns:210px minmax(0,1fr) 210px;gap:8px;align-items:center;
+  padding:8px 10px 5px;border-bottom:1px solid var(--ink06);min-height:100px}
+.band .mid{min-width:0;display:flex;flex-direction:column;justify-content:center}
+.tb{display:flex;flex-direction:column;gap:3px;min-width:0}
+.tb .nm{display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;
+  font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase;color:var(--ink44)}
+.tb .nm i{width:7px;height:7px;flex:0 0 7px;background:var(--amber)}
+.tb.t2 .nm i{background:var(--sapphire)}
+.tb .souls{font-family:var(--f-display);font-size:20px;line-height:1;letter-spacing:.5px;color:var(--ink)}
+.tb .row2{display:flex;align-items:center;gap:6px;white-space:nowrap;line-height:1.25;
+  font-family:var(--f-block);font-size:8.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink53)}
+.tb .row2 b{font-weight:400;color:var(--ink20)}
+.tb .row2 .sp{color:var(--ink20)}
+.tb .heroes{display:flex;gap:3px;min-width:0}
+.tb .heroes .av{width:20px;height:20px;flex:0 0 20px;font-size:7px;box-shadow:0 0 0 1px rgba(232,146,12,.55)}
+.tb.t2 .heroes .av{box-shadow:0 0 0 1px rgba(77,127,224,.55)}
+.tb .heroes .av.dead{opacity:.25}
+.graph{position:relative;height:70px;margin:0;border-bottom:1px solid var(--ink06);overflow:hidden}
 .graph svg{position:absolute;inset:0;width:100%;height:100%}
-.strips{position:absolute;inset:0}
-.strip{position:absolute;top:0;bottom:0;cursor:crosshair}
-.strip:hover{background:rgba(255,239,215,.045)}
+.strips{position:absolute;inset:0;pointer-events:none}
+/* decoration only: the press, the drag and the hover are all computed from the pointer's x against the band's own
+   rect, so a strip can never swallow a click and there is no second geometry to disagree with the first */
+.strip{position:absolute;top:0;bottom:0}
+.strip.on{background:rgba(255,239,215,.045)}
+.graph{cursor:crosshair}
+.graph:focus{outline:none}
 .cursor{position:absolute;top:0;bottom:0;width:2px;background:rgba(255,239,215,.67);pointer-events:none;display:none;z-index:6}
 .cursor.on{display:block}
 .ph{position:absolute;top:0;bottom:0;width:2px;background:var(--brand);pointer-events:none;z-index:5;opacity:.85}
@@ -243,20 +370,9 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   padding:1px 5px;font-family:var(--f-block);font-size:8.5px;letter-spacing:.8px;color:var(--ink);display:none;z-index:8;white-space:nowrap}
 .chip.on{display:block}
 
-.axis{position:relative;height:15px;margin:0 10px;border-bottom:1px solid var(--ink06)}
+.axis{position:relative;height:15px;margin:0;border-bottom:1px solid var(--ink06)}
 .axis .lab{position:absolute;top:1px;transform:translateX(-50%);
   font-family:var(--f-sans);font-size:10.5px;color:#CCCCCC;text-shadow:0 1px 3px #000}
-
-.rows{padding:3px 10px 6px}
-.rows.collapsed{display:none}
-.rows .row{display:flex;align-items:center;gap:8px;height:17px;border-bottom:1px solid rgba(255,239,215,.03)}
-.rows .row:last-child{border-bottom:0}
-.rows .row .k{width:112px;font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;text-transform:uppercase;color:var(--ink27)}
-.rows .row .bar{flex:1;height:6px;background:var(--ink03);position:relative}
-.rows .row .bar i{position:absolute;left:0;top:0;bottom:0;background:rgba(232,146,12,.65)}
-.rows .row .bar i.t2{background:rgba(77,127,224,.65)}
-.rows .row .v{width:62px;text-align:right;font-family:var(--f-block);font-size:9.5px;color:var(--ink80)}
-.rows .row .v small{color:var(--ink27);font-size:8px}
 
 .legend{display:flex;gap:14px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--ink06);
   font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27)}
@@ -296,7 +412,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
 <header class="top">
   <span class="brand">Replay map</span>
-  <span class="match" id="matchLine">Match 153386736 &middot; midtown</span>
+  <!-- the page names a match when it has one, and says so when it does not: the picker's whole job is that this
+       line must not claim a match nothing is drawing -->
+  <span class="match" id="matchLine">no match</span>
+  <!-- Which source answered. The local companion is an upgrade, never a replacement: with it absent this reads
+       "api" and nothing else about the page changes. -->
+  <span class="match" id="srcLine" title="where this map's data came from">no source</span>
   <span class="sp"></span>
   <!-- The team filter names the teams the way the game does: the metadata's team 0 is The Hidden King, team 1
        The Archmother (citadel_main_english.txt). Amber and Sapphire are the patron colours, and a colour is not
@@ -312,8 +433,15 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           <div class="h"><span>Display</span><button class="x" id="menuX">&times;</button></div>
           <div class="mnote">Map art, structures, objectives and ziplines are always drawn &mdash; they are the map, not an overlay.</div>
           <div class="grp">Base map</div>
-          <div class="mrow"><span class="lb">Tunnels</span><button class="sw" data-layer="tunnels"><span class="knob"></span></button></div>
+          <div class="mrow"><span class="lb">Tunnels</span><button class="sw" data-mode="tunnels"><span class="knob"></span></button></div>
+          <div class="mrow"><span class="lb">Rat holes</span><button class="sw" data-mode="rats"><span class="knob"></span></button></div>
+          <div class="mnote">Tunnels and rat holes are second full-map renders, not overlays, so each one is a mode: it draws at full strength and the base art dims under it. Turning one on turns the other off, because two whole maps stacked is unreadable.</div>
           <div class="mrow"><span class="lb">Frame</span><button class="sw on" data-layer="frame"><span class="knob"></span></button></div>
+          <div class="grp">Map</div>
+          <div class="mrow"><span class="lb">Your team at the bottom</span><button class="sw" id="swFlip"><span class="knob"></span></button></div>
+          <div class="mnote">Nothing in the payload says which player you were &mdash; a player carries a slot, never a
+            "you" &mdash; so this turn is manual. The art turns with the ink and portraits stay upright. The calibration
+            nudges are in plot units, so with the flip on they move the opposite way on screen.</div>
           <div class="grp">Overlays</div>
           <div class="mrow"><span class="lb">Player trails</span><button class="sw on" data-layer="trails"><span class="knob"></span></button></div>
           <div class="mrow"><span class="lb">Death pings</span><button class="sw on" data-layer="deaths"><span class="knob"></span></button></div>
@@ -324,6 +452,36 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           <div class="mrow"><span class="lb">Sample step</span><span class="step" data-num="TRAIL_STEP"><button data-d="-1">&minus;</button><b>1 s</b><button data-d="1">+</button></span></div>
           <div class="mrow"><span class="lb">Trail width</span><span class="step" data-num="TRAIL_W"><button data-d="-1">&minus;</button><b>2.4 px</b><button data-d="1">+</button></span></div>
           <div class="mrow"><span class="lb">Death ping linger</span><span class="step" data-num="DEATH_LINGER"><button data-d="-5">&minus;</button><b>30 s</b><button data-d="5">+</button></span></div>
+          <div class="grp">Demo</div>
+          <div class="mrow" data-demo-row><span class="lb">Troopers</span><button class="sw" data-demo="creeps"><span class="knob"></span></button></div>
+          <div class="mrow" data-demo-row><span class="lb">Lane bosses</span><button class="sw" data-demo="boss"><span class="knob"></span></button></div>
+          <div class="mrow" data-demo-row><span class="lb">Neutral camps</span><button class="sw" data-demo="neutral"><span class="knob"></span></button></div>
+          <div class="mrow" data-demo-row><span class="lb">Objective health</span><button class="sw" data-demo="hp"><span class="knob"></span></button></div>
+          <div class="mrow" id="demoFetchRow" style="display:none"><span class="lb">Fetch from provider</span>
+            <button class="mini" id="btnDemoFetch">fetch demo</button></div>
+          <div class="mrow" id="demoCancelRow" style="display:none"><span class="lb">Provider job</span>
+            <button class="mini" id="btnDemoCancel">cancel</button></div>
+          <div class="mnote" id="demoJobNote" style="display:none"></div>
+          <div class="mnote" id="demoNote">Needs the local companion: api.deadlock-api.com has no route for these &mdash; the
+            artifacts come from the match's demo file, archived locally.</div>
+          <div class="grp">Calibrate</div>
+          <div class="mrow calrow" data-cal="s" title="Nudge the structures only. Arrow keys move the selected row; shift steps 5.">
+            <span class="lb">Structures</span>
+            <span class="step cal" data-k="dx"><button data-d="-1">&minus;</button><b>dx 0</b><button data-d="1">+</button></span>
+            <span class="sep">&middot;</span>
+            <span class="step cal" data-k="dy"><button data-d="-1">&minus;</button><b>dy 0</b><button data-d="1">+</button></span>
+          </div>
+          <div class="mrow calrow" data-cal="a" title="Nudge everything the page draws. Arrow keys move the selected row; shift steps 5.">
+            <span class="lb">All ink</span>
+            <span class="step cal" data-k="dx"><button data-d="-1">&minus;</button><b>dx 0</b><button data-d="1">+</button></span>
+            <span class="sep">&middot;</span>
+            <span class="step cal" data-k="dy"><button data-d="-1">&minus;</button><b>dy 0</b><button data-d="1">+</button></span>
+          </div>
+          <div class="mrow"><span class="lb">Brighten art</span><button class="sw" id="swBright"><span class="knob"></span></button></div>
+          <div class="mnote"><span id="calNote">structures dx 0 dy 0 &middot; all ink dx 0 dy 0</span><br>
+            The art and the grid disagree by a pixel or two, so this nudges what the page DRAWS and never the art it
+            draws on: put a cross on its base pocket by eye, then read the line above out. Clean preset and Everything
+            on both zero the two nudges, and Clean preset also drops the brightening.</div>
           <div class="foot">
             <button id="menuClean">Clean preset</button>
             <button id="menuAll">Everything on</button>
@@ -359,6 +517,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           </g>
           <text x="500" y="118" text-anchor="middle" fill="rgba(255,239,215,.16)" font-family="Pulp" font-size="13" letter-spacing="4">SCHEMATIC BACKDROP</text>
         </g>
+        <!-- the design's schematic tunnels: a MOCKUP LEFTOVER, permanently hidden. The real tunnels are the
+             mid_tunnels render in artTunnels, which is a mode over the base art and not a group. -->
         <g id="gTunnels" opacity=".38" style="display:none">
           <path d="M150 820 L150 380 L300 240" fill="none" stroke="#8fa07f" stroke-width="10" stroke-linecap="round"/>
           <path d="M850 820 L850 380 L700 240" fill="none" stroke="#8fa07f" stroke-width="10" stroke-linecap="round"/>
@@ -372,7 +532,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         </g>
         <g id="gHeat"></g>
         <g id="gTrails"></g>
+        <!-- the demo layers: only ever populated from the local companion's artifacts, empty otherwise -->
+        <g id="gDemCreeps"></g>
+        <g id="gDemBoss"></g>
+        <g id="gDemNeutral"></g>
         <g id="gStructures"></g>
+        <g id="gDemObj"></g>
         <g id="gObjectives">
           <g><circle cx="500" cy="470" r="26" fill="none" stroke="rgba(255,237,121,.5)" stroke-width="2"/>
              <text x="500" y="440" text-anchor="middle" fill="rgba(255,237,121,.7)" font-family="Pulp" font-size="11" letter-spacing="2">MID</text></g>
@@ -388,24 +553,41 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         </g>
         <g id="gFrame"><rect x="6" y="6" width="988" height="988" fill="none" stroke="rgba(255,239,215,.10)" stroke-width="2"/></g>
         <g id="gDeaths"></g>
-        <g id="gObjectivesDead"></g>
       </svg>
       <div id="markers"></div>
       <div class="shade"></div>
-      <div class="reason" id="reason">
-        <div class="card">
-          <div class="code" id="rCode">not-ingested</div>
-          <h3 id="rTitle">Match not in the API yet</h3>
-          <p id="rBody">The provider has no record of this match. A match played in the last few minutes usually has not been ingested. The frame and the clock stay; the reason says why nothing is drawn.</p>
-          <button class="retry" id="rRetry">Retry</button>
-        </div>
-      </div>
+      <div id="pings"></div>
     </div>
     </div>
 
+    <!-- The two cards live on the MAP BOX, not inside #plot: #plot takes its size from fitPlot(), which only runs
+         once a match has loaded, so a card inside it has no box at all on the picker path — and on a failed load,
+         which is the one case the reason card exists for. Covering the map area is what they were always meant to
+         do; the legend goes under them with them. -->
+    <div class="reason" id="reason">
+      <div class="card">
+        <div class="code" id="rCode">not-ingested</div>
+        <h3 id="rTitle">Match not in the API yet</h3>
+        <p id="rBody">The provider has no record of this match. A match played in the last few minutes has usually not been ingested. The frame and the clock stay; the reason says why nothing is drawn.</p>
+        <button class="retry" id="rRetry">Retry</button>
+      </div>
+    </div>
+    <div class="picker" id="picker">
+      <div class="card">
+        <div class="code">no match id</div>
+        <h3>Which match?</h3>
+        <p id="pickHint">The game&rsquo;s own page did not name one. A cached match needs no network at all.</p>
+        <div class="pickList" id="pickList"></div>
+        <div class="pickRow">
+          <input id="pickInput" inputmode="numeric" placeholder="match id" autocomplete="off" spellcheck="false">
+          <button class="go" id="pickOpen" disabled>Open</button>
+        </div>
+      </div>
+    </div>
+
     <div class="legend">
-      <span><i style="background:var(--amber)"></i>Amber</span>
-      <span><i style="background:var(--sapphire)"></i>Sapphire</span>
+      <span><i style="background:var(--amber)"></i>Hidden King</span>
+      <span><i style="background:var(--sapphire)"></i>Archmother</span>
       <span><i style="background:var(--bad)"></i>Death</span>
       <span><i style="background:var(--gold)"></i>Objective</span>
       <span>Heat ramp <span class="ramp">
@@ -436,10 +618,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   </div>
 
   <!-- ============ TIMELINE ============ -->
-  <div class="tl">
+  <div class="tl nomatch" id="tl">
     <div class="head">
       <span class="cap">Timeline</span>
-      <span class="clock"><span id="clock">00:00</span><small> / 45:00</small></span>
+      <span class="clock"><span id="clock">00:00</span><small id="clockTot"> / &mdash;</small></span>
       <button class="btn on" id="btnPlay">Play</button>
       <button class="btn" id="btnPrev">&#9664;&#9664;</button>
       <button class="btn" id="btnNext">&#9654;&#9654;</button>
@@ -453,25 +635,50 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         <option value="8">8x</option>
       </select>
       <button class="btn" id="btnHeat">Heat</button>
-      <button class="btn on" id="btnRows">Rows</button>
     </div>
 
-    <div class="graph" id="graph">
-      <svg viewBox="0 0 1000 86" preserveAspectRatio="none">
-        <line x1="0" y1="43" x2="1000" y2="43" stroke="rgba(255,239,215,.10)" stroke-width="1"/>
-        <polyline id="leadLine" fill="none" stroke="rgba(255,239,215,.55)" stroke-width="2" points=""/>
-        <polyline id="leadFill" fill="rgba(255,239,215,.07)" stroke="none" points=""/>
-      </svg>
-      <div class="strips" id="strips"></div>
-      <div class="ph" id="playhead"></div>
-      <div class="cursor" id="cursor"></div>
-      <div class="cursordot" id="cursordot"></div>
-      <div class="chip" id="chip"></div>
+    <!-- One band, three columns: the team that owns the top half of the band on the left, the team that owns the
+         bottom half on the right. The hovered column (or the playhead when nothing is hovered) sets every value
+         in both blocks, so the readout never needs a mouse. -->
+    <div class="band">
+      <div class="tb" id="tb1">
+        <div class="nm"><i></i><span>The Hidden King</span></div>
+        <div class="souls" id="tb1Souls">&mdash;</div>
+        <div class="row2"><b>k / d</b><span id="tb1KD">&mdash;</span></div>
+        <div class="row2"><b>standing</b><span id="tb1St">&mdash;</span></div>
+        <div class="heroes" id="tb1Heroes"></div>
+      </div>
+      <div class="mid">
+        <div class="graph" id="graph" tabindex="0" title="Click or drag to seek. Arrow keys step 5 s, space plays.">
+          <svg viewBox="0 0 1000 100" preserveAspectRatio="none">
+            <defs>
+              <clipPath id="clipUp"><rect x="0" y="0" width="1000" height="50"/></clipPath>
+              <clipPath id="clipDn"><rect x="0" y="50" width="1000" height="50"/></clipPath>
+            </defs>
+            <line x1="0" y1="50" x2="1000" y2="50" stroke="rgba(255,239,215,.10)" stroke-width="1"/>
+            <path id="fillUp" d="" fill="rgba(232,146,12,.2)" stroke="none"/>
+            <path id="fillDn" d="" fill="rgba(77,127,224,.2)" stroke="none"/>
+            <path id="leadUp" d="" fill="none" stroke="#E8920C" stroke-width="2" clip-path="url(#clipUp)"/>
+            <path id="leadDn" d="" fill="none" stroke="#4D7FE0" stroke-width="2" clip-path="url(#clipDn)"/>
+            <g id="bandKills"></g>
+            <g id="bandObjs"></g>
+          </svg>
+          <div class="strips" id="strips"></div>
+          <div class="ph" id="playhead"></div>
+          <div class="cursor" id="cursor"></div>
+          <div class="cursordot" id="cursordot"></div>
+          <div class="chip" id="chip"></div>
+        </div>
+        <div class="axis" id="axis"></div>
+      </div>
+      <div class="tb t2" id="tb2">
+        <div class="nm"><i></i><span>The Archmother</span></div>
+        <div class="souls" id="tb2Souls">&mdash;</div>
+        <div class="row2"><b>k / d</b><span id="tb2KD">&mdash;</span></div>
+        <div class="row2"><b>standing</b><span id="tb2St">&mdash;</span></div>
+        <div class="heroes" id="tb2Heroes"></div>
+      </div>
     </div>
-
-    <div class="axis" id="axis"></div>
-
-    <div class="rows" id="rows"></div>
   </div>
 </div>
 
@@ -483,10 +690,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   <div class="card2">
     <span class="lab">What changed in this pass</span>
     <ul>
-      <li><b>The chip strip is gone.</b> Nine inline chips could not say "this one is always on" or group anything. It is now a Display menu with two groups, real switches, and locked rows.</li>
-      <li><b>Art, structures, objectives and ziplines are always on</b> and shown as locked rows rather than removed, so it reads as a decision instead of an omission.</li>
-      <li><b>The bottom edge is the post-game timeline.</b> Same grammar as the board: a lead graph, one invisible strip per column, a 2px cursor, a value chip, axis labels in the board's own colours, and seven readout rows for the hovered column.</li>
-      <li><b>Events carry icons</b> now: kill, purchase by attribute, and objective, each 15px.</li>
+      <li><b>Tunnels and rat holes are a mode, not an overlay.</b> The two extra PNGs are second full-map renders, so each switch now dims the base art and draws that render alone, and turning one on turns the other off.</li>
+      <li><b>The bottom edge is one band, not seven readout rows.</b> The soul lead is mirrored off a centre line &mdash; amber upward, sapphire downward &mdash; with the team blocks either side showing souls, K/D, structures standing and six hero portraits. Both blocks follow the playhead when nothing is hovered.</li>
+      <li><b>Kill rows name a killer, a source and a victim.</b> The source icon comes from the damage matrix&rsquo;s biggest source in the 3-minute sample before the death, so it is dotted-underlined and its title starts with <code>~</code>: that is an inference, and the exact killing ability needs the demo route. <code>time_to_kill_s</code> rides along as the muted suffix.</li>
+      <li><b>Objectives that fall are real.</b> <code>team_objective_id</code> joins the map asset by lane, so a fallen structure dims with a cross and the clock it fell in its title, the Obj pane says <i>fell 12:26</i>, and each fall is an Events row and a gold diamond on the band.</li>
     </ul>
   </div>
 
@@ -578,7 +785,13 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      `death_details[].death_pos`, which is full precision. */
   var MAP_RADIUS = 10752, MAP_SPAN = 2 * MAP_RADIUS, API = "https://api.deadlock-api.com/v1";
   var players = [], deaths = [], EVENTS = [], OBJECTIVES = [], HERO_NAME = {}, HERO_ICON = {};
-  var COL_T = [], SERIES = { lead:[], k1:[], k2:[], d1:[], d2:[], a1:[], a2:[], pd1:[], pd2:[], od1:[], od2:[], hl1:[], hl2:[], creep:[] };
+  // /v1/assets/items, keyed by the class_name the damage matrix uses: the damage sources that resolve to a real
+  // item or ability (125 of the 165 names in a real match do) get their own icon; the generic ones do not.
+  var ITEM_ICON = {}, ITEM_NAME = {}, DMG = null, MID_BOSS = [];
+  // objectives the map asset has no position for: listed, never placed
+  var OBJ_OFFMAP = [], OBJ_BY_KEY = {}, STRUCT_KEYS = { 1: [], 2: [] };
+  // per-column series, filled in loadMatch from worthAt and the death list
+  var COL_T = [], SERIES = { w1:[], w2:[], lead:[], k1:[], k2:[], d1:[], d2:[] };
   var MATCH = { id:"", loaded:false, why:"" }, ASSET = null;
 
   function uOf(x){ return (x + MAP_RADIUS) / MAP_SPAN; }
@@ -604,17 +817,526 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function cachePut(key, data){
     try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) { /* quota: no cache */ }
   }
+  /* ---------------- the local companion ----------------
+     A helper on loopback that archives the provider's answers for each match, so a match you have opened once opens
+     with no network at all, and a match the provider has not ingested yet can still draw if the helper got it first.
+     It is entirely optional: every path below falls through to api.deadlock-api.com, which stays the only source
+     this page requires. The probe is one request with an immediate answer — a refused connection on 127.0.0.1
+     fails at once, it does not wait for a timeout — and it never blocks a render. */
+  var LOCAL_BASE = "http://127.0.0.1:47615";
+  var LOCAL = { ok: false, why: "not asked", root: "" };
+  var SOURCE = { local: 0, api: 0, browser: 0 };
+  var localProbe = null;
+  function probeLocal(){
+    if (localProbe) return localProbe;
+    localProbe = fetchIn(LOCAL_BASE + "/health", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+      "the local companion").then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(h){
+      LOCAL.ok = !!(h && h.ok);
+      LOCAL.root = (h && h.cache && h.cache.root) || "";
+      LOCAL.why = LOCAL.ok ? "running" : "answered, but not healthy";
+      if (LOCAL.ok) pingLocal();
+      return LOCAL.ok;
+    }).catch(function(){
+      LOCAL.ok = false;
+      LOCAL.why = "not running";
+      return false;
+    });
+    return localProbe;
+  }
+  // Ask the helper to start fetching the match we are about to draw. Fire and forget: if it already has it, the answer
+  // is 204 and nothing happens; if it does not, the next open of this match is instant.
+  function pingLocal(){
+    var id = String(HASH.m || "").trim();
+    if (!LOCAL.ok || !id) return;
+    fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" }).catch(function(){});
+  }
+  // The provider's path -> the helper's path, or "" when the helper does not serve that document. Same document, same
+  // shape: the cache key stays the API url, so a match cached from either source reads back identically.
+  function localUrl(url){
+    if (!LOCAL.ok || url.indexOf(API + "/") !== 0) return "";
+    var rest = url.slice(API.length);
+    var m = /^\/matches\/(\d+)\/metadata$/.exec(rest);
+    if (m) return LOCAL_BASE + "/match/" + m[1] + "/metadata.json";
+    var a = /^\/assets\/(map|heroes|items)$/.exec(rest);
+    if (a) return LOCAL_BASE + "/assets/" + a[1] + ".json";
+    return "";
+  }
+  /* ---------------- the plan a provider-side job is submitted with ----------------
+     Lifted verbatim from the sibling page's demo route (index.html): its constants, its family table, the SQL builders
+     and demoRequest. The page does not invent a query — a second copy of a plan that drifted from the one that has been
+     read back against a real job would submit a shape nobody has ever decoded. This is only ever used when a reader
+     presses "fetch from provider"; with the companion there is nothing to ask. */
+  var DEMO_STAMP = "dm3";        // bump with the query set, the frame constants or the payload shape: it is the cache key's schema
+  var DEMO_FORMAT = "parquet";
+  var CELL = 512;                // measured: 512 * m_cellX + m_vecX is a map coordinate, not the raw float
+  var DEMO_ORIGIN = [-33843.394, -31692.812]; // measured: the translation from that grid into /v1/assets/map's frame
+  var DEMO_RADIUS = 10752;       // /v1/assets/map radius: left = 0.5 + x/21504, top = 0.5 - y/21504
+  var DEMO_CELL_COARSE = 2048;   // the creep cell: 21,504 / 2048 = 10.5 cells across the map, so a lane is a run of cells
+  var DEMO_CAMP_CELL = 256;      // a neutral camp's square: 21,504 / 256 = 84 squares across the map, finer than the gap between camps
+  var DEMO_MAX_ARTIFACT = 2 * 1024 * 1024;  // a runaway artifact is refused, not decoded into the panel
+  // Per family, a ceiling. MEASURED, not guessed: a real dm3 job for a 44-minute match returns 5,066 rows for
+  // creepCells (100,639 bytes) and 1,964 for neutrals, so 4,000 would have refused the one family this page most wants
+  // and quietly fallen back to the single centroid. 8,000 leaves room for a longer match and still does the ceiling's
+  // real job: a query that lost its GROUP BY returns six figures, not six thousand, and fails here rather than painting
+  // a title. Decoding 5,066 rows costs well under a frame.
+  var DEMO_MAX_ROWS = 8000;
+  var DEMO_TTL_MS = 30 * 24 * 3600 * 1000;  // rows are cached: a second open of the match costs no job
+  var DEMO_MISS_TTL_MS = 3600 * 1000;       // a match with no demo is not asked about again for an hour
+  var DEMO_WAIT_S = 20;          // what the client should wait before asking again while queued/running
+  var DEMO_MAX_WAIT_S = 600;
+  var DEMO_RESUBMITS = 2;        // a rejected plan names its query; drop that family and try again, at most twice
+
+  // One query per family, `s` seconds per bucket, so the SQL and the client agree on floor(tick / 64 / s).
+  //
+  // `groups` names the group columns that sit between the bucket and the count, in payload order. One descriptor
+  // describes both ends: the SQL aliases exactly these, and familyRows() reads the row as
+  // [bucket, ...groups, count, (x, y)]. The grammar the view codes against is written out over demoPayload().
+  //
+  // `coords` says whether the family carries a position at all. The positional families average
+  // cell * 512 + vec server-side; damage and kills carry none by design, and the flag is what guarantees it: a
+  // coordinate that should not exist is not dropped at the last layer, it is never read.
+  //
+  // `cell` is set on the one family that also groups by a coarse cell of that width: its cx and cy sit between the
+  // side and the count, which is why they are named in `groups` too — the descriptor the SQL is built from is the
+  // descriptor familyRows() decodes with.
+  //
+  // `est` is the row count measured on the match above — or, where the payload grammar changed after that recording,
+  // the ceiling the reshape can produce. damage and creepCells are the two that moved: damage now carries a side as
+  // well as a kind, so 2 sides x 3 kinds x 30 buckets = 180 rows instead of the 118 (bucket, citadel_type) rows that
+  // were measured; creepCells is a grid whose row count nobody has counted yet.
+  var DEMO_FAMILIES = [
+    { id: "creeps", s: 30, table: "CNPC_Trooper", groups: ["team"], coords: true, est: 43 },
+    { id: "creepsBoss", s: 30, table: "CNPC_TrooperBoss", groups: ["team"], coords: true, est: 22 },
+    // A neutral camp's group column is a camp id derived from where the camp stands, not the game's camp index: this
+    // table does not carry one (measured: camp was 0 for all 43 rows of match 153386736, so every row was the same
+    // camp). The id is x-only and one DEMO_CAMP_CELL wide, so a camp whose troopers straddle a band edge would appear
+    // twice in a bucket; camps do not move, and the row count of a real job is what settles it. The table exists in
+    // every schema this route has seen and is empty when the patch does not use it: 0 rows is the answer, not a failure.
+    { id: "neutrals", s: 60, table: "CNPC_TrooperNeutral", groups: ["camp"], coords: true, est: 0 },
+    // Four tables with the selfsame columns, one query: kind 0 walker, 1 guardian, 2 shrine, 3 boss.
+    { id: "objectives", s: 60, groups: ["team", "kind"], coords: true, est: 32, parts: [
+      { kind: 0, table: "CNPC_Boss_Tier2" },
+      { kind: 1, table: "CNPC_Boss_Tier3" },
+      { kind: 2, table: "CNPC_BarrackBoss" },
+      { kind: 3, table: "CNPC_MidBoss" }
+    ] },
+    { id: "players", s: 5, table: "CCitadelPlayerPawn", groups: ["team"], coords: true, est: 184 },
+    // Counts only, and the two families that carry no position at all: DamageEvent.origin and
+    // BossKilledEvent.entity_position are not in the map frame, so a coordinate from them would be a marker in the
+    // wrong place. `event` is the column the side comes from; `kinds` is the one table that maps a raw enum into the
+    // payload's three damage kinds, and it is measured, not assumed: citadel_type holds 0, 1, 2, 3 and 7 over the 449 s
+    // of the recorded match, where 1 (2,610 events) and 2 (2,256) are the two large buckets, 3 is small (458) and 0 is
+    // a flat 10 events in every 15 s bucket. So 1 -> bullet, 2 -> spirit, 3 -> melee; 0 and 7 are not one of the three
+    // and are filtered out. UNVERIFIED: which raw value means which kind — this table is the one place to correct it.
+    { id: "damage", s: 15, table: "DamageEvent", groups: ["team", "dtype"], coords: false, est: 180,
+      event: "attacker_team_number", kinds: { column: "citadel_type", map: { 1: 0, 2: 1, 3: 2 } } },
+    { id: "kills", s: 15, table: "HeroKilledEvent", groups: ["team"], coords: false, est: 12, event: "victim_team_number" },
+    // The same troopers the creeps family averages, kept instead of collapsed: one row per (bucket, side, coarse cell),
+    // so the cruder family's single front still exists for a cache written before this one and the cells are there for
+    // the lanes. A lane is derived from cells by the geometry the page already builds from the map asset, not by a band
+    // in SQL: this map's lanes run diagonally, so a vertical band would put one lane's troopers in another's front.
+    // est is a ceiling and not a count (a real job has not been read back): 30 buckets x 2 sides x the cells a match
+    // touches, against the page's 4,000-row limit per family.
+    { id: "creepCells", s: 30, table: "CNPC_Trooper", groups: ["team", "cx", "cy"], coords: true, est: 1500, cell: DEMO_CELL_COARSE }
+  ];
+  // A submission travels as ids, and a job's artifacts come back in that same order: the two helpers are how the row
+  // reader learns which grammar an artifact at index 3 was written with.
+  function familyIds(families) {
+    var out = [];
+    for (var i = 0; i < families.length; i++) out.push(families[i].id);
+    return out;
+  }
+  function familyById(id) {
+    for (var i = 0; i < DEMO_FAMILIES.length; i++) if (DEMO_FAMILIES[i].id === id) return DEMO_FAMILIES[i];
+    return null;
+  }
+
+  // The one place the tick bucket is defined. Integer division in the SQL truncates and these ticks are never
+  // negative, so truncate and floor are the same number: the offline test checks the two agree on the fixtures.
+  function bucketSeconds(tick, seconds) {
+    return Math.floor(tick / 64 / seconds);
+  }
+  // Every group expression is a BIGINT, and the cast is not decoration: a column is UInt64 and the 0 stands in for a
+  // null, so coalescing the two widens to DECIMAL - which Parquet writes as a fixed-length byte array, a type this
+  // page's decoder refuses on purpose.
+  function bigint(column) {
+    return "CAST(coalesce(\"" + column + "\", 0) AS BIGINT)";
+  }
+  // WHICH SIDE A TEAM NUMBER IS. Deadlock's replicated m_iTeamNum is 2 for one side and 3 for the other: the recorded
+  // creeps rows are teams 0, 2 and 3, where 0 is a trooper whose team was not replicated yet. The payload's domain is
+  // 0|1 for the two sides and 2 for neutral or unknown, so the mapping happens here, once, in the SQL — a payload that
+  // mixed the two scales would paint one team's creeps in the neutral colour. Anything that is not one of the two side
+  // ids becomes 2, which is also what a patch that renumbers the sides will show: a map with no sides, never a map with
+  // two wrong ones. NOT VERIFIED against a second match; see the doc's "what still needs a live run".
+  function teamSql(column) {
+    var raw = bigint(column);
+    return "CASE WHEN " + raw + " IN (2, 3) THEN " + raw + " - 2 ELSE 2 END";
+  }
+  // A raw enum column folded through one table of {raw value: payload value}. A value the table does not name maps to
+  // -1 and kindFilterSql drops that row, rather than folding it into a neighbour: a patch that renumbers the enum
+  // then loses the rows it cannot classify instead of recolouring them.
+  function mappedSql(column, map) {
+    var cases = [];
+    for (var key in map) if (Object.prototype.hasOwnProperty.call(map, key)) cases.push(" WHEN " + key + " THEN " + map[key]);
+    return "CASE " + bigint(column) + cases.join("") + " ELSE -1 END";
+  }
+  function kindFilterSql(column, map) {
+    var keys = [];
+    for (var key in map) if (Object.prototype.hasOwnProperty.call(map, key)) keys.push(key);
+    return bigint(column) + " IN (" + keys.join(", ") + ")";
+  }
+  function signed(value) {
+    return (value < 0 ? " - " : " + ") + Math.abs(value);
+  }
+  function bucketSql(seconds) {
+    return "floor(tick / 64 / " + seconds + ")";
+  }
+  // Positions go through cell * CELL + vec before they are averaged: averaging the cell and the sub-cell offset
+  // separately would be wrong for any bucket an entity crossed a cell boundary in. The origin is applied here, in
+  // the one place the frame is defined, so what travels is already the coordinate /v1/assets/map draws with.
+  function positionSql(axis) {
+    var column = axis === 0 ? "CBodyComponent__m_cellX" : "CBodyComponent__m_cellY";
+    var vec = axis === 0 ? "CBodyComponent__m_vecX" : "CBodyComponent__m_vecY";
+    return "avg(\"" + column + "\" * " + CELL + " + \"" + vec + "\")" + signed(DEMO_ORIGIN[axis]);
+  }
+  // The same position before anything is averaged, because a GROUP BY cannot hold an aggregate: a cell column has to be
+  // computed per row. The arithmetic is positionSql's, origin included and applied inside instead of outside — avg() is
+  // linear, so the two forms are the same number for the same rows.
+  function rowPositionSql(axis) {
+    var column = axis === 0 ? "CBodyComponent__m_cellX" : "CBodyComponent__m_cellY";
+    var vec = axis === 0 ? "CBodyComponent__m_vecX" : "CBodyComponent__m_vecY";
+    return "\"" + column + "\" * " + CELL + " + \"" + vec + "\"" + signed(DEMO_ORIGIN[axis]);
+  }
+  // A position folded to a square `span` units wide, in the frame's own units, so the id of a place is a property of
+  // where it is and not of how the rows arrived: the same cell on every run, and two runs are diffable.
+  function gridSql(span, axis) {
+    return "CAST(round((" + rowPositionSql(axis) + ") / " + span + ") AS BIGINT)";
+  }
+  // One entity table, thinned to [b, ...groups, n, x, y].
+  function entitySql(family, part) {
+    var bucket = bucketSql(family.s);
+    var side = teamSql("m_iTeamNum");
+    // The coarse-cell family: the cell is in the SELECT and in the GROUP BY both times, because it is an expression of
+    // the row and not a constant — dropping either one collapses every cell back into one centroid per side, which is
+    // the family this one exists to replace.
+    if (family.cell) {
+      var cx = gridSql(family.cell, 0);
+      var cy = gridSql(family.cell, 1);
+      return "SELECT " + bucket + " AS b, " + side + " AS team, " + cx + " AS cx, " + cy + " AS cy, count(*) AS n, "
+        + positionSql(0) + " AS x, " + positionSql(1) + " AS y FROM " + family.table
+        + " GROUP BY " + bucket + ", " + side + ", " + cx + ", " + cy;
+    }
+    // A neutral camp has no side: its group column is the camp's own square, derived from the row's position because the
+    // table carries no camp index. Being an expression, it has to be grouped by as well — a camp that held one id in the
+    // SELECT and another in the GROUP BY would be one row per camp per bucket and a second row per bucket that is the
+    // camp's own average. It is a derived position key, and not the game's camp numbering.
+    var neutral = family.groups[0] === "camp";
+    var select = neutral ? gridSql(DEMO_CAMP_CELL, 0) + " AS camp" : side + " AS team";
+    // The bucket comes first in every branch, union branches included: a UNION takes its column order from the first
+    // branch, so one inconsistent branch would reorder the family's rows and break ORDER BY.
+    var extra = part ? ", " + part.kind + " AS kind" : "";
+    var group = neutral ? bucket + ", " + gridSql(DEMO_CAMP_CELL, 0) : bucket + ", " + side;
+    return "SELECT " + bucket + " AS b, " + select + extra + ", count(*) AS n, "
+      + positionSql(0) + " AS x, " + positionSql(1) + " AS y FROM " + (part ? part.table : family.table)
+      + " GROUP BY " + group;
+  }
+  // A count-only family: [b, ...groups, n], and no x or y column at all — the payload has no coordinate to misplace.
+  // DamageEvent.origin is not in the map frame; neither is BossKilledEvent.entity_position.
+  function eventSql(family) {
+    var bucket = bucketSql(family.s);
+    var side = teamSql(family.event);
+    var kinds = family.kinds || null;
+    var kindColumn = kinds ? ", " + mappedSql(kinds.column, kinds.map) + " AS dtype" : "";
+    var kindGroup = kinds ? ", " + mappedSql(kinds.column, kinds.map) : "";
+    var kindFilter = kinds ? " AND " + kindFilterSql(kinds.column, kinds.map) : "";
+    // `side < 2` is the same expression that decides what a side is: a row whose team is neither side (0 or 1) has no
+    // side to be counted under, so it is dropped here rather than given one. This is the one family pair whose payload
+    // domain is 0|1 only, and the filter is what keeps it exact.
+    return "SELECT " + bucket + " AS b, " + side + " AS team" + kindColumn + ", count(*) AS n FROM " + family.table
+      + " WHERE " + side + " < 2" + kindFilter
+      + " GROUP BY " + bucket + ", " + side + kindGroup
+      + " ORDER BY " + orderList(family);
+  }
+  // One ORDER BY term per column the family groups by, plus the bucket: a family with two group columns and one with
+  // three would otherwise both end at "1, 2", the artifact's tail would be in hash order, and two runs of the same
+  // match would not be comparable files.
+  function orderList(family) {
+    var terms = [];
+    for (var i = 1; i <= family.groups.length + 1; i++) terms.push(i);
+    return terms.join(", ");
+  }
+  // The query for one family, as a string the API can plan. Objectives are four tables with the selfsame columns, so
+  // they are one query rather than four: same parse, one artifact, one family in the payload.
+  function querySql(family) {
+    if (family.event) return eventSql(family);
+    if (!family.parts) return entitySql(family, null) + " ORDER BY " + orderList(family);
+    var branches = [];
+    for (var p = 0; p < family.parts.length; p++) branches.push(entitySql(family, family.parts[p]));
+    return "SELECT * FROM (" + branches.join(" UNION ALL ") + ") t ORDER BY " + orderList(family);
+  }
+  function demoQueries(families) {
+    var list = families || DEMO_FAMILIES;
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      out.push({ id: list[i].id, s: list[i].s, est: list[i].est, sql: querySql(list[i]) });
+    }
+    return out;
+  }
+  function demoRequest(matchId, families) {
+    var queries = demoQueries(families);
+    var sql = [];
+    for (var i = 0; i < queries.length; i++) sql.push(queries[i].sql);
+    return { match_id: +matchId, format: DEMO_FORMAT, queries: sql };
+  }
+
+  /* ---------------- reading the companion's parquet artifacts ----------------
+     Lifted verbatim from the sibling page (index.html, the thrift/hybrid/snappy/plain/utf8/byteString/readColumn/
+     parquetRows group): it is the only decoder in this project that has been run against real artifacts, and a second
+     copy that drifts would decode the same file two different ways. Nothing in this page writes parquet; this only
+     reads what the companion already archived, and anything it does not understand throws rather than returning a
+     half-decoded row that would draw as a plausible-looking map. */
+  function thrift(bytes, start) {
+    var at = start || 0;
+    function varint() {
+      var x = 0, scale = 1, c;
+      do { c = bytes[at++]; x += (c & 127) * scale; scale *= 128; } while (c & 128);
+      return x;
+    }
+    function zigzag() { var u = varint(); return (u % 2) ? -(u + 1) / 2 : u / 2; }
+    function value(type) {
+      switch (type) {
+        case 1: return true;
+        case 2: return false;
+        case 3: return bytes[at++];
+        case 4: case 5: case 6: return zigzag();
+        case 7: { var d = new DataView(bytes.buffer, bytes.byteOffset + at); var v = d.getFloat64(0, true); at += 8; return v; }
+        case 8: { var n = varint(); var b = bytes.subarray(at, at + n); at += n; return b; }
+        case 9: case 10: {
+          var h = bytes[at++], count = h >> 4, et = h & 15, list = [];
+          if (count === 15) count = varint();
+          for (var i = 0; i < count; i++) list.push(value(et));
+          return list;
+        }
+        case 11: { // map: not written by parquet-rs for these files, but cheap to survive
+          var size = varint(), map = {};
+          if (!size) return map;
+          var kv = bytes[at++], kt = kv >> 4, vt = kv & 15;
+          for (var m = 0; m < size; m++) { var key = value(kt); map[key] = value(vt); }
+          return map;
+        }
+        case 12: return struct();
+        default: throw new Error("thrift " + type);
+      }
+    }
+    function struct() {
+      var out = {}, last = 0;
+      for (;;) {
+        var h = bytes[at++];
+        if (h === 0) return out;
+        var delta = h >> 4, type = h & 15;
+        var id = delta === 0 ? zigzag() : last + delta;
+        last = id;
+        out[id] = value(type);
+      }
+    }
+    return { struct: struct, pos: function () { return at; } };
+  }
+  // RLE / bit-packed hybrid: definition levels and dictionary indices, both written this way.
+  function hybrid(bytes, width, count) {
+    var out = [], at = 0, nbytes = Math.ceil(width / 8);
+    while (out.length < count && at < bytes.length) {
+      var header = 0, scale = 1, c;
+      do { c = bytes[at++]; header += (c & 127) * scale; scale *= 128; } while (c & 128);
+      if (header & 1) {
+        var groups = header >> 1, start = at;
+        for (var i = 0; i < groups * 8; i++) {
+          var v = 0;
+          for (var k = 0; k < width; k++) {
+            var bit = i * width + k;
+            v |= ((bytes[start + (bit >> 3)] >> (bit & 7)) & 1) << k;
+          }
+          out.push(v);
+        }
+        at = start + groups * width;
+      } else {
+        var run = header >> 1, rv = 0;
+        for (var r = 0; r < nbytes; r++) rv |= bytes[at + r] << (8 * r);
+        at += nbytes;
+        for (var q = 0; q < run; q++) out.push(rv);
+      }
+    }
+    return out.slice(0, count);
+  }
+  function snappy(bytes) {
+    var at = 0, len = 0, scale = 1, c;
+    do { c = bytes[at++]; len += (c & 127) * scale; scale *= 128; } while (c & 128);
+    var out = new Uint8Array(len), o = 0;
+    while (at < bytes.length) {
+      var tag = bytes[at++], kind = tag & 3, n, off, i;
+      if (kind === 0) {
+        n = tag >> 2;
+        if (n >= 60) { var nb = n - 59; n = 0; for (i = 0; i < nb; i++) n |= bytes[at + i] << (8 * i); at += nb; }
+        n += 1;
+        out.set(bytes.subarray(at, at + n), o); at += n; o += n;
+      } else {
+        if (kind === 1) { n = 4 + ((tag >> 2) & 7); off = ((tag >> 5) << 8) | bytes[at++]; }
+        else if (kind === 2) { n = (tag >> 2) + 1; off = bytes[at] | (bytes[at + 1] << 8); at += 2; }
+        else { n = (tag >> 2) + 1; off = bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24); at += 4; }
+        for (i = 0; i < n; i++) out[o + i] = out[o - off + i];
+        o += n;
+      }
+    }
+    return out;
+  }
+  function plain(bytes, type, count) {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var out = [], at = 0;
+    for (var i = 0; i < count; i++) {
+      if (type === 5) { out.push(view.getFloat64(at, true)); at += 8; }
+      else if (type === 4) { out.push(view.getFloat32(at, true)); at += 4; }
+      else if (type === 1) { out.push(view.getInt32(at, true)); at += 4; }
+      else if (type === 2) { // int64 as two halves: no BigInt in a Panorama CEF build we control, and these are counts
+        var lo = view.getUint32(at, true), hi = view.getInt32(at + 4, true);
+        out.push(hi * 4294967296 + lo); at += 8;
+      } else if (type === 6) { // a family label, in the pages the writer did not dictionary-encode
+        var len = view.getUint32(at, true);
+        out.push(utf8(bytes.subarray(at + 4, at + 4 + len)));
+        at += 4 + len;
+      } else throw new Error("plain " + type);
+    }
+    return out;
+  }
+  function utf8(bytes) {
+    var text = "";
+    for (var i = 0; i < bytes.length; i++) {
+      var b = bytes[i];
+      if (b < 0x80) text += String.fromCharCode(b);
+      else if (b > 0xbf) {
+        var n = b < 0xe0 ? 1 : b < 0xf0 ? 2 : 3;
+        var cp = b & (0x3f >> n);
+        while (n-- && i + 1 < bytes.length) cp = (cp << 6) | (bytes[++i] & 0x3f);
+        text += String.fromCharCode(cp);
+      }
+    }
+    return text;
+  }
+  // One flat parquet file -> [{column: value}]. Anything this does not understand throws: a half-decoded artifact
+  // must not become a plausible-looking map.
+  function parquetRows(bytes) {
+    if (bytes.length < 12 || bytes[0] !== 0x50 || bytes[1] !== 0x41 || bytes[2] !== 0x52 || bytes[3] !== 0x31) throw new Error("not parquet");
+    var tail = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 8);
+    var meta = thrift(bytes, bytes.length - 8 - tail.getUint32(0, true)).struct();
+    var leaves = [];
+    for (var s = 1; s < meta[2].length; s++) {
+      var element = meta[2][s];
+      leaves.push({ name: byteString(element[4]), type: element[1], optional: element[3] === 1 });
+    }
+    var rows = [];
+    for (var g = 0; g < meta[4].length; g++) {
+      var group = meta[4][g], columns = [];
+      for (var c = 0; c < group[1].length; c++) columns.push(readColumn(bytes, group[1][c][3], leaves[c]));
+      for (var r = 0; r < group[3]; r++) {
+        var row = {};
+        for (var k = 0; k < leaves.length; k++) row[leaves[k].name] = columns[k][r];
+        rows.push(row);
+      }
+    }
+    return rows;
+  }
+  function byteString(raw) {
+    if (!raw) return "";
+    var text = "";
+    for (var i = 0; i < raw.length; i++) text += String.fromCharCode(raw[i]);
+    return text;
+  }
+  function readColumn(bytes, meta, leaf) {
+    var out = [], dict = null, maxDef = leaf.optional ? 1 : 0;
+    var at = meta[11] !== undefined ? meta[11] : meta[9];
+    var codec = meta[4];
+    for (var guard = 0; out.length < meta[5] && guard < 1024; guard++) {
+      var head = thrift(bytes, at), page = head.struct(), body = head.pos();
+      var payload = bytes.subarray(body, body + page[3]);
+      at = body + page[3];
+      if (codec === 1) payload = snappy(payload);
+      else if (codec !== 0) throw new Error("codec " + codec);
+      if (page[1] === 2) { dict = plain(payload, meta[1], page[7][1]); continue; }
+      if (page[1] !== 0) throw new Error("page " + page[1]);
+      var header = page[5], at2 = 0, defs = null;
+      if (maxDef > 0) {
+        var len = payload[0] | (payload[1] << 8) | (payload[2] << 16) | (payload[3] << 24);
+        at2 = 4 + len;
+        defs = hybrid(payload.subarray(4, at2), 1, header[1]);
+      }
+      var values;
+      if (header[2] === 0) values = plain(payload.subarray(at2), meta[1], header[1]);
+      else if (header[2] === 8 || header[2] === 2) {
+        if (!dict) throw new Error("no dictionary");
+        var idx = hybrid(payload.subarray(at2 + 1), payload[at2], header[1]);
+        values = [];
+        for (var v = 0; v < header[1]; v++) values.push(dict[idx[v]]);
+      } else throw new Error("encoding " + header[2]);
+      var next = 0;
+      for (var n = 0; n < header[1]; n++) out.push(!defs || defs[n] === maxDef ? values[next++] : null);
+    }
+    return out.slice(0, meta[5]);
+  }
+
+  /* ---------------- a request that cannot hang ----------------
+     A 429 produces a rejection and a card; a request that simply never answers produces nothing at all, which is the one
+     failure mode that looks like a broken mod: no map, no reason, a header reading its defaults. So every request this
+     page makes for a document has a deadline and an AbortController. The controller is created per call, so a Retry is a
+     fresh request rather than a reused, already-aborted one. */
+  var PROVIDER_TIMEOUT_MS = 15000, LOCAL_TIMEOUT_MS = 2000;
+  function timeoutError(ms, what){
+    var e = new Error("No answer within " + Math.round(ms / 1000) + " seconds" +
+      (what ? " from " + what : "") + ". A throttled request can hang rather than fail, and Retry asks again.");
+    e.timedOut = true;
+    return e;
+  }
+  function fetchIn(url, opts, ms, what){
+    var o = {}, k;
+    for (k in (opts || {})) if (Object.prototype.hasOwnProperty.call(opts, k)) o[k] = opts[k];
+    // one controller per request: the timer aborts THIS request, and a Retry builds a fresh one
+    var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    if (controller) o.signal = controller.signal;
+    return new Promise(function(resolve, reject){
+      var done = false, timer = 0;
+      function settle(fn, value){
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        fn(value);
+      }
+      timer = setTimeout(function(){
+        if (controller){ try { controller.abort(); } catch (e) { /* already settled */ } }
+        settle(reject, timeoutError(ms, what));
+      }, ms);
+      // both callbacks, so the abort lands here and never becomes an unhandled rejection of its own
+      fetch(url, o).then(function(r){ settle(resolve, r); }, function(e){ settle(reject, e); });
+    });
+  }
+
   function getJSON(url, ttlMs){
     var key = CACHE_PREFIX + url;
     if (ttlMs) {
       var cached = cacheGet(key, ttlMs);
-      if (cached) return Promise.resolve(cached);
+      // A hit is served from this browser's own store; saying "api" for it would be a lie.
+      if (cached) { SOURCE.browser++; return Promise.resolve(cached); }
     }
-    return fetch(url, { mode: "cors" }).then(function(r){
-      if (!r.ok) throw new Error(url.replace(API, "") + " -> HTTP " + r.status);
-      return r.json().then(function(data){
-        if (ttlMs) cachePut(key, data);
-        return data;
+    return probeLocal().then(function(){
+      var local = localUrl(url);
+      if (!local) return null;
+      // A miss here is normal (a half-filled cache, or a match the helper has not finished): the provider answers next.
+      return fetchIn(local, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).catch(function(){ return null; });
+    }).then(function(fromLocal){
+      if (fromLocal) { SOURCE.local++; if (ttlMs) cachePut(key, fromLocal); return fromLocal; }
+      return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com").then(function(r){
+        if (!r.ok) throw new Error(url.replace(API, "") + " -> HTTP " + r.status);
+        return r.json().then(function(data){ SOURCE.api++; if (ttlMs) cachePut(key, data); return data; });
       });
     });
   }
@@ -626,6 +1348,40 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (url) el.setAttribute("href", url);
     el.setAttribute("opacity", String(opacity));
   }
+  /* ---------------- net worth: the only per-time economy in the record ----------------
+     `players[].stats` is a ~3-minute series of { time_stamp_s, net_worth }. Anything between two samples is an
+     interpolation and the last sample is held after it, because the record stops there. A player with no rows
+     has no worth at all: worthAt returns null, and every caller says so rather than printing a number. This is
+     the one helper the Net pane and the band's team totals both read. */
+  function worthRows(p){
+    if (p._w) return p._w;
+    var out = [], rows = p.stats || [];
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (!r) continue;
+      var t = Number(r.time_stamp_s), w = Number(r.net_worth);
+      if (!isFinite(t) || !isFinite(w)) continue;
+      out.push([t, w]);
+    }
+    out.sort(function(a, b){ return a[0] - b[0]; });
+    if (out.length && out[0][0] > 0) out.unshift([0, 0]);   // souls start at zero, so interpolate from there
+    p._w = out;
+    return out;
+  }
+  function worthAt(p, t){
+    var w = worthRows(p);
+    if (!w.length) return null;
+    if (t <= w[0][0]) return w[0][1];
+    for (var i = 1; i < w.length; i++){
+      var a = w[i - 1], b = w[i];
+      if (t <= b[0]){
+        var span = b[0] - a[0];
+        return span > 0 ? a[1] + (b[1] - a[1]) * ((t - a[0]) / span) : b[1];
+      }
+    }
+    return w[w.length - 1][1];
+  }
+
   /* A player's samples: 1 Hz, per-player box, dead samples carried forward from the last living one, and a
      respawn teleport marked so nothing interpolates across it. A death→respawn jump is a straight line over
      the whole map at 1 Hz: CUT_UNITS_S is the speed above which a step is a teleport, not movement. */
@@ -664,10 +1420,47 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var x = at2.left_relative * 1000, y = at2.top_relative * 1000;
       var core = name.indexOf("_core") > 0, titan = name.indexOf("_titan") > 0;
       var side = core ? 22 : titan ? 18 : 13;
-      gStructures.appendChild(svgEl("rect", { x: x - side / 2, y: y - side / 2, width: side, height: side,
+      // One group per structure, carrying the asset's own name, so paintStructures can read the fall state off
+      // OBJ_BY_KEY without re-deriving the geometry. The cross and the title live in the same group.
+      var g = svgEl("g", { "data-key": name, opacity: "1" });
+      g.appendChild(svgEl("rect", { x: x - side / 2, y: y - side / 2, width: side, height: side,
         transform: "rotate(45 " + x + " " + y + ")", fill: team === "1" ? "rgba(232,146,12,.85)" : "rgba(77,127,224,.85)",
         stroke: "rgba(6,8,5,.85)", "stroke-width": "1.5" }));
+      var c = Math.round(side * 0.6);
+      var cr = svgEl("g", { "data-role": "fell", display: "none" });
+      cr.appendChild(svgEl("path", { fill: "none", stroke: "#FFED79", "stroke-width": "1.6", "stroke-linecap": "round",
+        d: "M" + (x - c) + " " + (y - c) + "L" + (x + c) + " " + (y + c) +
+           "M" + (x + c) + " " + (y - c) + "L" + (x - c) + " " + (y + c) }));
+      g.appendChild(cr);
+      g.appendChild(svgEl("title", {}));
+      gStructures.appendChild(g);
     });
+  }
+
+  /* A structure reads as fallen from the second the record says it fell: dimmed to .25 with a cross over it, and
+     the destruction clock in its title. Live ones are left exactly as drawStructures drew them. */
+  var structSig = "";
+  function paintStructures(){
+    var guys = gStructures.childNodes, i;
+    var sig = "";
+    for (i = 0; i < guys.length; i++){
+      var key = guys[i].getAttribute ? guys[i].getAttribute("data-key") : "";
+      if (!key) continue;
+      var s = OBJ_BY_KEY[key];
+      if (s && s.t <= clockT) sig += key + ",";
+    }
+    if (sig === structSig) return;
+    structSig = sig;
+    for (i = 0; i < guys.length; i++){
+      var g = guys[i], nm = g.getAttribute ? g.getAttribute("data-key") : "";
+      if (!nm) continue;
+      var o = OBJ_BY_KEY[nm], fallen = !!(o && o.t <= clockT);
+      g.setAttribute("opacity", fallen ? "0.25" : "1");
+      var cross = g.querySelector('[data-role="fell"]');
+      if (cross) cross.setAttribute("display", fallen ? "" : "none");
+      var ttl = g.querySelector("title");
+      if (ttl) ttl.textContent = (o ? o.label : nm) + " \u00b7 " + (fallen ? "fell " + fmt(o.t) : "standing");
+    }
   }
   function drawZiplines(paths){
     gZiplines.innerHTML = "";
@@ -698,8 +1491,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function loadMatch(id){
     var jobs = [getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH), getJSON(API + "/assets/map", TTL_ASSET)];
     jobs.push(getJSON(API + "/assets/heroes", TTL_ASSET).catch(function(){ return []; }));
+    // the item table rides in the same batch and the same localStorage TTL as the hero and map tables: it is one
+    // more request for the whole session, and it is what turns a damage-source name into a recognisable icon
+    jobs.push(getJSON(API + "/assets/items", TTL_ASSET).catch(function(){ return []; }));
     return Promise.all(jobs).then(function(res){
-      var info = (res[0] && res[0].match_info) || {}, assets = res[1] || {}, heroes = res[2] || [];
+      var info = (res[0] && res[0].match_info) || {}, assets = res[1] || {}, heroes = res[2] || [], items = res[3] || [];
       heroes.forEach(function(h){
         if (!h || !h.id) return;
         HERO_NAME[h.id] = h.name;
@@ -707,16 +1503,37 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         var im = h.images || {};
         HERO_ICON[h.id] = im.minimap_image_webp || im.minimap_image || im.icon_image_small_webp || im.icon_image_small || "";
       });
+      ITEM_ICON = {}; ITEM_NAME = {};
+      (items || []).forEach(function(it){
+        if (!it || !it.class_name) return;
+        if (it.image_webp) ITEM_ICON[it.class_name] = it.image_webp;
+        if (it.name) ITEM_NAME[it.class_name] = it.name;
+      });
       DURATION = Number(info.duration_s) || 0;
       MATCH = { id: String(id), loaded: true, why: "" };
 
+      // Art. mid_tunnels and rat_tunnels are two more full renders of the same city, so they start at 0: they are
+      // a mode set from the Display menu, never a stack over the base map.
       setArt("artBase", assets.images && assets.images.mid, 1);
-      setArt("artTunnels", assets.images && assets.images.mid_tunnels, 0.38);
-      setArt("artRats", assets.images && assets.images.rat_tunnels, 0.22);
+      setArt("artTunnels", assets.images && assets.images.mid_tunnels, 0);
+      setArt("artRats", assets.images && assets.images.rat_tunnels, 0);
       setArt("artFrame", assets.images && assets.images.frame, 0.55);
+      setArtMode(artMode);
       ASSET = assets;
       var line = document.getElementById("matchLine");
       if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min";
+      var src = document.getElementById("srcLine");
+      if (src){
+        var reads = SOURCE.local + SOURCE.api + SOURCE.browser;
+        src.textContent = SOURCE.local ? "local" : SOURCE.api ? "api" : reads ? "browser cache" : "api";
+        src.title = SOURCE.local
+          ? "This map's data came from the local companion at " + LOCAL_BASE + " (" + SOURCE.local + " of " + reads +
+            " documents), cache " + (LOCAL.root || "?")
+          : "This map's data came from api.deadlock-api.com; no local companion answered on " + LOCAL_BASE +
+            " (" + LOCAL.why + ")";
+      }
+      var tot = document.getElementById("clockTot");
+      if (tot) tot.textContent = " / " + fmt(DURATION);
       // the design's SCHEMATIC objectives (MID / URN / REJUV) are placeholders; the real slots are drawn from
       // the map asset, so the placeholder group is emptied rather than left under the real art
       var fakeObj = document.getElementById("gObjectives");
@@ -725,6 +1542,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       drawZiplines(assets.zipline_paths);
       drawCamps(assets.neutral_camps);
       buildLanes(assets.objective_positions);
+      buildObjectives(info, assets.objective_positions);
+      MID_BOSS = (info.mid_boss || []).slice();
+      DMG = buildDamageIndex(info.damage_matrix);
 
       var roster = (info.players || []).slice().sort(function(a, b){ return (a.player_slot || 0) - (b.player_slot || 0); });
       var bySlot = {};
@@ -743,8 +1563,13 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         (p.death_details || []).forEach(function(dd){
           var pos = dd.death_pos;
           if (!pos || !isFinite(pos.x) || !isFinite(pos.y)) return;
+          // `death_details` carries no ability, but time_to_kill_s is exact, so it is worth keeping
+          // death_pos and killer_pos are both full precision in death_details; neither is interpolated
+          var kp = dd.killer_pos;
+          var hasK = !!(kp && isFinite(kp.x) && isFinite(kp.y));
           deaths.push({ t: Number(dd.game_time_s) || 0, u: uOf(pos.x), v: vOf(pos.y), team: entry.team,
-            slot: entry.slot, killer: dd.killer_player_slot });
+            slot: entry.slot, killer: dd.killer_player_slot, ttk: Number(dd.time_to_kill_s) || 0,
+            ku: hasK ? uOf(kp.x) : null, kv: hasK ? vOf(kp.y) : null });
         });
       });
       deaths.sort(function(a, b){ return a.t - b.t; });
@@ -752,26 +1577,41 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       // Kills: a death's killer names the player who got it, so this is the record's own pairing.
       var byPlayerSlot = {};
       players.forEach(function(p){ byPlayerSlot[p.slot] = p; });
-      EVENTS = deaths.map(function(d){
+      deaths.forEach(function(d){
+        var k = byPlayerSlot[d.killer], v = byPlayerSlot[d.slot];
+        d.kTeam = k ? k.team : 0;
+        d.kName = k ? k.name : "";
+        d.vName = v ? v.name : "";
+      });
+      var killEvents = deaths.map(function(d){
         var victim = byPlayerSlot[d.slot], killer = byPlayerSlot[d.killer];
         if (!killer) return null;
-        return { t: d.t, team: killer.team, kind: "kill", who: killer, whom: victim,
+        return { t: d.t, team: killer.team, kind: "kill", who: killer, whom: victim, ttk: d.ttk, src: killSource(d),
+          u: d.u, v: d.v, ku: d.ku, kv: d.kv,
           text: "<b>" + killer.name + "</b> killed " + (victim ? victim.name : "a player") };
-      }).filter(Boolean).sort(function(a, b){ return a.t - b.t; });
+      }).filter(Boolean);
+      // objective falls are events too: sorted with the kills, on their owner's colour
+      var objEvents = OBJECTIVES.map(function(o){
+        return { t: o.t, team: o.owner, kind: "objective", who: null, whom: null, obj: o,
+          text: "<b>" + o.label + "</b> fell" };
+      });
+      EVENTS = killEvents.concat(objEvents).sort(function(a, b){ return a.t - b.t; });
 
       // The timeline's columns. Net worth is the only per-time economy the metadata carries, so the lead
       // line is team worth; the kills/deaths columns come from the deaths above.
-      COL_T = []; (["lead","k1","k2","d1","d2","a1","a2","pd1","pd2","od1","od2","hl1","hl2","creep"]).forEach(function(k){ SERIES[k] = []; });
+      // only the series this build reads: assists, per-player and objective damage have no per-time source in
+      // either endpoint, and the rows that used to print them as dashes are gone with them
+      COL_T = []; (["w1","w2","lead","k1","k2","d1","d2"]).forEach(function(k){ SERIES[k] = []; });
       for (var c = 0; c < COLUMNS; c++){
         var t = (c / (COLUMNS - 1)) * DURATION;
         COL_T.push(t);
         var w1 = 0, w2 = 0;
         players.forEach(function(p){
-          var best = 0;
-          (p.stats || []).forEach(function(row){ if ((row.time_stamp_s || 0) <= t) best = Math.max(best, Number(row.net_worth) || 0); });
-          if (!best) best = p.net * (t / (DURATION || 1));
-          if (p.team === 1) w1 += best; else w2 += best;
+          var w = worthAt(p, t);        // null when the record has no stats rows for this player
+          if (w === null) return;
+          if (p.team === 1) w1 += w; else w2 += w;
         });
+        SERIES.w1.push(w1); SERIES.w2.push(w2);
         SERIES.lead.push(Math.round(w1 - w2));
         var k1 = 0, k2 = 0, d1 = 0, d2 = 0;
         deaths.forEach(function(d){
@@ -781,9 +1621,20 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           if (d.team === 1) d1++; else d2++;
         });
         SERIES.k1.push(k1); SERIES.k2.push(k2); SERIES.d1.push(d1); SERIES.d2.push(d2);
-        SERIES.a1.push(0); SERIES.a2.push(0);
-        SERIES.pd1.push(0); SERIES.pd2.push(0); SERIES.od1.push(0); SERIES.od2.push(0);
-        SERIES.hl1.push(0); SERIES.hl2.push(0); SERIES.creep.push(0);
+      }
+
+      // The demo layers are a separate, optional read: the provider's answer is already drawn without them, and a
+      // machine with no companion never asks for a byte of this. Whichever way it lands, the menu and the Creeps
+      // pane are told, because a group that is disabled for a reason has to be able to say the reason.
+      if (LOCAL.ok){
+        demoLoad(id).then(function(){
+          demoClusters = null; demoSig = "";
+          renderDemoMenu(); paintDemo(); paintCreeps();
+        });
+      } else {
+        DEMO = { ok: false, why: "no companion", id: String(id), rows: null };
+        demoSig = "";
+        renderDemoMenu(); paintDemo(); paintCreeps();
       }
       return MATCH;
     });
@@ -792,13 +1643,498 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function colIndexFor(t){ return Math.max(0, Math.min(COLUMNS - 1, Math.round((t / DURATION) * (COLUMNS - 1)))); }
 
   /* A team is named by the game's own strings, not by its colour and not by its index: the metadata's team 0
-     is The Hidden King and team 1 The Archmother (citadel_main_english.txt). One name, everywhere. */
-  var TEAM_NAME = ["THE HIDDEN KING", "THE ARCHMOTHER"];
-  var teamName = function(team){ return TEAM_NAME[team === 2 ? 1 : 0]; };
+     is The Hidden King and team 1 The Archmother (citadel_main_english.txt). One name, everywhere — and now the
+     map legend says it too, so the legend and the header cannot disagree. */
+  var TEAM_LABEL = ["The Hidden King", "The Archmother"];
+  var teamLabel = function(team){ return TEAM_LABEL[team === 2 ? 1 : 0]; };
 
-  /* objectives that fall: NOT WIRED. match_info.objectives carries `team_objective_id` (a number) and the
-     asset publishes positions by name, and no id->name table exists in either. Rather than guess a mapping,
-     the fallen-objective story is left out of this build; the static positions are drawn from the asset. */
+  function thousands(n){
+    var s = String(Math.round(Math.abs(Number(n) || 0))), out = "", c = 0;
+    for (var i = s.length - 1; i >= 0; i--){
+      out = s.charAt(i) + out;
+      if (++c % 3 === 0 && i > 0) out = " " + out;
+    }
+    return (Number(n) < 0 ? "\u2212" : "") + out;
+  }
+  function esc(s){
+    return String(s === undefined || s === null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function tc(s){ return s ? s.charAt(0) + s.slice(1).toLowerCase() : s; }
+  function laneName(suffix){
+    for (var i = 0; i < LANES.length; i++) if (LANES[i].id === suffix) return LANES[i].name;
+    return "";
+  }
+
+  /* ---------------- the demo layers: what the provider cannot answer ----------------
+     Trooper positions, lane-boss squads, neutral camps and structure health exist in the match's own demo file and
+     nowhere else — api.deadlock-api.com has no route for any of them. The local companion archives those artifacts for
+     a match it has seen; this page reads them only when it answers. If it does not, DEMO stays {ok:false} and every
+     painter below returns immediately, so a machine without a companion draws exactly what it drew before. */
+  var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
+  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false };
+  // the bucket width each family is written with, and the families this page knows how to draw: an artifact whose id is
+  // not in this list is ignored, never guessed at
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 60 };
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives"];
+  var demoSig = "", demoClusters = null, demoClustersId = "";
+
+  /* The manifest carries `q`, the contract stamp, and every family the helper archived. Two things follow from that:
+     a cache entry is only valid for the stamp that wrote it (ps2d:demo:<q>:<id>), and a family this page does not draw
+     is skipped rather than guessed at, so a helper that grows a family does not break a reader that is behind it. The
+     served demo.json is fetched every time — it is a few hundred bytes on loopback and it is the only thing that says
+     which stamp, and therefore which cache entry, applies. */
+  function demoLoad(id){
+    if (!LOCAL.ok){ DEMO = { ok: false, why: "no companion", id: id, rows: null }; return Promise.resolve(DEMO); }
+    return fetch(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" })
+      .then(function(r){ if (!r.ok) throw new Error("demo.json HTTP " + r.status); return r.json(); })
+      .then(function(man){
+        var q = String((man && man.q) || "dm2");
+        // an entry written under an older stamp is a miss, not a decode with the wrong grammar
+        var cached = cacheGet(CACHE_PREFIX + "demo:" + q + ":" + id, TTL_MATCH);
+        if (cached && cached.creeps){
+          DEMO = { ok: true, why: "browser cache", id: id, q: q, rows: cached };
+          return DEMO;
+        }
+        var fams = (man && man.families) ? man.families : [], jobs = [];
+        fams.forEach(function(f){
+          if (!f || !f.artifact || DEMO_DRAW.indexOf(f.id) < 0) return;
+          if (f.s && !DEMO_S[f.id]) DEMO_S[f.id] = f.s;
+          jobs.push(fetch(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }).then(function(r){
+            if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
+            return r.arrayBuffer();
+          }).then(function(buf){
+            return { id: f.id, rows: parquetRows(new Uint8Array(buf)) };
+          }));
+        });
+        if (!jobs.length) throw new Error("no drawable family in " + q);
+        return Promise.all(jobs).then(function(parts){
+          var rows = {}, kept = 0;
+          // a family over the ceiling is dropped, not fatal: losing creepCells falls back to the single centroid, and
+          // losing one family must never cost the other four
+          parts.forEach(function(part){
+            if (part.rows.length > DEMO_MAX_ROWS) return;
+            rows[part.id] = part.rows; kept++;
+          });
+          if (!kept) throw new Error("every family was over " + DEMO_MAX_ROWS + " rows");
+          DEMO = { ok: true, why: "companion", id: id, q: q, rows: rows };
+          cachePut(CACHE_PREFIX + "demo:" + q + ":" + id, rows);
+          // the pre-stamp key this page used before; dropping it keeps an old shape from ever being read again
+          try { localStorage.removeItem(CACHE_PREFIX + "demo:" + id); } catch (e) { /* no cache */ }
+          return DEMO;
+        });
+      })
+      .catch(function(e){
+        // a 404, a decode throw or a quota error leaves the page exactly as it was
+        DEMO = { ok: false, why: String((e && e.message) || e), id: id, q: "", rows: null };
+        return DEMO;
+      });
+  }
+
+  /* ---------------- fetching the same rows from the provider, on a press ----------------
+     A reader without the companion can ask api.deadlock-api.com for the same artifacts, and the whole point of this
+     block is that asking is bounded. Every rule below is a bound, not a nicety:
+
+       · ONE JOB carries all five families this page draws — one POST, one poll loop, one artifact batch.
+       · NOTHING HERE RUNS ON ITS OWN. No probe, no timer, no load-time request: the plan is submitted from a click and
+         from nothing else, and the button is not even rendered when the rows are already on disk.
+       · ONE JOB AT A TIME per browser, across tabs: a lock with a 90 s life is taken before the POST and released on
+         every exit path.
+       · THE JOB ID IS REMEMBERED per match, so a reload (or a second press) polls the job it already has instead of
+         submitting a second one.
+       · A MATCH WITH NO DEMO IS REMEMBERED for 24 h. A 429 is shown and waited out to the provider's own number, capped
+         at 10 s, and never retried in a loop.
+       · TEN SUBMISSIONS AN HOUR per browser, counted in localStorage and said out loud when it stops.
+
+     The rows it decodes are cached under exactly the key the local path uses (ps2d:demo:<q>:<id>), so after one
+     successful job the two sources are indistinguishable and the next open costs nothing. */
+  var DQ = { LOCK: "ps2d:lock", JOB: "ps2d:job:", MISS: "ps2d:nodemo:", BUDGET: "ps2d:jobs:",
+    LOCK_MS: 90 * 1000, MISS_MS: 24 * 3600 * 1000, MAX_PER_HOUR: 10, POLL_CAP_S: 10, JOB_MAX_AGE: 15 * 60 * 1000 };
+  var JOB = { phase: "", id: "", fams: null, started: 0, ctrl: null, poll: 0, tick: 0, note: "" };
+
+  function qStore(k, v){ try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }
+    catch (e) { /* no store: the guards still bound this tab */ } }
+  function qRead(k){ try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function qNum(k){ var v = Number(qRead(k)); return isFinite(v) ? v : 0; }
+
+  function jobLockAge(){
+    var t = qNum(DQ.LOCK);
+    if (!t) return -1;
+    if (Date.now() - t > DQ.LOCK_MS){ qStore(DQ.LOCK, null); return -1; }
+    return Date.now() - t;
+  }
+  function jobHourUsed(){
+    var hour = Math.floor(Date.now() / 3600000);
+    var v = qNum(DQ.BUDGET + hour);
+    return { hour: hour, used: isFinite(v) ? v : 0 };
+  }
+  function jobSpend(){
+    var h = jobHourUsed();
+    qStore(DQ.BUDGET + h.hour, String(h.used + 1));
+    return h.used + 1;
+  }
+  function jobWait(body, retryHeader){
+    var s = parseInt(retryHeader, 10);
+    if (!(s > 0) && body){
+      if (isFinite(+body.next_request_in)) s = +body.next_request_in;
+      else if (body.quota && isFinite(+body.quota.period)) s = +body.quota.period;
+      else if (isFinite(+body.retry_after)) s = +body.retry_after;
+    }
+    if (!(s > 0)) s = 2;
+    return Math.min(Math.max(1, Math.round(s)), DQ.POLL_CAP_S);   // the provider's own wait, capped at 10 s
+  }
+
+  function jobSay(phase, note){
+    JOB.phase = phase;
+    JOB.note = note || "";
+    var label = { "": "fetch demo", queued: "queued", running: "running", done: "done",
+      nodemo: "no demo for this match", wait: "provider asked us to wait", cancelled: "cancelled",
+      error: "fetch failed" }[phase] || phase;
+    var b = document.getElementById("btnDemoFetch");
+    if (b){
+      var t = label;
+      if (phase === "running" || phase === "queued"){
+        var secs = Math.max(0, Math.round((Date.now() - JOB.started) / 1000));
+        t = label + (phase === "running" ? " " + secs + " s" : " " + secs + " s");
+      }
+      b.textContent = t;
+      b.disabled = (phase === "done" || phase === "nodemo");
+    }
+    var c = document.getElementById("btnDemoCancel");
+    if (c) c.disabled = !(phase === "queued" || phase === "running");
+    var row = document.getElementById("demoCancelRow");
+    if (row) row.style.display = (phase === "queued" || phase === "running") ? "" : "none";
+    var note = document.getElementById("demoJobNote");
+    if (note){
+      note.textContent = JOB.note;
+      note.style.display = JOB.note ? "" : "none";
+    }
+  }
+  function jobTickStart(){
+    jobTickStop();
+    JOB.tick = setInterval(function(){
+      if (JOB.phase === "running" || JOB.phase === "queued") jobSay(JOB.phase, JOB.note);
+    }, 1000);
+  }
+  function jobTickStop(){ if (JOB.tick){ clearInterval(JOB.tick); JOB.tick = 0; } }
+  function jobPollStop(){ if (JOB.poll){ clearTimeout(JOB.poll); JOB.poll = 0; } }
+
+  function jobRelease(){
+    jobPollStop(); jobTickStop();
+    if (JOB.ctrl){ try { JOB.ctrl.abort(); } catch (e) { /* already done */ } JOB.ctrl = null; }
+    qStore(DQ.LOCK, null);
+  }
+
+  /* Every successful decode, from either source, lands here: one cache key, one repaint, one note. */
+  function demoAdopt(rows, why, q){
+    DEMO = { ok: true, why: why, id: MATCH.id, q: q, rows: rows };
+    demoClusters = null; demoSig = "";
+    cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id, rows);
+    renderDemoMenu(); paintDemo(); paintCreeps();
+    var total = 0;
+    for (var k in rows) if (Object.prototype.hasOwnProperty.call(rows, k)) total += rows[k].length;
+    var b = document.getElementById("btnDemoFetch");
+    if (b) b.disabled = true;
+    jobSay("done", total + " rows from " + (why === "provider" ? "the provider" : "the companion") +
+      ", cached as ps2d:demo:" + q + ":" + MATCH.id + " — this open and every later one costs no request.");
+  }
+
+  function demoFetchPress(){
+    if (!MATCH.id) return;
+    var id = MATCH.id;
+    // the rows are already here, from either source: there is nothing to ask for, and the button is not even shown
+    if (DEMO.ok && DEMO.id === String(id)) return;
+    if (JOB.phase === "queued" || JOB.phase === "running") return;         // already watching one
+    // a job this browser already submitted for this match: poll it, never submit a second
+    var saved = qRead(DQ.JOB + id);
+    if (saved){
+      var rec = null;
+      try { rec = JSON.parse(saved); } catch (e) { rec = null; }
+      if (rec && rec.id && Date.now() - (Number(rec.t) || 0) < DQ.JOB_MAX_AGE){
+        JOB.id = String(rec.id);
+        JOB.fams = rec.fams || DEMO_DRAW.slice();
+        JOB.started = Number(rec.t) || Date.now();
+        qStore(DQ.LOCK, String(Date.now()));
+        jobSay("queued", "resuming the job this browser already has; nothing has been submitted.");
+        jobTickStart();
+        demoPoll();
+        return;
+      }
+      qStore(DQ.JOB + id, null);
+    }
+    var miss = qNum(DQ.MISS + id);
+    if (miss && Date.now() - miss < DQ.MISS_MS){
+      jobSay("nodemo", "remembered from an earlier ask: this match has no demo, and the page will not ask again for " +
+        Math.max(1, Math.round((DQ.MISS_MS - (Date.now() - miss)) / 3600000)) + " h.");
+      return;
+    }
+    var lockAge = jobLockAge();
+    if (lockAge >= 0){
+      jobSay("wait", "another tab is already running a provider job (" + Math.round(lockAge / 1000) +
+        " s in, the lock expires at 90 s). Nothing was submitted.");
+      return;
+    }
+    var used = jobHourUsed();
+    if (used.used >= DQ.MAX_PER_HOUR){
+      jobSay("error", "this browser has asked the provider " + used.used + " times this hour; the page stops at " +
+        DQ.MAX_PER_HOUR + " and will not submit another.");
+      return;
+    }
+    qStore(DQ.LOCK, String(Date.now()));
+    jobSpend();
+    JOB.id = ""; JOB.fams = null; JOB.started = Date.now();
+    jobSay("queued", "submitting one job for " + DEMO_DRAW.length + " families.");
+    jobTickStart();
+    demoSubmit(id);
+  }
+
+  function demoSubmit(id){
+    var fams = [];
+    DEMO_FAMILIES.forEach(function(f){ if (DEMO_DRAW.indexOf(f.id) >= 0) fams.push(f); });
+    JOB.fams = fams.map(function(f){ return f.id; });
+    JOB.ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    fetch(API + "/matches/demo/query", {
+      method: "POST", mode: "cors",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(demoRequest(id, fams)),
+      signal: JOB.ctrl ? JOB.ctrl.signal : undefined
+    }).then(function(r){
+      return r.text().then(function(text){
+        var parsed = null;
+        try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+        return { status: r.status, retry: r.headers.get("retry-after"), body: parsed, text: text };
+      });
+    }).then(function(rep){
+      if (rep.status === 200 || rep.status === 202){
+        var job = rep.body || {};
+        if (!job.job_id){ jobRelease(); jobSay("error", "the provider accepted the plan but returned no job id."); return; }
+        JOB.id = String(job.job_id);
+        qStore(DQ.JOB + id, JSON.stringify({ id: JOB.id, fams: JOB.fams, t: Date.now() }));
+        jobSay(job.status === "running" ? "running" : "queued", "one job, " + JOB.fams.length + " families, id " + JOB.id + ".");
+        demoPoll();
+        return;
+      }
+      if (rep.status === 404){
+        qStore(DQ.MISS + id, String(Date.now()));
+        jobRelease();
+        jobSay("nodemo", "the provider has no demo for this match; remembered for 24 h so it is not asked again.");
+        return;
+      }
+      if (rep.status === 429){ demoWait(rep); return; }
+      jobRelease();
+      jobSay("error", "the provider answered HTTP " + rep.status + ".");
+    }).catch(function(e){
+      if (JOB.phase === "cancelled") return;
+      jobRelease();
+      jobSay("error", "the submission failed: " + String((e && e.message) || e));
+    });
+  }
+
+  function demoWait(rep){
+    var wait = jobWait(rep.body, rep.retry);
+    jobRelease();
+    jobSay("wait", "the provider asked us to wait " + wait + " s. Nothing was retried; press again when the wait is over.");
+  }
+
+  function demoPoll(){
+    if (!JOB.id) return;
+    var id = MATCH.id;
+    JOB.ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    fetch(API + "/matches/demo/query/" + encodeURIComponent(JOB.id), {
+      mode: "cors", signal: JOB.ctrl ? JOB.ctrl.signal : undefined
+    }).then(function(r){
+      return r.text().then(function(text){
+        var parsed = null;
+        try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+        return { status: r.status, retry: r.headers.get("retry-after"), body: parsed };
+      });
+    }).then(function(rep){
+      if (rep.status === 429){ demoWait(rep); return; }
+      if (rep.status === 404){
+        qStore(DQ.JOB + id, null);
+        jobRelease();
+        jobSay("error", "the provider no longer has this job (404); the next press will submit a fresh one.");
+        return;
+      }
+      if (rep.status !== 200){
+        jobRelease();
+        jobSay("error", "the poll answered HTTP " + rep.status + ".");
+        return;
+      }
+      var status = rep.body && rep.body.status;
+      if (status === "queued" || status === "running"){
+        jobSay(status, "one job, " + (JOB.fams ? JOB.fams.length : DEMO_DRAW.length) + " families, id " + JOB.id + ".");
+        JOB.poll = setTimeout(demoPoll, jobWait(rep.body, 0) * 1000);
+        return;
+      }
+      if (status !== "done"){
+        qStore(DQ.JOB + id, null);
+        jobRelease();
+        jobSay("error", "the job ended as " + status + (rep.body && rep.body.error ? ": " + String(rep.body.error).slice(0, 40) : "") + ".");
+        return;
+      }
+      var urls = (rep.body.result_urls && rep.body.result_urls.length) ? rep.body.result_urls
+        : (rep.body.result_url ? [rep.body.result_url] : []);
+      demoCollect(urls);
+    }).catch(function(e){
+      if (JOB.phase === "cancelled") return;
+      jobRelease();
+      jobSay("error", "the poll failed: " + String((e && e.message) || e));
+    });
+  }
+
+  function demoCollect(urls){
+    var id = MATCH.id;
+    if (!urls.length){
+      jobRelease();
+      jobSay("error", "the job finished without artifacts.");
+      return;
+    }
+    var fams = JOB.fams || DEMO_DRAW.slice();
+    var jobs = [];
+    for (var i = 0; i < urls.length; i++){
+      jobs.push({ id: fams[i] || "", url: urls[i] });
+    }
+    Promise.all(jobs.map(function(job){
+      return fetch(job.url, { mode: "cors", signal: JOB.ctrl ? JOB.ctrl.signal : undefined }).then(function(r){
+        if (!r.ok) throw new Error("artifact " + r.status);
+        return r.arrayBuffer();
+      }).then(function(buf){
+        return { id: job.id, rows: parquetRows(new Uint8Array(buf)) };
+      });
+    })).then(function(parts){
+      var rows = {}, kept = 0;
+      parts.forEach(function(part){
+        if (!part.id || DEMO_DRAW.indexOf(part.id) < 0) return;
+        if (part.rows.length > DEMO_MAX_ROWS) return;      // same ceiling, same per-family rule as the local path
+        rows[part.id] = part.rows; kept++;
+      });
+      if (!kept) throw new Error("no family came back inside the row ceiling");
+      qStore(DQ.JOB + id, null);
+      jobRelease();
+      demoAdopt(rows, "provider", DEMO_STAMP);
+    }).catch(function(e){
+      if (JOB.phase === "cancelled") return;
+      jobRelease();
+      jobSay("error", "decoding the provider's artifacts failed: " + String((e && e.message) || e));
+    });
+  }
+
+  function demoCancel(){
+    if (!(JOB.phase === "queued" || JOB.phase === "running")) return;
+    jobRelease();
+    jobSay("cancelled", "stopped watching (the provider's job may still finish on its side). The job id is kept, so " +
+      "pressing again resumes it instead of submitting another.");
+  }
+
+  function demoFade(tSec){
+    var age = clockT - tSec;
+    if (age < 0) return 0;
+    return Math.max(0.12, 1 - age / 600);        // solid at the clock, ~0.12 ten minutes back
+  }
+  function bucketNow(seconds){ return Math.floor(clockT / seconds); }
+
+  /* ---------------- objectives that fall ----------------
+     `match_info.objectives[]` carries `team_objective_id`, Valve's ECitadelTeamObjective kind, `team`, the OWNER
+     that lost the structure, and `destroyed_time_s`. The map asset publishes positions by name, and the only
+     number the two tables share is the lane: Lane<n> joins team<T>_tier1_<n> and team<T>_tier2_<n>, with T from
+     objectives[].team. This map has three lanes, so ids 2 and 6 have no slot, and 10..15 (titan shield
+     generators, barrack bosses) have no published position at all — those are listed with their enum kind and
+     left off the map rather than guessed onto it. `destroyed_time_s === 0` means damaged, never destroyed. */
+  var OBJ_SLOT = { 0:"core", 1:"tier1_1", 2:null, 3:"tier1_3", 4:"tier1_4", 5:"tier2_1", 6:null, 7:"tier2_3",
+    8:"tier2_4", 9:"titan", 10:null, 11:null, 12:null, 13:null, 14:null, 15:null };
+  var OBJ_KIND = { 0:"Patron", 1:"Guardian", 2:"Tier 1 \u00b7 Lane 2", 3:"Guardian", 4:"Guardian",
+    5:"Walker", 6:"Tier 2 \u00b7 Lane 2", 7:"Walker", 8:"Walker", 9:"Patron",
+    10:"Titan shield \u00b7 1", 11:"Titan shield \u00b7 2", 12:"Barrack boss \u00b7 Lane 1",
+    13:"Barrack boss \u00b7 Lane 2", 14:"Barrack boss \u00b7 Lane 3", 15:"Barrack boss \u00b7 Lane 4" };
+
+  function objLabel(e){
+    if (e.id === 0 || e.id === 9) return e.kind + " \u00b7 " + teamLabel(e.owner);
+    if (e.slot && (e.slot.indexOf("tier1_") === 0 || e.slot.indexOf("tier2_") === 0)){
+      var lane = laneName(e.slot.split("_").pop());
+      return e.kind + (lane ? " \u00b7 " + tc(lane) : "");
+    }
+    return e.kind;
+  }
+
+  function buildObjectives(info, positions){
+    OBJECTIVES = []; OBJ_OFFMAP = []; OBJ_BY_KEY = {};
+    STRUCT_KEYS = { 1: [], 2: [] };
+    var pos = positions || {};
+    // the denominator of "5 / 8" is a published number: every slot the asset places for that team
+    Object.keys(pos).forEach(function(name){
+      var m = /^team([01])_(.+)$/.exec(name);
+      if (!m || !pos[name] || pos[name].left_relative === undefined) return;
+      var team = m[1] === "0" ? 1 : 2;
+      if (STRUCT_KEYS[team].indexOf(name) < 0) STRUCT_KEYS[team].push(name);
+    });
+    (info.objectives || []).forEach(function(o){
+      var id = Number(o.team_objective_id);
+      var metaTeam = Number(o.team) === 0 ? 0 : 1;
+      var slot = OBJ_SLOT[id] || null;
+      var key = slot ? "team" + metaTeam + "_" + slot : "";
+      var e = { t: Number(o.destroyed_time_s) || 0, id: id, owner: metaTeam === 0 ? 1 : 2, key: key, slot: slot || "",
+        kind: OBJ_KIND[id] || ("Objective " + id),
+        firstDamage: Number(o.first_damage_time_s) || 0,
+        playerDamage: Number(o.player_damage) || 0,
+        creepDamage: Number(o.creep_damage) || 0,
+        spiritDamage: Number(o.player_spirit_damage) || 0 };
+      e.label = objLabel(e);
+      if (!key || !pos[key] || pos[key].left_relative === undefined){ OBJ_OFFMAP.push(e); return; }
+      if (!e.t) return;                                  // damaged, never destroyed
+      OBJECTIVES.push(e);
+      OBJ_BY_KEY[key] = e;
+    });
+    OBJECTIVES.sort(function(a, b){ return a.t - b.t; });
+    OBJ_OFFMAP.sort(function(a, b){ return a.t - b.t; });
+  }
+
+  /* ---------------- the damage matrix: which source did the killing ----------------
+     `damage_matrix` samples cumulative damage per (dealer, source, target) about every three minutes, so the
+     damage inside a window is arr[i] - arr[i-1] and the biggest source in that window is an INFERENCE about a
+     kill that happened somewhere inside it — the record has no per-kill ability at all. Both the icon and its
+     title say so. */
+  function buildDamageIndex(dm){
+    if (!dm || !dm.sample_time_s) return null;
+    var times = [], details = dm.source_details || {}, names = details.source_name || [], pairs = {};
+    for (var i = 0; i < dm.sample_time_s.length; i++) times.push(Number(dm.sample_time_s[i]) || 0);
+    (dm.damage_dealers || []).forEach(function(dealer){
+      var K = Number(dealer.dealer_player_slot);
+      (dealer.damage_sources || []).forEach(function(src){
+        var name = names[Number(src.source_details_index)] || "";
+        if (!name) return;
+        (src.damage_to_players || []).forEach(function(tp){
+          var k = K + ">" + Number(tp.target_player_slot);
+          if (!pairs[k]) pairs[k] = [];
+          pairs[k].push({ name: name, arr: tp.damage || [] });
+        });
+      });
+    });
+    return { times: times, pairs: pairs };
+  }
+
+  function killSource(d){
+    if (!DMG || !DMG.pairs) return null;
+    var list = DMG.pairs[d.killer + ">" + d.slot];
+    if (!list || !list.length) return null;
+    var times = DMG.times, n = times.length, i = 0, k;
+    for (k = 0; k < n; k++) if (times[k] <= d.t) i = k;
+    var best = null, sum = 0;
+    for (var j = 0; j < list.length; j++){
+      var s = list[j], arr = s.arr, L = arr ? arr.length : 0, v = 0;
+      // THE ARRAYS ARE RIGHT-ALIGNED. They are not all `times.length` long — in this match they run from 1 to 15
+      // entries — and no array in the record starts at 0, so the API trims the leading zeros: the last element is
+      // the last sample and the first element is sample (n - L). Reading arr[i] directly (the obvious formula) is
+      // only right when L === n, and it puts the whole first three minutes of the match into every early window.
+      var a2 = i - (n - L);
+      if (a2 >= 0) v = (Number(arr[a2]) || 0) - (a2 > 0 ? (Number(arr[a2 - 1]) || 0) : 0);
+      if (!(v > 0)) v = 0;
+      sum += v;
+      if (!best || v > best.v) best = { name: s.name, v: v };
+    }
+    if (!best || sum <= 0 || !(best.v > 0)) return null;
+    return { name: best.name, damage: best.v, share: best.v / sum, sampleT: times[i] };
+  }
 
   /* ---------------- events with icons and player avatars ---------------- */
 
@@ -807,12 +2143,40 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return clean.slice(0, 2).toUpperCase();
   }
   function avatar(p){
-    return '<span class="av' + (p.team === 2 ? " t2" : "") + '" title="' + p.name + '">' + initials(p.hero) + '</span>';
+    // p.icon is the hero's own minimap image, already fetched for the markers; the initials are the fallback
+    var inner = p.icon ? '<img src="' + esc(p.icon) + '" alt="">' : initials(p.hero);
+    return '<span class="av' + (p.team === 2 ? " t2" : "") + '" title="' + esc(p.name) + '">' + inner + '</span>';
+  }
+
+  /* The coarse class of a damage source, used when the source is too generic to have an icon of its own
+     ("Bullet", "Melee", "Ability", the crowd-control graph nodes, the _crit weapon variants). */
+  function coarseIcon(name){
+    var n = String(name || "").toLowerCase();
+    if (n.indexOf("weapon") >= 0 || n.indexOf("bullet") >= 0) return ICONS.weapon;
+    if (n.indexOf("melee") >= 0) return ICONS.melee;
+    return ICONS.spirit;
+  }
+
+  function killIcon(e){
+    var s = e.src;
+    if (s && s.share >= 0.4 && ITEM_ICON[s.name]){
+      var share = Math.round(s.share * 100);
+      var title = "~ " + (ITEM_NAME[s.name] || s.name) + " \u2014 " + share + "% of the damage " +
+        (e.who ? e.who.name : "the killer") + " dealt to " + (e.whom ? e.whom.name : "the victim") +
+        " in the 3-minute damage sample ending " + fmt(s.sampleT) + ", the last one before this death. " +
+        "Inferred from 3-minute damage samples; the exact killing ability needs the demo route.";
+      return '<span class="icw" title="' + esc(title) + '"><img src="' + esc(ITEM_ICON[s.name]) + '" alt=""></span>';
+    }
+    var glyphTitle = "~ " + (s ? s.name : "no damage source for this pair") +
+      " \u2014 coarse class only, so this glyph is a damage TYPE and not the ability. The killing ability is inferred " +
+      "from 3-minute damage samples; the exact one needs the demo route.";
+    return '<span class="icw coarse" title="' + esc(glyphTitle) + '">' + coarseIcon(s ? s.name : "") + '</span>';
   }
 
   var ICONS = {
     kill: '<svg class="ic" viewBox="0 0 16 16"><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="#E2603F" stroke-width="1.6" stroke-linecap="round" fill="none"/><circle cx="8" cy="8" r="1.6" fill="#E2603F"/></svg>',
     weapon: '<svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" fill="none" stroke="#E58A00" stroke-width="1.5"/><path d="M5 11L11 5" stroke="#E58A00" stroke-width="1.5"/></svg>',
+    melee: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 13L11 5" stroke="#E58A00" stroke-width="1.6" stroke-linecap="round" fill="none"/><path d="M2 14l1.8-4.2L8 12z" fill="#E58A00"/></svg>',
     vitality: '<svg class="ic" viewBox="0 0 16 16"><path d="M8 3.5l4 4.5-4 4.5-4-4.5z" fill="none" stroke="#00F794" stroke-width="1.5"/></svg>',
     spirit: '<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.4" fill="none" stroke="#CE90FF" stroke-width="1.5"/><circle cx="8" cy="8" r="1.3" fill="#CE90FF"/></svg>',
     objective: '<svg class="ic" viewBox="0 0 16 16"><path d="M8 2l6 6-6 6-6-6z" fill="none" stroke="#FFED79" stroke-width="1.5"/></svg>'
@@ -837,7 +2201,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
   var gHeat = document.getElementById("gHeat"), gTrails = document.getElementById("gTrails"),
       gDeaths = document.getElementById("gDeaths"), gStructures = document.getElementById("gStructures"),
-      gObjDead = document.getElementById("gObjectivesDead"), markersHost = document.getElementById("markers");
+      markersHost = document.getElementById("markers");
 
   /* Structures, ziplines and camps are drawn by drawStructures/drawZiplines/drawCamps in loadMatch, from
      /v1/assets/map — the same JSON that publishes radius 10752. Nothing here is a literal position. */
@@ -935,16 +2299,6 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     }
   }
 
-  function paintObjDead(){
-    gObjDead.innerHTML = "";
-    OBJECTIVES.forEach(function(o){
-      if (o.t > clockT) return;
-      var x = o.u * 1000, y = o.v * 1000;
-      gObjDead.appendChild(svgEl("circle", { cx:x, cy:y, r:12, fill:"none", stroke:"rgba(255,237,121,.35)", "stroke-width":1.5 }));
-      gObjDead.appendChild(svgEl("text", { x:x + 16, y:y + 4, fill:"rgba(255,237,121,.55)", "font-family":"Pulp", "font-size":"9", "letter-spacing":"1" }, )).textContent = o.label.toUpperCase();
-    });
-  }
-
   function buildMarkers(){
     markersHost.innerHTML = "";
     players.forEach(function(p){
@@ -972,9 +2326,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       el.classList.toggle("off", !!dim);
       el.classList.toggle("sel", sel === p.i);
       var q = at(p, clockT), q2 = at(p, Math.min(DURATION, clockT + 15));
-      el.style.left = (q[0] / 10) + "%";
-      el.style.top = (q[1] / 10) + "%";
-      var ang = Math.atan2(q2[1] - q[1], q2[0] - q[0]) * 180 / Math.PI + 90;
+      // With the map turned, a point mirrors (left = 100 - left, top = 100 - top) and its direction turns 180deg. The
+      // element is never rotated, so the portrait and the HP badge stay upright — that is the whole reason the
+      // overlays mirror instead of turning with the SVG.
+      el.style.left = (FLIP ? 100 - q[0] / 10 : q[0] / 10) + "%";
+      el.style.top = (FLIP ? 100 - q[1] / 10 : q[1] / 10) + "%";
+      var ang = Math.atan2(q2[1] - q[1], q2[0] - q[0]) * 180 / Math.PI + 90 + (FLIP ? 180 : 0);
       var nose = el.querySelector(".nose"); if (nose) nose.style.transform = "rotate(" + ang + "deg)";
       var hp = el.querySelector(".hp");
       if (hp) hp.textContent = Math.round(health) + "%";
@@ -988,17 +2345,123 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
 
   /* ---------------- side panels ---------------- */
+  /* ---------------- event pings: a click says where ----------------
+     Positions are the record's own — death_pos and killer_pos are full precision in death_details, and an objective
+     slot comes from /v1/assets/map — never an interpolated marker position, and never a guess. An event with no
+     published position (an objective id the asset has no slot for) pings nothing at all; its title already says why.
+     The only fallback is killer_pos missing, which uses the killer's own 1 Hz sample at that second. */
+  var pingHost = document.getElementById("pings");
+
+  function teamPingColour(team){ return team === 2 ? "var(--sapphire)" : "var(--amber)"; }
+  function softMotion(){
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function dropPing(el){ if (el && el.parentNode) el.parentNode.removeChild(el); }
+  function sweepPings(){
+    if (!pingHost) return;
+    var now = Date.now(), kids = pingHost.children, i;
+    for (i = kids.length - 1; i >= 0; i--){
+      if (now - (Number(kids[i].getAttribute("data-born")) || 0) > 4000) dropPing(kids[i]);
+    }
+  }
+
+  /* u, v are plot fractions (0..1), the same space the markers use. `linkTo` draws the 1px thread to a second
+     position — the kill pair — inside this element, so it fades and is removed with it. */
+  function pingAt(u, v, colour, linkTo){
+    if (!pingHost || u === null || u === undefined || v === null || v === undefined) return null;
+    if (!isFinite(u) || !isFinite(v)) return null;
+    var soft = softMotion();
+    var el = document.createElement("div");
+    el.className = "ping" + (soft ? " soft" : "");
+    el.style.left = (FLIP ? 100 - u * 100 : u * 100).toFixed(3) + "%";
+    el.style.top = (FLIP ? 100 - v * 100 : v * 100).toFixed(3) + "%";
+    el.style.color = colour;
+    el.setAttribute("data-born", String(Date.now()));
+    el.innerHTML = '<i></i><i></i><i></i><b></b>';
+    if (linkTo && !soft){
+      // the thread is sized in px because a percentage width would be a percentage of the 24px box, not the plot
+      var box = document.getElementById("plot").getBoundingClientRect();
+      var dx = (linkTo[0] - u) * box.width, dy = (linkTo[1] - v) * box.height;
+      var lnk = document.createElement("div");
+      lnk.className = "lnk";
+      lnk.style.width = Math.sqrt(dx * dx + dy * dy).toFixed(1) + "px";
+      lnk.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI + (FLIP ? 180 : 0)).toFixed(2) + "deg)";
+      el.appendChild(lnk);
+    }
+    pingHost.appendChild(el);
+    // the last thing to finish is the third ring, or the soft dot; that is what removes the element
+    var last = soft ? el.querySelector("b") : el.children[2];
+    if (last) last.addEventListener("animationend", function(){ dropPing(el); });
+    sweepPings();
+    return el;
+  }
+
+  function objPos(o){
+    var p = (o && o.key && ASSET && ASSET.objective_positions) ? ASSET.objective_positions[o.key] : null;
+    if (!p || p.left_relative === undefined || p.top_relative === undefined) return null;
+    return [p.left_relative, p.top_relative];
+  }
+
+  function killerPing(e){
+    if (e.ku !== null && e.ku !== undefined && e.kv !== null && e.kv !== undefined) return [e.ku, e.kv];
+    var k = e.who;
+    if (!k || !k.path || k.path.length < 2) return null;
+    var q = at(k, e.t);
+    return [q[0] / 1000, q[1] / 1000];
+  }
+
+  function pingEvent(e){
+    if (!e) return;
+    if (e.kind === "kill"){
+      var k = killerPing(e);
+      var v = [e.u, e.v];
+      if (k) pingAt(k[0], k[1], teamPingColour(e.who ? e.who.team : 0), [v[0], v[1]]);
+      pingAt(v[0], v[1], "var(--bad)");
+    } else if (e.kind === "objective"){
+      var q = objPos(e.obj);
+      if (q) pingAt(q[0], q[1], "var(--gold)");
+    }
+  }
+
+  /* The row's own title: what happened, when, and — for a kill — the damage source the icon came from, so the
+     inference travels with the row and not only with the 15px glyph. */
+  function rowTitle(e){
+    var head = fmt(e.t) + " \u00b7 ";
+    if (e.kind === "objective") return head + e.obj.label + " fell (" + teamLabel(e.obj.owner) + " lost it).";
+    var out = head + (e.who ? e.who.name : "?") + " killed " + (e.whom ? e.whom.name : "?");
+    if (e.ttk > 0) out += " \u00b7 " + e.ttk.toFixed(1) + "s from first hit to death";
+    if (e.src) out += " \u00b7 biggest damage source in the 3-minute sample before it: " + e.src.name +
+      " (" + Math.round(e.src.share * 100) + "% of the damage that killer dealt that victim). Inferred, not a killing blow.";
+    else out += " \u00b7 no damage-matrix row for this pair, so the source is unknown rather than guessed.";
+    return out + " Click to seek.";
+  }
+
   function paintEvents(){
     var host = document.getElementById("pane-events");
     var shown = EVENTS.filter(function(e){ return e.t <= clockT; }).slice(-40).reverse();
     if (!shown.length){ host.innerHTML = '<div class="ev"><span class="t">&mdash;</span><span class="tx">nothing yet</span></div>'; return; }
     host.innerHTML = shown.map(function(e){
-      var m = Math.floor(e.t / 60), s = Math.floor(e.t % 60);
       var people = e.who ? (e.whom ? '<span class="av pair">' + avatar(e.who) + avatar(e.whom) + '</span>' : avatar(e.who)) : '';
-      return '<div class="ev ' + (e.team === 1 ? "amber" : "sapphire") + '">' +
-        '<span class="t">' + (m<10?"0":"") + m + ":" + (s<10?"0":"") + s + '</span>' +
-        people + (ICONS[e.kind] || ICONS.objective) + '<span class="tx">' + e.text + '</span></div>';
+      var icon = e.kind === "kill" ? killIcon(e) : (ICONS[e.kind] || ICONS.objective);
+      // time_to_kill_s is exact in death_details, so it is shown as a muted suffix rather than folded into the text
+      var ttk = (e.ttk && e.ttk > 0) ? '<span class="ttk">\u00b7 ' + e.ttk.toFixed(1) + 's</span>' : "";
+      return '<div class="ev ' + (e.team === 1 ? "amber" : "sapphire") + '" data-t="' + e.t +
+        '" data-i="' + shown.indexOf(e) + '" title="' + esc(rowTitle(e)) + '">' +
+        '<span class="t">' + fmt(e.t) + '</span>' +
+        people + icon + '<span class="tx">' + e.text + '</span>' + ttk + '</div>';
     }).join("");
+    // a row is a seek: the clock lands on the event and the play stops, so the frame means what was clicked
+    Array.prototype.forEach.call(host.querySelectorAll(".ev[data-t]"), function(row){
+      var ev = shown[Number(row.getAttribute("data-i"))];
+      row.addEventListener("click", function(){
+        seekTo(Number(row.getAttribute("data-t")) || 0);
+        pingEvent(ev);
+        row.classList.remove("ack");
+        void row.offsetWidth;              // restart the wipe on a repeated click instead of ignoring it
+        row.classList.add("ack");
+      });
+      row.addEventListener("animationend", function(){ row.classList.remove("ack"); });
+    });
   }
 
   function paintStats(){
@@ -1015,15 +2478,31 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
   function paintNet(){
     var host = document.getElementById("pane-net");
-    var rows = players.map(function(p){ return { p:p, w: Math.round(600 + (clockT / DURATION) * 24000 + p.i * 340) }; })
-      .sort(function(a,b){ return b.w - a.w; });
-    var max = rows[0].w || 1;
-    host.innerHTML = rows.map(function(r){
+    var rows = players.map(function(p){ return { p: p, w: worthAt(p, clockT) }; });
+    var known = rows.filter(function(r){ return r.w !== null && r.w !== undefined; });
+    var missing = rows.filter(function(r){ return r.w === null || r.w === undefined; });
+    known.sort(function(a, b){ return b.w - a.w; });
+    var max = known.length ? known[0].w : 1;
+    if (!(max > 0)) max = 1;
+    var out = known.map(function(r){
       var off = teamFilter && r.p.team !== teamFilter;
       return '<div class="nw' + (r.p.team === 2 ? " t2" : "") + '" style="opacity:' + (off ? .3 : 1) + '">' +
-        '<span class="nm">' + r.p.name + '</span><span class="bar"><i style="width:' + (r.w/max*100) + '%"></i></span>' +
-        '<span class="v">' + (r.w/1000).toFixed(1) + 'k</span></div>';
+        '<span class="nm">' + r.p.name + '</span><span class="bar"><i style="width:' +
+        Math.max(1, Math.round(r.w / max * 100)) + '%"></i></span>' +
+        '<span class="v">' + thousands(r.w) + '</span></div>';
     }).join("");
+    out += missing.map(function(r){
+      return '<div class="nw' + (r.p.team === 2 ? " t2" : "") + '" style="opacity:.45">' +
+        '<span class="nm">' + r.p.name + '</span><span class="bar"><i style="width:0%"></i></span>' +
+        '<span class="v">&mdash;</span></div>';
+    }).join("");
+    if (missing.length){
+      out += '<div class="psub">' + missing.length + (missing.length === 1 ? " player has" : " players have") +
+        ' no <code>stats</code> rows in this match, so ' + (missing.length === 1 ? "it is" : "they are") +
+        ' an em dash and out of every total rather than a guess.</div>';
+    }
+    out += '<div class="psub">Souls are <code>stats[].net_worth</code>, the only per-time economy the metadata carries: ~3-minute samples, interpolated between and held at the last one. Nothing here is extrapolated.</div>';
+    host.innerHTML = out;
   }
 
   /* ---------------- panes fed by the assets, and panes that have no source yet ----------------
@@ -1051,6 +2530,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return LANES;
   }
 
+  function objDamageTitle(o){
+    return "player " + thousands(o.playerDamage) + " / creep " + thousands(o.creepDamage) +
+      " / spirit " + thousands(o.spiritDamage) + " damage \u00b7 first damage " + fmt(o.firstDamage);
+  }
+
   function paintObjectives(){
     var host = document.getElementById("pane-objectives");
     var slots = (ASSET && ASSET.objective_positions) || {};
@@ -1059,23 +2543,162 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (!names.length) out += '<div class="prow"><span class="nm">the map asset did not load</span></div>';
     names.forEach(function(name){
       var team = name.indexOf("team0_") === 0 ? 1 : name.indexOf("team1_") === 0 ? 2 : 0;
+      // the pane lists the asset's own slots, so it says core and titan; the EVENT says Patron, which is what the
+      // game calls that structure and what the brief's wording uses
       var tier = name.indexOf("_core") > 0 ? "core" : name.indexOf("_titan") > 0 ? "titan"
         : name.indexOf("_tier1_") > 0 ? "guardian" : "walker";
       var laneId = name.split("_").pop(), lane = "";
       if (tier === "guardian" || tier === "walker"){
-        LANES.forEach(function(l){ if (l.id === laneId) lane = " &middot; " + l.name; });
+        var ln = laneName(laneId);
+        if (ln) lane = " &middot; " + tc(ln);
       }
-      out += '<div class="obj" title="' + name + '">' +
-        '<span class="d" style="background:' + (team === 1 ? "#E8920C" : "#4D7FE0") + '"></span>' +
-        '<span class="nm">' + tier + (team ? " &middot; " + teamName(team) : "") + lane + '</span>' +
-        '<span class="t">standing</span></div>';
+      var o = OBJ_BY_KEY[name];
+      var down = !!(o && o.t <= clockT);
+      var title = tier + " \u00b7 " + (team ? teamLabel(team) : "neutral") + " \u00b7 " + name + " \u00b7 " +
+        (o ? objDamageTitle(o) + " \u00b7 " + (o.t ? "fell " + fmt(o.t) : "standing") : "standing \u2014 nothing destroyed it");
+      out += '<div class="obj' + (team === 1 ? " t1" : team === 2 ? " t2" : " tn") + (down ? " down" : "") +
+        '" title="' + esc(title) + '">' +
+        '<span class="d"></span>' +
+        '<span class="nm">' + tier + (team ? " &middot; " + teamLabel(team) : "") + lane + '</span>' +
+        '<span class="t">' + (down ? "fell " + fmt(o.t) : "standing") + '</span></div>';
     });
-    out += '<div class="psub">Positions are the map asset\u2019s own, the same JSON that publishes radius 10752. Which slot fell, and when, needs <code>match_info.objectives[].team_objective_id</code> matched to these names — no published table maps the two, so the fall times are left out rather than guessed.</div>';
+    if (OBJ_OFFMAP.length){
+      out += '<div class="phead"><span>No map position</span><span class="v">' + OBJ_OFFMAP.length + '</span></div>';
+      OBJ_OFFMAP.forEach(function(o){
+        var down = !!o.t && o.t <= clockT;
+        var title = o.kind + " \u00b7 " + teamLabel(o.owner) + " \u00b7 " + objDamageTitle(o) +
+          " \u00b7 /v1/assets/map publishes no position for team_objective_id " + o.id + ", so this one has no marker";
+        out += '<div class="obj ' + (o.owner === 1 ? "t1" : "t2") + (down ? " down" : "") + '" title="' + esc(title) + '">' +
+          '<span class="d"></span><span class="nm">' + o.kind.toLowerCase() + ' &middot; ' + teamLabel(o.owner) + '</span>' +
+          '<span class="t">' + (o.t ? "fell " + fmt(o.t) : "standing") + '</span></div>';
+      });
+    }
+    out += '<div class="psub">Positions are the map asset\u2019s own, the same JSON that publishes radius 10752. Which slot fell, and when, is <code>match_info.objectives[]</code>: <code>team_objective_id</code> is Valve\u2019s ECitadelTeamObjective kind, filtered by <code>team</code>, the owner that lost it. The only number those two tables share is the lane, so Lane&lt;n&gt; joins <code>team&lt;T&gt;_tier1_&lt;n&gt;</code> and <code>_tier2_&lt;n&gt;</code>. Ids 2 and 6 are the lane-2 slots this three-lane map does not publish, and ids 10\u201315 (titan shield generators, barrack bosses) have no published position at all \u2014 they are listed above with their enum kind and no marker, rather than guessed onto the map. A row\u2019s title carries its player / creep / spirit damage split.</div>';
+    host.innerHTML = out;
+  }
+
+  /* Per side, the observation in the bucket the clock is in and the largest one anywhere in the match. Summing the
+     buckets would count the same troopers ninety times over, which is the one thing this pane has always refused to
+     do. ---------- */
+  function demoBucketStat(family, team, seconds){
+    var rows = (DEMO.rows && DEMO.rows[family]) || [], nowB = bucketNow(seconds), now = null, peak = 0, seen = 0;
+    rows.forEach(function(r){
+      if (team !== null && r.team !== team) return;
+      seen++;
+      if (typeof r.n === "number" && r.n > peak) peak = r.n;
+      if (r.b === nowB && typeof r.n === "number") now = r.n;
+    });
+    return { now: now, peak: peak, seen: seen };
+  }
+  /* Per lane, per side, for one bucket, straight from the cells: the same assignment the map uses, so the pane and the
+     dots cannot disagree. */
+  function laneBucketCounts(seconds){
+    var rows = (DEMO.rows && DEMO.rows.creepCells) || [], lanes = laneSegments(), nowB = bucketNow(seconds), out = {};
+    lanes.forEach(function(l){ out[l.id] = { name: l.name, a: 0, b: 0 }; });
+    rows.forEach(function(r){
+      if (r.b !== nowB || !(r.n > 0)) return;
+      var px = isFinite(r.cx) ? r.cx * DEMO_CELL_COARSE : r.x;
+      var py = isFinite(r.cy) ? r.cy * DEMO_CELL_COARSE : r.y;
+      if (!isFinite(px) || !isFinite(py)) return;
+      var lane = nearestLane(lanes, uOf(px), vOf(py));
+      if (!lane || !out[lane.id]) return;
+      if (r.team === 1) out[lane.id].b += r.n; else out[lane.id].a += r.n;
+    });
+    return out;
+  }
+
+  /* Per camp: the latest observation at or before the clock, and the largest one anywhere in the match. Sorted by the
+     current one, so the pane's five rows are the five that matter at this second. A dm2 artifact has one camp id (0) and
+     this returns exactly the single aggregate it used to show. */
+  function demoCampPeaks(seconds){
+    var rows = (DEMO.rows && DEMO.rows.neutrals) || [], nowB = bucketNow(seconds), by = {}, out = [];
+    rows.forEach(function(r){
+      var k = String(r.camp);
+      var c = by[k] || (by[k] = { camp: k, now: null, at: -1, peak: 0 });
+      if (r.n > c.peak) c.peak = r.n;
+      if (r.b <= nowB && r.b > c.at){ c.at = r.b; c.now = r.n; }
+    });
+    for (var key in by) if (Object.prototype.hasOwnProperty.call(by, key)) {
+      if (by[key].at >= 0) out.push(by[key]);
+    }
+    out.sort(function(a, b){ return (b.now || 0) - (a.now || 0); });
+    return out;
+  }
+
+  function demoStatRow(label, team, stat, cls){
+    var swatch = team === 2 ? " t2" : "";
+    return '<div class="pl' + swatch + (cls ? " " + cls : "") + '" style="cursor:default">' +
+      '<span class="sw"></span><span class="nm">' + label + '</span>' +
+      '<span class="kd">now ' + (stat.now === null ? "\u2014" : thousands(stat.now)) +
+      ' \u00b7 peak ' + (stat.peak ? thousands(stat.peak) : "\u2014") + '</span></div>';
+  }
+  function paintCreepsDemo(host){
+    var cells = (DEMO.rows && DEMO.rows.creepCells) || [];
+    var haveCells = false;
+    for (var ci = 0; ci < cells.length; ci++) if (isFinite(cells[ci].cx) && isFinite(cells[ci].cy)) { haveCells = true; break; }
+    var out;
+    if (haveCells){
+      // the cells give a front per lane, so the pane stops pretending the two sides are uniform
+      var lanes = laneSegments(), counts = laneBucketCounts(30), nowB = bucketNow(30), total = { a: 0, b: 0 };
+      out = '<div class="phead"><span>Troopers by lane</span><span class="v">' + fmt(nowB * 30) + '</span></div>';
+      if (!lanes.length){
+        out += '<div class="prow"><span class="nm">lane geometry did not load</span></div>';
+      }
+      lanes.forEach(function(l){
+        var c = counts[l.id] || { a: 0, b: 0 };
+        total.a += c.a; total.b += c.b;
+        out += '<div class="prow"><span class="nm">' + tc(l.name) + '</span><span class="v">' +
+          '<span style="color:var(--t1)">' + thousands(c.a) + '</span> / ' +
+          '<span style="color:var(--t2)">' + thousands(c.b) + '</span></span></div>';
+      });
+      var all = demoBucketStat("creeps", null, 30);
+      out += '<div class="prow"><span class="nm">All lanes, both sides</span><span class="v">' +
+        thousands(total.a + total.b) + ' &middot; peak ' + (all.peak ? thousands(all.peak) : "\u2014") + '</span></div>';
+    } else {
+      out = '<div class="phead"><span>Troopers</span><span class="v">per 30 s bucket</span></div>';
+      [1, 2].forEach(function(team){
+        out += demoStatRow(teamLabel(team), team, demoBucketStat("creeps", team === 1 ? 0 : 1, 30));
+      });
+    }
+    out += '<div class="phead"><span>Lane bosses</span><span class="v">per 30 s bucket</span></div>';
+    [1, 2].forEach(function(team){
+      out += demoStatRow(teamLabel(team), team, demoBucketStat("creepsBoss", team === 1 ? 0 : 1, 30));
+    });
+    // A dm3 artifact has one camp id per derived position square — sixty of them here — so the pane shows the busiest
+    // handful and a total rather than sixty rows nobody can scan.
+    var camps = demoCampPeaks(60), neut = demoBucketStat("neutrals", null, 60);
+    out += '<div class="phead"><span>Neutral camps</span><span class="v">' +
+      (camps.length > 1 ? camps.length + ' camps, per 60 s' : 'per 60 s bucket') + '</span></div>';
+    camps.slice(0, 5).forEach(function(c){
+      out += '<div class="pl" style="cursor:default"><span class="sw" style="background:var(--ink27)"></span>' +
+        '<span class="nm">' + (camps.length > 1 ? 'camp ' + c.camp : 'all camps') + '</span>' +
+        '<span class="kd">now ' + (c.now === null ? "\u2014" : thousands(c.now)) +
+        ' \u00b7 peak ' + (c.peak ? thousands(c.peak) : "\u2014") + '</span></div>';
+    });
+    if (camps.length > 5){
+      out += '<div class="prow"><span class="nm">' + (camps.length - 5) + ' quieter camps</span><span class="v">' +
+        '&hellip;</span></div>';
+    }
+    out += '<div class="prow"><span class="nm">All camps, both sides</span><span class="v">now ' +
+      (neut.now === null ? "\u2014" : thousands(neut.now)) + ' &middot; peak ' +
+      (neut.peak ? thousands(neut.peak) : "\u2014") + '</span></div>';
+    var neutralRows = (DEMO.rows && DEMO.rows.neutrals) || [];
+    var camps = {}, campIds = 0;
+    neutralRows.forEach(function(r){ if (!(String(r.camp) in camps)){ camps[String(r.camp)] = 1; campIds++; } });
+    out += '<div class="psub">Observations per bucket, not a body count: the artifact carries counts and centroids, ' +
+      'so summing the buckets would count the same troopers ninety times. ' +
+      (haveCells ? 'A lane is assigned per 2048-unit cell by the nearest lane segment of the map asset, weighted by ' +
+        'that cell\u2019s count, and the map draws one front per side per lane. '
+        : 'This artifact has one centroid per side rather than per cell, so no lane is claimed here. ') +
+      (campIds > 1 ? campIds + ' camps appear in this file, each a derived position id, and the map draws one point each.'
+        : '<code>camp</code> is 0 on every row of this file, so the one neutral point is the aggregate of all camps, ' +
+          'not any single camp.') + '</div>';
     host.innerHTML = out;
   }
 
   function paintCreeps(){
     var host = document.getElementById("pane-creeps");
+    if (DEMO.ok && DEMO.rows && DEMO.rows.creeps && DEMO.rows.creeps.length){ paintCreepsDemo(host); return; }
     var out = '<div class="phead"><span>Troopers</span><span class="v">' + (LANES.length || 3) + ' lanes</span></div>';
     if (LANES.length){
       LANES.forEach(function(l){
@@ -1130,124 +2753,454 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
 
 
-  // Three rows, because three have a per-column source. Assists, per-player damage and objective damage are
-  // in neither endpoint this page reads, so they are gone rather than printed as a dash that can never fill.
-  var ROWS = [
-    { k:"Team souls lead", key:"lead", fmt:function(v){ return (v>0?"+":"") + v; } },
-    { k:"Kills", key:"k", fmt:function(c){ return SERIES.k1[c] + " &ndash; " + SERIES.k2[c]; } },
-    { k:"Deaths", key:"d", fmt:function(c){ return SERIES.d1[c] + " &ndash; " + SERIES.d2[c]; } }
-  ];
+  /* ---------------- the bottom band: mirrored souls, one column at a time ----------------
+     One band replaces the three readout rows. The centre line is even; team 1 (amber) fills upward and team 2
+     (sapphire) fills downward, so the shaded side IS the team in front and the 2px curve is the soul lead itself.
+     Every column is a team worth sum computed with worthAt — the same helper the Net pane reads — so there is no
+     second, quieter source of numbers down here.
 
-  function buildTimeline(){
-    // lead graph
-    var max = 1;
-    SERIES.lead.forEach(function(v){ if (Math.abs(v) > max) max = Math.abs(v); });
-    var pts = SERIES.lead.map(function(v, i){
-      var x = (i / (COLUMNS - 1)) * 1000;
-      var y = 43 - (v / max) * 38;
-      return x.toFixed(1) + "," + y.toFixed(1);
-    }).join(" ");
-    document.getElementById("leadLine").setAttribute("points", pts);
-    document.getElementById("leadFill").setAttribute("points", "0,43 " + pts + " 1000,43");
+     The marks on the centre line are the record's own times: one triangle per kill (up for team 1, down for team
+     2), a gold diamond for each objective that fell, drawn toward the side of the team that LOST it, and a hollow
+     gold circle for the mid boss, which belongs to neither team. */
+  var LEAD_MAX = 1;
+  /* A linear band is honest and useless: this match ends 34 288 souls apart, so a 1 000-soul lead — which is what
+     the first twenty minutes look like — is a 2px sliver against the centre line. The scale is therefore square
+     root, which keeps the sign, the ordering and the zero point and only compresses the top. The exact soul
+     numbers are in the two blocks, the chip and the titles; the band is the shape of the match, not its ledger. */
+  function bandY(v){
+    var f = LEAD_MAX > 0 ? Math.min(1, Math.abs(v) / LEAD_MAX) : 0;
+    return 50 - (v < 0 ? -1 : 1) * Math.sqrt(f) * 44;
+  }
 
-    // hover strips
+  function buildBandCurve(){
+    LEAD_MAX = 1;
+    SERIES.lead.forEach(function(v){ if (Math.abs(v) > LEAD_MAX) LEAD_MAX = Math.abs(v); });
+    var line = [], up = [], dn = [], c;
+    for (c = 0; c < COLUMNS; c++){
+      var x = ((c / (COLUMNS - 1)) * 1000).toFixed(1);
+      var y = bandY(SERIES.lead[c]);
+      line.push(x + "," + y.toFixed(1));
+      up.push(x + "," + Math.min(50, y).toFixed(1));
+      dn.push(x + "," + Math.max(50, y).toFixed(1));
+    }
+    var d = "M" + line.join(" L");
+    document.getElementById("leadUp").setAttribute("d", d);
+    document.getElementById("leadDn").setAttribute("d", d);
+    document.getElementById("fillUp").setAttribute("d", "M0,50 L" + up.join(" L") + " L1000,50 Z");
+    document.getElementById("fillDn").setAttribute("d", "M0,50 L" + dn.join(" L") + " L1000,50 Z");
+    buildBandTitle();
+  }
+
+  /* One sentence about what the two halves actually contain, because a half that stays empty all match looks like
+     a broken chart until you are told the team never led. */
+  function buildBandTitle(){
+    var hi = 0, lo = 0, i;
+    for (i = 0; i < SERIES.lead.length; i++){
+      if (SERIES.lead[i] > SERIES.lead[hi]) hi = i;
+      if (SERIES.lead[i] < SERIES.lead[lo]) lo = i;
+    }
+    var best = SERIES.lead[hi] || 0, worst = SERIES.lead[lo] || 0;
+    var out = "Soul lead from stats[].net_worth, sampled every ~3 minutes. Amber fills above the centre line for " +
+      teamLabel(1) + ", sapphire below it for " + teamLabel(2) + ". Largest lead " + teamLabel(1) + " +" +
+      thousands(best > 0 ? best : 0) + " at " + fmt(COL_T[hi] || 0) + ", " + teamLabel(2) + " \u2212" +
+      thousands(worst < 0 ? -worst : 0) + " at " + fmt(COL_T[lo] || 0) + ". " +
+      "The vertical scale is square root, so an early 300-soul lead is still visible beside a late rout.";
+    if (!(worst < 0)) out += " " + teamLabel(2) + " never led in this match, so the half below the centre is empty by fact, not by a bug.";
+    if (!(best > 0)) out += " " + teamLabel(1) + " never led in this match, so the half above the centre is empty.";
+    document.getElementById("graph").setAttribute("title", out);
+  }
+
+  function buildBandMarks(){
+    var kg = document.getElementById("bandKills"), og = document.getElementById("bandObjs");
+    kg.innerHTML = ""; og.innerHTML = "";
+    deaths.forEach(function(d){
+      if (d.kTeam !== 1 && d.kTeam !== 2) return;
+      var x = (d.t / DURATION) * 1000, up = d.kTeam === 1;
+      var y0 = up ? 48.5 : 51.5, y1 = up ? 42 : 58;
+      var el = svgEl("path", { d: "M" + x.toFixed(1) + " " + y1 + " L" + (x - 3.4).toFixed(1) + " " + y0 +
+        " L" + (x + 3.4).toFixed(1) + " " + y0 + " Z", fill: up ? "#E8920C" : "#4D7FE0", opacity: ".95" });
+      el.appendChild(svgEl("title", {})).textContent = d.kName + " killed " + d.vName + " at " + fmt(d.t);
+      kg.appendChild(el);
+    });
+    OBJECTIVES.forEach(function(o){
+      var x = (o.t / DURATION) * 1000, cy = o.owner === 1 ? 43 : 57, h = 5.5;
+      var el = svgEl("path", { d: "M" + x.toFixed(1) + " " + (cy - h) + " L" + (x + h).toFixed(1) + " " + cy +
+        " L" + x.toFixed(1) + " " + (cy + h) + " L" + (x - h).toFixed(1) + " " + cy + " Z",
+        fill: "#FFED79", opacity: ".9" });
+      el.appendChild(svgEl("title", {})).textContent = o.label + " fell at " + fmt(o.t) + " (" + teamLabel(o.owner) + ")";
+      og.appendChild(el);
+    });
+    MID_BOSS.forEach(function(mb){
+      var t = Number((mb && mb.destroyed_time_s) || 0);
+      if (!t) return;
+      var el = svgEl("circle", { cx: ((t / DURATION) * 1000).toFixed(1), cy: 50, r: 3.4, fill: "none",
+        stroke: "#FFED79", "stroke-width": "1.3" });
+      el.appendChild(svgEl("title", {})).textContent = "Mid boss fell at " + fmt(t);
+      og.appendChild(el);
+    });
+  }
+
+  function buildStrips(){
     var strips = document.getElementById("strips");
     strips.innerHTML = "";
     for (var c = 0; c < COLUMNS; c++){
       var s = document.createElement("div");
       s.className = "strip";
       s.dataset.c = c;
-      var left = c === 0 ? 0 : ((c - 0.5) / (COLUMNS - 1)) * 100;
-      var width = 100 / (COLUMNS - 1);
-      s.style.left = left + "%";
-      s.style.width = width + "%";
+      s.style.left = (c === 0 ? 0 : ((c - 0.5) / (COLUMNS - 1)) * 100) + "%";
+      s.style.width = (100 / (COLUMNS - 1)) + "%";
       strips.appendChild(s);
     }
-    strips.addEventListener("mousemove", function(ev){
-      var hit = ev.target.closest(".strip");
-      if (!hit) return;
-      setHover(Number(hit.dataset.c), ev.currentTarget.getBoundingClientRect(), ev.clientX);
-    });
-    strips.addEventListener("mouseleave", function(){ setHover(-1); });
+  }
 
-    // axis labels every 5 minutes, in the board's own axis colour
+  /* The axis is the match's own length: a label every 5 minutes and never one past DURATION. The old loop ran to
+     45 regardless, which put labels off the end of a 30-minute match. */
+  function buildAxis(){
     var axis = document.getElementById("axis");
     axis.innerHTML = "";
-    for (var m = 0; m <= 45; m += 5){
+    if (!DURATION) return;
+    for (var m = 0; m * 60 <= DURATION; m += 5){
+      var f = (m * 60) / DURATION;
+      if (f > 0.985) continue;                        // a label at 100% hangs half off the band
       var lab = document.createElement("div");
       lab.className = "lab";
-      lab.style.left = ((m * 60) / DURATION * 100) + "%";
+      lab.style.left = (f * 100) + "%";
       lab.textContent = (m < 10 ? "0" : "") + m + ":00";
       axis.appendChild(lab);
     }
-
-    // readout rows
-    var rows = document.getElementById("rows");
-    rows.innerHTML = ROWS.map(function(r, i){
-      return '<div class="row" data-i="' + i + '"><span class="k">' + r.k + (r.demo ? " &middot; demo" : "") + '</span>' +
-        '<span class="bar"><i class="t1"></i><i class="t2" style="display:none"></i></span>' +
-        '<span class="v">&mdash;</span></div>';
-    }).join("");
   }
 
-  function setHover(c, rect, clientX){
+  /* ---------------- painting the demo layers ----------------
+     All four live inside the rotated SVG, so the flip and the calibration nudges keep working on them without a line
+     of their own. Each dot is one bucket's centroid, faded by age: the record says where a side's troopers were on
+     average in that 30 s, which is a shape the provider cannot give and a body count it never claimed to be. */
+  function paintDemoDots(hostId, family, style, on){
+    var host = document.getElementById(hostId);
+    if (!host) return;
+    host.innerHTML = "";
+    if (!on || !DEMO.ok || !DEMO.rows || !DEMO.rows[family]) return;
+    var rows = DEMO.rows[family], s = DEMO_S[family] || 30, nowB = bucketNow(s), newest = -1, i;
+    for (i = 0; i < rows.length; i++) if (rows[i].b <= nowB && rows[i].b > newest) newest = rows[i].b;
+    for (i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (r.b > nowB) continue;
+      if (r.x === null || r.y === null || !isFinite(r.x) || !isFinite(r.y)) continue;
+      var op = demoFade(r.b * s);
+      var colour = style === "neutral" ? "rgba(255,239,215,.27)"
+        : (r.team === 1 ? "rgba(77,127,224,.9)" : "rgba(232,146,12,.9)");
+      var rad = style === "boss" ? 4.5 : style === "neutral" ? 3 : 2.5;
+      var at2 = { cx: plotX(r.x), cy: plotY(r.y), r: rad, opacity: op.toFixed(3) };
+      if (style === "boss"){ at2.fill = "none"; at2.stroke = colour; at2["stroke-width"] = "1.4"; }
+      else at2.fill = colour;
+      host.appendChild(svgEl("circle", at2));
+      if (r.b === newest) host.appendChild(svgEl("circle", { cx: plotX(r.x), cy: plotY(r.y), r: rad + 3,
+        fill: "none", stroke: colour, "stroke-width": "1.1", opacity: Math.max(0.35, op).toFixed(3) }));
+    }
+  }
+
+  /* The demo's objective rows are per entity per bucket, so the same (team, kind) can appear at several positions in
+     one bucket. A cluster needs three buckets of company to be called a structure: a sighting in one bucket is a
+     blip, and following it would put a cross on nothing. */
+  function demoObjectiveClusters(){
+    if (demoClusters && demoClustersId === DEMO.id) return demoClusters;
+    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.objectives) || [], map = {}, out = [];
+    rows.forEach(function(r){
+      if (r.x === null || r.y === null || !isFinite(r.x) || !isFinite(r.y)) return;
+      var k = r.team + "/" + r.kind + "/" + Math.round(r.x / 50) + "," + Math.round(r.y / 50);
+      var c = map[k];
+      if (!c) c = map[k] = { team: r.team, kind: r.kind, sx: 0, sy: 0, hits: 0, rows: [] };
+      c.sx += r.x; c.sy += r.y; c.hits++;
+      c.rows.push(r);
+    });
+    Object.keys(map).forEach(function(k){
+      var c = map[k];
+      if (c.hits < 3) return;
+      c.x = c.sx / c.hits;
+      c.y = c.sy / c.hits;
+      c.rows.sort(function(a, b){ return a.b - b.b; });
+      out.push(c);
+    });
+    out.sort(function(a, b){ return (a.team - b.team) || (a.kind - b.kind); });
+    demoClusters = out; demoClustersId = DEMO.id;
+    return out;
+  }
+
+  function nearestSlotName(x, y){
+    var pos = (ASSET && ASSET.objective_positions) || {}, best = "", bestD = Infinity;
+    var u = uOf(x), v = vOf(y);
+    Object.keys(pos).forEach(function(k){
+      var p = pos[k];
+      if (!p || p.left_relative === undefined || p.top_relative === undefined) return;
+      var d = (p.left_relative - u) * (p.left_relative - u) + (p.top_relative - v) * (p.top_relative - v);
+      if (d < bestD){ bestD = d; best = k; }
+    });
+    return best;
+  }
+
+  function paintDemoObjectives(on){
+    var host = document.getElementById("gDemObj");
+    var assetHost = document.getElementById("gStructures");
+    if (!host) return;
+    host.innerHTML = "";
+    var use = !!(on && DEMO.ok && DEMO.rows && DEMO.rows.objectives && DEMO.rows.objectives.length);
+    // exactly one of the two structure layers is on screen: the demo's own positions, or the published slots
+    if (assetHost) assetHost.style.display = use ? "none" : "";
+    if (!use) return;
+    demoObjectiveClusters().forEach(function(c){
+      var last = null, fell = 0, i;
+      for (i = 0; i < c.rows.length; i++){
+        var r = c.rows[i];
+        if (r.b * 60 > clockT) break;
+        last = r;
+        if (!fell && r.n === 0) fell = r.b * 60;
+      }
+      if (!last) return;                                   // not observed yet at this second
+      var mid = (c.team === 2 && c.kind === 3);
+      var side = mid ? 18 : c.kind === 1 ? 15 : c.kind === 0 ? 11 : 8;
+      var fill = mid ? "rgba(255,237,121,.9)"
+        : (c.team === 1 ? "rgba(77,127,224,.85)" : c.team === 0 ? "rgba(232,146,12,.85)" : "rgba(255,239,215,.5)");
+      var x = plotX(c.x), y = plotY(c.y);
+      var g = svgEl("g", { opacity: fell ? "0.25" : "1" });
+      g.appendChild(svgEl("rect", { x: x - side / 2, y: y - side / 2, width: side, height: side,
+        transform: "rotate(45 " + x + " " + y + ")", fill: fill, stroke: "rgba(6,8,5,.85)", "stroke-width": "1.5" }));
+      if (fell){
+        var cc = Math.round(side * 0.6);
+        g.appendChild(svgEl("path", { fill: "none", stroke: "#FFED79", "stroke-width": "1.6", "stroke-linecap": "round",
+          d: "M" + (x - cc) + " " + (y - cc) + "L" + (x + cc) + " " + (y + cc) +
+             "M" + (x + cc) + " " + (y - cc) + "L" + (x - cc) + " " + (y + cc) }));
+      }
+      var slot = nearestSlotName(c.x, c.y);
+      var ttl = svgEl("title", {});
+      ttl.textContent = (slot || "no published slot") + " \u00b7 inferred name \u00b7 health " + last.n +
+        " at " + fmt(last.b * 60) + (fell ? " \u00b7 fell " + fmt(fell) : "") +
+        " \u00b7 demo objectives, team " + c.team + " kind " + c.kind;
+      g.appendChild(ttl);
+      host.appendChild(g);
+    });
+  }
+
+  /* ---------------- lane fronts from the coarse cells (dm3) ----------------
+     A cell is where the troopers of one side actually were: creepCells is one row per (bucket, side, 2048-unit cell) with
+     the count and that cell's centroid. The lane is derived here, from the map asset's own lane endpoints, because this
+     map's lanes run diagonally and a band in x would put one lane's troopers in another's front. One dot per (bucket,
+     side, lane), at the lane's count-weighted centroid — that is a front, and it is the one thing the cruder `creeps`
+     family cannot show. With no cx/cy in the artifact there is no cell to assign and no front is drawn. */
+  function laneSegments(){
+    var out = [], pos = (ASSET && ASSET.objective_positions) || {};
+    LANES.forEach(function(l){
+      var a = pos["team0_tier1_" + l.id], b = pos["team1_tier1_" + l.id];
+      if (!a || !b || a.left_relative === undefined || b.left_relative === undefined) return;
+      out.push({ id: l.id, name: l.name, a: [a.left_relative, a.top_relative], b: [b.left_relative, b.top_relative] });
+    });
+    return out;
+  }
+  function nearestLane(lanes, u, v){
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < lanes.length; i++){
+      var L = lanes[i], ax = L.a[0], ay = L.a[1], dx = L.b[0] - ax, dy = L.b[1] - ay;
+      var len2 = dx * dx + dy * dy;
+      var t = len2 > 0 ? ((u - ax) * dx + (v - ay) * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      var qx = ax + dx * t - u, qy = ay + dy * t - v, d = qx * qx + qy * qy;
+      if (d < bestD){ bestD = d; best = L; }
+    }
+    return best;
+  }
+  function creepFronts(nowB){
+    var rows = (DEMO.rows && DEMO.rows.creepCells) || [], lanes = laneSegments(), out = [], acc = {};
+    if (!lanes.length) return out;
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (r.b > nowB || !(r.n > 0)) continue;
+      // the lane is assigned by the cell, so every bucket of one cell lands in the same lane; the position is the row's
+      // own centroid, which is what the weighted average below is made of
+      var px = isFinite(r.cx) ? r.cx * DEMO_CELL_COARSE : r.x;
+      var py = isFinite(r.cy) ? r.cy * DEMO_CELL_COARSE : r.y;
+      if (!isFinite(px) || !isFinite(py)) continue;
+      var lane = nearestLane(lanes, uOf(px), vOf(py));
+      if (!lane) continue;
+      var k = r.b + "|" + r.team + "|" + lane.id;
+      var a = acc[k];
+      if (!a) a = acc[k] = { b: r.b, team: r.team, lane: lane.id, w: 0, sx: 0, sy: 0 };
+      a.w += r.n;
+      a.sx += r.n * (isFinite(r.x) ? r.x : px);
+      a.sy += r.n * (isFinite(r.y) ? r.y : py);
+    }
+    for (var key in acc) if (Object.prototype.hasOwnProperty.call(acc, key)) out.push(acc[key]);
+    return out;
+  }
+
+  function paintDemoFronts(on){
+    var host = document.getElementById("gDemCreeps");
+    if (!host) return false;
+    if (!on || !DEMO.ok || !DEMO.rows || !DEMO.rows.creepCells || !DEMO.rows.creepCells.length) return false;
+    var s = DEMO_S.creepCells || 30, nowB = bucketNow(s), fronts = creepFronts(nowB);
+    var newest = {}, i;
+    for (i = 0; i < fronts.length; i++){
+      var fk = fronts[i].team + "|" + fronts[i].lane;
+      if (!(fk in newest) || fronts[i].b > newest[fk]) newest[fk] = fronts[i].b;
+    }
+    host.innerHTML = "";
+    for (i = 0; i < fronts.length; i++){
+      var f = fronts[i], op = demoFade(f.b * s);
+      var x = plotX(f.sx / f.w), y = plotY(f.sy / f.w);
+      var colour = f.team === 1 ? "rgba(77,127,224,.9)" : "rgba(232,146,12,.9)";
+      host.appendChild(svgEl("circle", { cx: x, cy: y, r: 2.5, fill: colour, opacity: op.toFixed(3) }));
+      if (f.b === newest[f.team + "|" + f.lane])
+        host.appendChild(svgEl("circle", { cx: x, cy: y, r: 5.5, fill: "none", stroke: colour,
+          "stroke-width": "1.1", opacity: Math.max(0.35, op).toFixed(3) }));
+    }
+    return true;
+  }
+
+  /* One point per camp. In a dm2 artifact `camp` is 0 on every row and this collapses to the single aggregated dot it
+     used to be; in a dm3 one it is a derived position id, so six camps get six points. */
+  function paintDemoCamps(on){
+    var host = document.getElementById("gDemNeutral");
+    if (!host) return;
+    host.innerHTML = "";
+    if (!on || !DEMO.ok || !DEMO.rows || !DEMO.rows.neutrals) return;
+    var rows = DEMO.rows.neutrals, s = DEMO_S.neutrals || 60, nowB = bucketNow(s), by = {};
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (r.b > nowB) continue;
+      var k = String(r.camp);
+      if (!by[k] || r.b >= by[k].b) by[k] = r;
+    }
+    for (var key in by){
+      if (!Object.prototype.hasOwnProperty.call(by, key)) continue;
+      var c = by[key];
+      if (c.x === null || c.y === null || !isFinite(c.x) || !isFinite(c.y)) continue;
+      var op = demoFade(c.b * s);
+      host.appendChild(svgEl("circle", { cx: plotX(c.x), cy: plotY(c.y), r: 3, fill: "rgba(255,239,215,.27)",
+        opacity: op.toFixed(3) }));
+    }
+  }
+
+  function paintDemo(){
+    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false };
+    var sig = (DEMO.id || "-") + "|" + (on.creeps ? 1 : 0) + (on.boss ? 1 : 0) + (on.neutral ? 1 : 0) +
+      (on.hp ? 1 : 0) + "|" + bucketNow(30) + "|" + bucketNow(60);
+    if (sig === demoSig) return;
+    demoSig = sig;
+    // a lane front is strictly better than one dot per side: it is only skipped when the artifact has no cells at all
+    if (!paintDemoFronts(on.creeps)) paintDemoDots("gDemCreeps", "creeps", "creeps", on.creeps);
+    paintDemoDots("gDemBoss", "creepsBoss", "boss", on.boss);
+    paintDemoCamps(on.neutral);
+    paintDemoObjectives(on.hp);
+  }
+
+  /* The two blocks: team name, souls, K / D, structures standing, and six hero icons dimmed to .25 while that
+     player's health sample at the time is 0. Nothing scrolls, and nothing needs the mouse: with no column hovered
+     the blocks follow the playhead, at the playhead's exact second rather than the nearest column. */
+  var BLOCK = { 1: { players: [], dots: [] }, 2: { players: [], dots: [] } };
+  var blocksSig = "";
+
+  function buildBlocks(){
+    [1, 2].forEach(function(team){
+      var host = document.getElementById("tb" + team + "Heroes");
+      var list = players.filter(function(p){ return p.team === team; })
+        .sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
+      BLOCK[team].players = list;
+      host.innerHTML = list.map(function(p){
+        return '<span class="av' + (team === 2 ? " t2" : "") + '" title="' + esc(p.name) + '">' +
+          (p.icon ? '<img src="' + esc(p.icon) + '" alt="">' : initials(p.hero)) + '</span>';
+      }).join("");
+      BLOCK[team].dots = host.querySelectorAll(".av");
+    });
+  }
+
+  function paintBlocks(t){
+    var txt = {}, deadSigs = [];
+    [1, 2].forEach(function(team){
+      var b = BLOCK[team], w = 0, known = 0, kills = 0, lost = 0, fallen = 0, i;
+      b.players.forEach(function(p){
+        var v = worthAt(p, t);
+        if (v === null) return;
+        w += v; known++;
+      });
+      for (i = 0; i < deaths.length; i++){
+        var d = deaths[i];
+        if (d.t > t) continue;
+        if (d.kTeam === team) kills++;
+        if (d.team === team) lost++;
+      }
+      STRUCT_KEYS[team].forEach(function(k){
+        var o = OBJ_BY_KEY[k];
+        if (o && o.t <= t) fallen++;
+      });
+      var total = STRUCT_KEYS[team].length;
+      // K / D with the letters on the numbers: kills(team 1) === deaths(team 2) at every column, so a reader
+      // who sees "28 K" on the left must see "28 D" on the right, and the labels make that check possible
+      txt[team] = [ known ? thousands(w) : "\u2014", kills + " K / " + lost + " D", (total - fallen) + " / " + total ];
+      var ds = "";
+      b.players.forEach(function(p){
+        ds += (p.hp.length && (p.hp[sampleIndex(p, t)] || 0) <= 0) ? "0" : "1";
+      });
+      deadSigs.push(ds);
+    });
+    var sig = txt[1].join("|") + "#" + txt[2].join("|") + "#" + deadSigs.join("#");
+    if (sig === blocksSig) return;
+    blocksSig = sig;
+    [1, 2].forEach(function(team){
+      document.getElementById("tb" + team + "Souls").textContent = txt[team][0];
+      document.getElementById("tb" + team + "KD").textContent = txt[team][1];
+      document.getElementById("tb" + team + "St").textContent = txt[team][2];
+      var dots = BLOCK[team].dots, ds = deadSigs[team - 1];
+      for (var i = 0; i < dots.length; i++) dots[i].classList.toggle("dead", ds.charAt(i) === "0");
+    });
+  }
+
+  function buildTimeline(){
+    buildBandCurve();
+    buildBandMarks();
+    buildStrips();
+    buildAxis();
+    buildBlocks();
+  }
+
+  function setHover(c){
     var cursor = document.getElementById("cursor"), dot = document.getElementById("cursordot"),
         chip = document.getElementById("chip");
     if (c < 0){
       cursor.classList.remove("on"); dot.classList.remove("on"); chip.classList.remove("on");
-      hoverCol = -1; paintRows(-1); return;
+      hoverCol = -1;
+      markStrip(-1);
+      document.getElementById("colCap").textContent = "column " + (colIndexFor(clockT) + 1) + " / " + COLUMNS;
+      paintBlocks(clockT);
+      return;
     }
     hoverCol = c;
+    markStrip(c);
     var pct = (c / (COLUMNS - 1)) * 100;
+    var y = bandY(SERIES.lead[c]);
     cursor.classList.add("on"); cursor.style.left = "calc(" + pct + "% - 1px)";
-    dot.classList.add("on"); dot.style.left = pct + "%";
-    var max = 1;
-    SERIES.lead.forEach(function(v){ if (Math.abs(v) > max) max = Math.abs(v); });
-    dot.style.top = (50 - (SERIES.lead[c] / max) * 44) + "%";
-    chip.classList.add("on");
-    chip.style.left = pct + "%";
-    chip.style.top = (50 - (SERIES.lead[c] / max) * 44) + "%";
+    dot.classList.add("on"); dot.style.left = pct + "%"; dot.style.top = y + "%";
+    chip.classList.add("on"); chip.style.left = pct + "%"; chip.style.top = y + "%";
+    // near the top of the band the chip would be clipped by .graph, so it drops below the dot instead
+    chip.style.transform = y < 26 ? "translate(-50%,18%)" : "translate(-50%,-115%)";
     var lead = SERIES.lead[c];
-    chip.textContent = (lead > 0 ? "+" : "") + lead + " souls";
+    var sign = lead > 0 ? "+" : lead < 0 ? "\u2212" : "";
+    chip.textContent = sign + thousands(Math.abs(lead)) + " souls \u00b7 " +
+      SERIES.k1[c] + "-" + SERIES.k2[c] + " kills";
     document.getElementById("colCap").textContent = "column " + (c + 1) + " / " + COLUMNS;
-    paintRows(c);
+    paintBlocks(COL_T[c]);
   }
 
-  function paintRows(c){
-    var rows = document.querySelectorAll("#rows .row");
-    Array.prototype.forEach.call(rows, function(row){
-      var idx = Number(row.dataset.i), spec = ROWS[idx];
-      var val = row.querySelector(".v"), b1 = row.querySelector(".bar i.t1");
-      if (c < 0){
-        val.innerHTML = '<small>hover the graph</small>';
-        b1.style.width = "0%";
-        return;
-      }
-      val.innerHTML = spec.fmt(c);
-      var fill;
-      if (spec.key === "lead"){
-        var max = 1;
-        SERIES.lead.forEach(function(v){ if (Math.abs(v) > max) max = Math.abs(v); });
-        fill = Math.abs(SERIES.lead[c]) / max;
-      } else if (spec.key === "creep"){
-        fill = SERIES.creep[c] / 400;
-      } else {
-        var a = SERIES[spec.key + "1"] ? SERIES[spec.key + "1"][c] : 0;
-        var b = SERIES[spec.key + "2"] ? SERIES[spec.key + "2"][c] : 0;
-        fill = (a + b) / Math.max(1, (SERIES[spec.key + "1"] ? SERIES[spec.key + "1"][COLUMNS-1] : 1) * 2);
-      }
-      b1.style.width = Math.min(100, Math.round(fill * 100)) + "%";
-    });
+  function activeCol(){ return hoverCol >= 0 ? hoverCol : colIndexFor(clockT); }
+
+  /* The only highlight on a strip: whatever column the pointer (or the playhead) is on. */
+  function markStrip(c){
+    var strips = document.getElementById("strips").children;
+    for (var i = 0; i < strips.length; i++) strips[i].classList.toggle("on", i === c);
   }
 
   function paintTimeline(){
     var pct = (clockT / DURATION) * 100;
     document.getElementById("playhead").style.left = "calc(" + pct + "% - 1px)";
     document.getElementById("clock").textContent = fmt(clockT);
-    document.getElementById("colCap").textContent = hoverCol >= 0
-      ? "column " + (hoverCol + 1) + " / " + COLUMNS
-      : "column " + (colIndexFor(clockT) + 1) + " / " + COLUMNS;
-    if (hoverCol < 0) paintRows(colIndexFor(clockT));
+    document.getElementById("colCap").textContent = "column " + (activeCol() + 1) + " / " + COLUMNS;
+    paintBlocks(hoverCol >= 0 ? COL_T[hoverCol] : clockT);
   }
 
   function fmt(t){
@@ -1256,7 +3209,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
 
   function paintAll(){
-    paintHeat(); paintTrails(); paintDeaths(); paintObjDead(); paintMarkers();
+    paintHeat(); paintTrails(); paintDeaths(); paintStructures(); paintDemo(); paintMarkers();
     paintEvents(); paintNet(); paintObjectives(); paintCreeps(); paintDamage(); paintKills();
   }
 
@@ -1278,19 +3231,67 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
 
   /* ---------------- controls ---------------- */
-  document.getElementById("btnPlay").addEventListener("click", function(){
-    playing = !playing; this.classList.toggle("on", playing); this.textContent = playing ? "Pause" : "Play";
-  });
-  document.getElementById("btnPrev").addEventListener("click", function(){ clockT = Math.max(0, clockT - 30); paintTimeline(); paintAll(); });
-  document.getElementById("btnNext").addEventListener("click", function(){ clockT = Math.min(DURATION, clockT + 30); paintTimeline(); paintAll(); });
+  function togglePlay(){
+    playing = !playing;
+    var b = document.getElementById("btnPlay");
+    b.classList.toggle("on", playing);
+    b.textContent = playing ? "Pause" : "Play";
+  }
+  document.getElementById("btnPlay").addEventListener("click", togglePlay);
+  document.getElementById("btnPrev").addEventListener("click", function(){ seekTo(clockT - 30); });
+  document.getElementById("btnNext").addEventListener("click", function(){ seekTo(clockT + 30); });
   document.getElementById("speed").addEventListener("change", function(){ speed = Number(this.value); });
 
-  var graph = document.getElementById("graph");
-  graph.addEventListener("click", function(ev){
-    var r = graph.getBoundingClientRect();
-    clockT = Math.max(0, Math.min(DURATION, ((ev.clientX - r.left) / r.width) * DURATION));
-    paintTimeline(); paintAll();
-  });
+  /* ---------------- the band is a transport, not a picture ----------------
+     ONE clock and ONE seek. setClock moves the time; seekTo moves it and repaints. The band's press, its drag, its
+     keyboard, the Events rows, the step buttons and the hash all call these, so there is no second time source that
+     can disagree with the first. The columns are computed from the pointer's x and the band's own rect — the strips
+     are decoration with pointer-events off, so they cannot swallow a press. */
+  var band = document.getElementById("graph"), bandDrag = false;
+
+  function setClock(t){
+    clockT = Math.max(0, Math.min(DURATION, Number(t) || 0));
+    playing = false;
+    var b = document.getElementById("btnPlay");
+    if (b){ b.classList.remove("on"); b.textContent = "Play"; }
+  }
+  function seekTo(t){ setClock(t); paintTimeline(); paintAll(); }
+
+  function bandFraction(clientX){
+    var r = band.getBoundingClientRect();
+    if (!r.width) return 0;
+    return Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  }
+  function colAtX(clientX){ return Math.round(bandFraction(clientX) * (COLUMNS - 1)); }
+  function tAtX(clientX){ return bandFraction(clientX) * DURATION; }
+
+  function bandPress(ev){
+    bandDrag = true;
+    if (band.setPointerCapture && ev.pointerId !== undefined){
+      try { band.setPointerCapture(ev.pointerId); } catch (e) { /* capture is a nicety, not the mechanism */ }
+    }
+    setHover(colAtX(ev.clientX));
+    seekTo(tAtX(ev.clientX));
+  }
+  // one handler for hover and for drag: the press starts the scrub, pointer capture keeps it alive outside the band
+  function bandMove(ev){
+    if (!ev || ev.clientX === undefined) return;
+    setHover(colAtX(ev.clientX));
+    if (bandDrag) seekTo(tAtX(ev.clientX));
+  }
+  function bandRelease(){ bandDrag = false; }
+
+  band.addEventListener("pointerdown", bandPress);
+  band.addEventListener("pointermove", bandMove);
+  band.addEventListener("pointerup", bandRelease);
+  band.addEventListener("pointercancel", bandRelease);
+  band.addEventListener("mousedown", bandPress);        // hosts that synthesise mouse events only
+  band.addEventListener("mousemove", bandMove);
+  band.addEventListener("mouseup", bandRelease);
+  band.addEventListener("mouseleave", function(){ bandRelease(); setHover(-1); });
+  band.addEventListener("click", function(ev){ seekTo(tAtX(ev.clientX)); });
+  window.addEventListener("pointerup", bandRelease);
+  window.addEventListener("mouseup", bandRelease);
 
   function setHeat(on){
     heatOn = on;
@@ -1307,6 +3308,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     ev.stopPropagation();
     menu.classList.toggle("on");
     this.classList.toggle("on", menu.classList.contains("on"));
+    if (menu.classList.contains("on")) selectCal(CAL_SEL || "s");
   });
   document.getElementById("menuX").addEventListener("click", function(){ menu.classList.remove("on"); document.getElementById("btnMenu").classList.remove("on"); });
   document.addEventListener("click", function(ev){
@@ -1315,7 +3317,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     menu.classList.remove("on"); document.getElementById("btnMenu").classList.remove("on");
   });
 
-  var LAYERS = { tunnels:"gTunnels", camps:"gCamps", trails:"gTrails", deaths:"gDeaths", frame:"gFrame" };
+  // "tunnels" is not a layer any more. #gTunnels is the design's schematic placeholder and stays hidden; the real
+  // tunnel render is a MODE over the base art, below.
+  var LAYERS = { camps:"gCamps", trails:"gTrails", deaths:"gDeaths", frame:"gFrame" };
   Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
     sw.addEventListener("click", function(){
       var on = sw.classList.toggle("on");
@@ -1324,6 +3328,214 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       if (sw.dataset.layer === "trails" || sw.dataset.layer === "deaths") paintAll();
     });
   });
+  /* Tunnels and rat holes are a MODE, not an overlay: /v1/assets/map publishes mid_tunnels and rat_tunnels as full
+     second renders of the same city, so stacking one over the base is two maps on top of each other. The chosen
+     render goes to full strength and the base dims out of its way; the two are exclusive because a player tunnel
+     network and a rat network over the same city cannot both be the map. */
+  var artMode = "";
+  function setArtMode(mode){
+    artMode = mode || "";
+    setArt("artBase", null, artMode === "tunnels" ? 0.25 : artMode === "rats" ? 0.35 : 1);
+    setArt("artTunnels", null, artMode === "tunnels" ? 0.95 : 0);
+    setArt("artRats", null, artMode === "rats" ? 0.90 : 0);
+    Array.prototype.forEach.call(document.querySelectorAll(".sw[data-mode]"), function(sw){
+      sw.classList.toggle("on", sw.dataset.mode === artMode);
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".sw[data-mode]"), function(sw){
+    sw.addEventListener("click", function(){
+      setArtMode(artMode === sw.dataset.mode ? "" : sw.dataset.mode);
+    });
+  });
+
+  /* ---------------- the art-vs-grid calibration ----------------
+     /v1/assets/map publishes left_relative/top_relative, the markers are drawn at exactly those numbers, and the map
+     art underneath them is a PNG whose city, lane by lane, is a pixel or two off that grid. Which way, and by how
+     much, nobody has proved: a brightness fit against 3 900 path samples scored better on random rotations than on
+     the real one, so there is no transform here to bake and no automatic correction of any kind. What this is, is a
+     pair of nudges the owner can settle by eye and read out — two numbers, applied to what the page DRAWS, never to
+     the art it draws on.
+
+     Two independent pairs, and they COMPOSE: "structures" moves the structure crosses on their own, "all ink" moves
+     every layer the page draws (trails, deaths, structures, ziplines, camps, objectives, heat, the marker host and
+     the ping host) as one. A structure therefore sits at structures + all ink, computed once into a single
+     translate — never two translates over each other.
+
+     Units are the plot's own 0..1000 grid, the same units left_relative is expressed in: 1 unit = 0.1% of the plot,
+     which is the same for the SVG's 1000-unit viewBox and for the HTML overlays' percentage positions. That is why
+     one pair of numbers can move both without them drifting apart. */
+  var CAL = { s: { dx: 0, dy: 0 }, a: { dx: 0, dy: 0 }, bright: false };
+  var CAL_SEL = "s", CAL_RANGE = 60;
+  // The map can be turned to put your side at the bottom. It is a property of the view, so it lives with the other
+  // view state in ps2d:cal; the default is off, and nothing in the payload can set it (no field names the viewer).
+  var FLIP = false;
+
+  var CAL_GROUPS = ["gTrails", "gDeaths", "gZiplines", "gCamps", "gObjectives", "gHeat",
+    "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemObj"];
+
+  function calLoad(){
+    var saved = cacheGet(CACHE_PREFIX + "cal", Infinity);
+    if (!saved) return;
+    ["s", "a"].forEach(function(k){
+      var v = saved[k];
+      if (!v) return;
+      CAL[k].dx = Math.max(-CAL_RANGE, Math.min(CAL_RANGE, Math.round(Number(v.dx) || 0)));
+      CAL[k].dy = Math.max(-CAL_RANGE, Math.min(CAL_RANGE, Math.round(Number(v.dy) || 0)));
+    });
+    CAL.bright = !!saved.bright;
+    FLIP = !!saved.flip;
+  }
+  function calSave(){ cachePut(CACHE_PREFIX + "cal", { s: CAL.s, a: CAL.a, bright: CAL.bright, flip: FLIP }); }
+
+  function calSvg(el, dx, dy){
+    if (!el) return;
+    if (!dx && !dy) el.removeAttribute("transform");
+    else el.setAttribute("transform", "translate(" + dx + " " + dy + ")");
+  }
+  /* The SVG ink is nudged inside the rotated view, the HTML overlays are nudged on screen, so with the map turned
+     the same plot-unit nudge has to be mirrored for the overlays or the two would drift apart by 2 * the nudge.
+     The numbers stay in plot units on both sides; only the screen direction changes with the flip. */
+  function calHtml(el, dx, dy){
+    if (!el) return;
+    var sx = FLIP ? -dx : dx, sy = FLIP ? -dy : dy;
+    el.style.transform = (sx || sy) ? "translate(" + (sx * 0.1) + "%, " + (sy * 0.1) + "%)" : "";
+  }
+  function applyCal(){
+    var a = CAL.a, st = CAL.s, i;
+    for (i = 0; i < CAL_GROUPS.length; i++) calSvg(document.getElementById(CAL_GROUPS[i]), a.dx, a.dy);
+    // structures get their own nudge ON TOP of all ink, in one transform, so the two compose and never overwrite
+    calSvg(document.getElementById("gStructures"), a.dx + st.dx, a.dy + st.dy);
+    calHtml(document.getElementById("markers"), a.dx, a.dy);
+    calHtml(document.getElementById("pings"), a.dx, a.dy);
+    var arts = ["artBase", "artTunnels", "artRats", "artFrame"];
+    for (i = 0; i < arts.length; i++){
+      var im = document.getElementById(arts[i]);
+      if (im) im.classList.toggle("bright", !!CAL.bright);
+    }
+    var sw = document.getElementById("swBright");
+    if (sw) sw.classList.toggle("on", !!CAL.bright);
+  }
+
+  function signed(n){ return (n > 0 ? "+" : "") + n; }
+  function renderCal(){
+    Array.prototype.forEach.call(document.querySelectorAll(".calrow"), function(row){
+      var which = row.getAttribute("data-cal"), o = CAL[which];
+      Array.prototype.forEach.call(row.querySelectorAll(".step.cal"), function(grp){
+        var axis = grp.getAttribute("data-k"), b = grp.querySelector("b");
+        if (b) b.textContent = axis + " " + signed(o[axis]);
+      });
+      row.classList.toggle("calsel", which === CAL_SEL);
+    });
+    var note = document.getElementById("calNote");
+    if (note){
+      note.textContent = "structures dx " + CAL.s.dx + " dy " + CAL.s.dy +
+        " \u00b7 all ink dx " + CAL.a.dx + " dy " + CAL.a.dy;
+    }
+  }
+
+  function nudgeCal(which, axis, delta){
+    if (!CAL[which]) return;
+    var o = CAL[which];
+    o[axis] = Math.max(-CAL_RANGE, Math.min(CAL_RANGE, o[axis] + delta));
+    applyCal(); renderCal(); calSave();
+  }
+  function selectCal(which){
+    CAL_SEL = which;
+    renderCal();
+  }
+  function resetCal(){
+    CAL.s = { dx: 0, dy: 0 };
+    CAL.a = { dx: 0, dy: 0 };
+    applyCal(); renderCal(); calSave();
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".calrow"), function(row){
+    var which = row.getAttribute("data-cal");
+    row.addEventListener("click", function(){ selectCal(which); });     // the label selects the row
+    Array.prototype.forEach.call(row.querySelectorAll(".step.cal"), function(grp){
+      var axis = grp.getAttribute("data-k");
+      Array.prototype.forEach.call(grp.querySelectorAll("button[data-d]"), function(btn){
+        btn.addEventListener("click", function(ev){
+          ev.stopPropagation();                                           // a step is not a selection
+          selectCal(which);
+          nudgeCal(which, axis, Number(btn.getAttribute("data-d")));
+        });
+      });
+    });
+  });
+  /* ---------------- the Demo group ----------------
+     Four switches over data that only exists when the companion answered. When it did not, the rows go .locked and the
+     switches go disabled rather than disappearing: a group that is absent reads as a bug, a group that says why it
+     cannot work reads as a decision. */
+  function renderDemoMenu(){
+    var rows = document.querySelectorAll(".mrow[data-demo-row]"), i;
+    for (i = 0; i < rows.length; i++){
+      rows[i].classList.toggle("locked", !DEMO.ok);
+      var sw = rows[i].querySelector(".sw");
+      if (sw) sw.disabled = !DEMO.ok;
+    }
+    // the provider button is offered only when there is nothing on disk: with the rows loaded it is not rendered at all
+    var fetchRow = document.getElementById("demoFetchRow");
+    if (fetchRow){
+      fetchRow.style.display = DEMO.ok ? "none" : "";
+      if (!DEMO.ok && !document.getElementById("btnDemoFetch").textContent.trim())
+        document.getElementById("btnDemoFetch").textContent = "fetch demo";
+    }
+    var note = document.getElementById("demoNote");
+    if (!note) return;
+    var head = "Needs the local companion: api.deadlock-api.com has no route for these \u2014 the artifacts come from " +
+      "the match's demo file, archived locally.";
+    if (!DEMO.ok){
+      note.textContent = head + " " + (LOCAL.ok ? "The companion answered but had no demo for this match (" +
+        DEMO.why + "), so the four switches stay off." : "No companion answered on " + LOCAL_BASE +
+        ", so the four switches stay off.") +
+        " \u201cFetch from provider\u201d asks api.deadlock-api.com for the same artifacts: one job for all five " +
+        "families, one at a time, at most ten an hour, and only when pressed.";
+      return;
+    }
+    var r = DEMO.rows || {}, bits = [];
+    ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives"].forEach(function(k){
+      if (r[k]) bits.push(r[k].length + " " + ({ creeps: "trooper", creepCells: "cell", creepsBoss: "lane-boss",
+        neutrals: "neutral", objectives: "objective" })[k]);
+    });
+    note.textContent = head + " " + bits.join(", ") + " rows decoded" +
+      (DEMO.why === "browser cache" ? " (from this browser's cache)." : ".");
+  }
+  document.getElementById("btnDemoFetch").addEventListener("click", demoFetchPress);
+  document.getElementById("btnDemoCancel").addEventListener("click", demoCancel);
+
+  Array.prototype.forEach.call(document.querySelectorAll(".sw[data-demo]"), function(sw){
+    sw.addEventListener("click", function(){
+      if (!DEMO.ok) return;
+      var k = sw.getAttribute("data-demo");
+      DEMO_ON[k] = !DEMO_ON[k];
+      sw.classList.toggle("on", DEMO_ON[k]);
+      demoSig = "";
+      paintDemo();
+      paintCreeps();
+    });
+  });
+
+  function applyFlip(){
+    var plot = document.getElementById("plot");
+    if (plot) plot.classList.toggle("flip", !!FLIP);
+    var sw = document.getElementById("swFlip");
+    if (sw) sw.classList.toggle("on", !!FLIP);
+    // a ping in flight was built in the old orientation; ending it beats leaving it on the wrong spot
+    var host = document.getElementById("pings");
+    if (host) host.innerHTML = "";
+    applyCal();      // calHtml mirrors the overlays' nudge, so it depends on FLIP
+    paintMarkers();
+  }
+  document.getElementById("swFlip").addEventListener("click", function(){
+    FLIP = !FLIP;
+    applyFlip(); calSave();
+  });
+  document.getElementById("swBright").addEventListener("click", function(){
+    CAL.bright = !CAL.bright;
+    applyCal(); calSave();
+  });
+
   document.getElementById("menuClean").addEventListener("click", function(){
     Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
       var on = sw.dataset.layer === "frame" || sw.dataset.layer === "trails" || sw.dataset.layer === "deaths";
@@ -1331,6 +3543,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var g = document.getElementById(LAYERS[sw.dataset.layer]);
       if (g) g.style.display = on ? "" : "none";
     });
+    setArtMode("");
+    CAL.bright = false;
+    resetCal();
     setHeat(false); paintAll();
   });
   document.getElementById("menuAll").addEventListener("click", function(){
@@ -1339,8 +3554,18 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var g = document.getElementById(LAYERS[sw.dataset.layer]);
       if (g) g.style.display = "";
     });
+    // art modes are modes, not layers: "everything on" cannot mean both full-map renders at once, so this leaves
+    // the base-map choice exactly as the reader set it. It does zero the two calibration nudges, like Clean does,
+    // because "everything on" cannot mean "and also a stale offset nobody remembers setting".
+    resetCal();
     paintAll();
   });
+
+  // the calibration is read before anything else paints, so the first frame is already the owner's numbers
+  calLoad();
+  applyCal();
+  applyFlip();
+  renderCal();
 
   /* numeric rows: trail length, sample step, width, death linger */
   Array.prototype.forEach.call(document.querySelectorAll(".step[data-num]"), function(step){
@@ -1422,14 +3647,29 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   document.getElementById("drawerX").addEventListener("click", function(){
     document.getElementById("drawer").classList.remove("on");
   });
+  /* The page is a transport: left/right step 5 s, space plays or pauses. Escape still closes the notes drawer.
+     A focused button, select or field keeps its own keys, so the speed menu and the switches still work. */
   document.addEventListener("keydown", function(ev){
-    if (ev.key === "Escape") document.getElementById("drawer").classList.remove("on");
-  });
-
-  document.getElementById("btnRows").addEventListener("click", function(){
-    var collapsed = document.getElementById("rows").classList.toggle("collapsed");
-    this.classList.toggle("on", !collapsed);
-    fitPlot();
+    if (ev.key === "Escape"){ document.getElementById("drawer").classList.remove("on"); return; }
+    var tag = (ev.target && ev.target.tagName) || "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    // with the Display menu open the arrows belong to the selected calibration row, not to the clock
+    if (menu.classList.contains("on") && CAL[CAL_SEL] && /^Arrow(Left|Right|Up|Down)$/.test(ev.key)){
+      ev.preventDefault();
+      var step = ev.shiftKey ? 5 : 1;
+      if (ev.key === "ArrowLeft") nudgeCal(CAL_SEL, "dx", -step);
+      else if (ev.key === "ArrowRight") nudgeCal(CAL_SEL, "dx", step);
+      else if (ev.key === "ArrowUp") nudgeCal(CAL_SEL, "dy", -step);
+      else nudgeCal(CAL_SEL, "dy", step);
+      return;
+    }
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight"){
+      ev.preventDefault();
+      seekTo(clockT + (ev.key === "ArrowLeft" ? -5 : 5));
+    } else if (ev.key === " " || ev.key === "Spacebar"){
+      ev.preventDefault();
+      togglePlay();
+    }
   });
 
   /* ---------------- boot ---------------- */
@@ -1452,17 +3692,133 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return out;
   })();
 
+  /* ---------------- which match? ----------------
+     The pak opens this panel with no match id when the game's own page is throttled, so the first question is not what
+     is wrong with a match but which match. ONE rule decides what an id is, and every way in uses it: trim, drop anything
+     from the first colon (the #m=<id>:<t> clock form this page already reads), then six to twenty digits. Nothing else
+     counts — a malformed id is not a match, and it is not an error either, it is the picker. */
+  var ID_RULE = /^\d{6,20}$/;
+  function matchId(raw){
+    var s = String(raw === undefined || raw === null ? "" : raw).trim();
+    var cut = s.indexOf(":");
+    if (cut >= 0) s = s.slice(0, cut);
+    return ID_RULE.test(s.trim()) ? s.trim() : "";
+  }
+
+  function showPicker(){
+    var el = document.getElementById("picker");
+    if (el) el.classList.add("on");
+    var r = document.getElementById("reason");
+    if (r) r.classList.remove("on");
+    pickLoad();
+  }
+  function hidePicker(){ var el = document.getElementById("picker"); if (el) el.classList.remove("on"); }
+
+  function pickNote(text){
+    var hint = document.getElementById("pickHint");
+    if (hint) hint.textContent = text;
+    var list = document.getElementById("pickList");
+    if (list) list.innerHTML = "";
+  }
+
+  // The list is a convenience, never a requirement: it is asked for only once the helper has answered /health, and a
+  // helper that is absent costs one swallowed probe and no /matches request at all.
+  function pickLoad(){
+    probeLocal().then(function(up){
+      if (!up){
+        pickNote("No local companion answered on " + LOCAL_BASE + ", so there is no list to offer. Paste the id from " +
+          "the game's page or your match history.");
+        return;
+      }
+      return fetch(LOCAL_BASE + "/matches", { mode: "cors", cache: "no-store" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(doc){
+          var ids = [], raw = (doc && doc.match_ids) || [];
+          for (var i = 0; i < raw.length; i++){
+            var one = matchId(raw[i]);
+            if (one && ids.indexOf(one) < 0) ids.push(one);
+          }
+          if (!ids.length){
+            pickNote("The companion is running and has no cached match yet. Paste an id and it will ask the provider.");
+            return;
+          }
+          return pickStatuses(ids);
+        });
+    }).catch(function(){
+      pickNote("The companion did not answer. Paste the id instead.");
+    });
+  }
+
+  // One request per id, in parallel, and no polling: this is a human-pressed recovery screen, not a loop.
+  function pickStatuses(ids){
+    var jobs = ids.map(function(id){
+      return fetch(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status", { mode: "cors", cache: "no-store" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(st){ return { id: id, st: st || {} }; })
+        .catch(function(){ return { id: id, st: {} }; });
+    });
+    return Promise.all(jobs).then(function(rows){ pickRender(rows); });
+  }
+
+  function pickRender(rows){
+    rows.sort(function(a, b){
+      var d = Number(b.id) - Number(a.id);                       // newest first, by the id itself
+      if (d) return d;
+      return (Number(b.st.updated_at) || 0) - (Number(a.st.updated_at) || 0);
+    });
+    var list = document.getElementById("pickList");
+    if (!list) return;
+    list.innerHTML = rows.map(function(row){
+      var st = row.st || {};
+      var bits = [st.state ? String(st.state) : "no status"];
+      if (st.cached === true) bits.push("cached");
+      else if (st.cached === false) bits.push("not cached");
+      return '<button class="pick" data-id="' + esc(row.id) + '">' +
+        '<span class="id">' + esc(row.id) + '</span>' +
+        '<span class="st">' + esc(bits.join(" \u00b7 ")) + '</span></button>';
+    }).join("");
+    Array.prototype.forEach.call(list.querySelectorAll(".pick"), function(btn){
+      btn.addEventListener("click", function(){ openMatch(btn.getAttribute("data-id"), true); });
+    });
+    var hint = document.getElementById("pickHint");
+    if (hint) hint.textContent = rows.length + (rows.length === 1 ? " cached match" : " cached matches") +
+      " on the local companion, newest first, or paste an id.";
+  }
+
+  // Every way in lands here: the query string, a listed id, a typed id. One load path, no fork.
+  function openMatch(raw, push){
+    var id = matchId(raw);
+    if (!id) return;
+    CURRENT = id;
+    if (push !== false) pushMatchId(id);
+    hidePicker();
+    // the header names the match the page is trying to draw, and the load replaces this with the real duration
+    var line = document.getElementById("matchLine");
+    if (line) line.textContent = "Match " + id + " \u00b7 loading";
+    loadInto(id);
+  }
+
+  // Keep the panel's own query shape: v stays, m is replaced or added, the hash (which can carry the clock) is kept.
+  function pushMatchId(id){
+    var search = String(location.search || "").replace(/^[?]/, "");
+    var kept = [], had = false;
+    search.split("&").forEach(function(kv){
+      if (!kv) return;
+      if (kv.split("=")[0] === "m"){ kept.push("m=" + id); had = true; return; }
+      kept.push(kv);
+    });
+    if (!had) kept.push("m=" + id);
+    HASH.m = id;
+    try { history.replaceState(null, "", location.pathname + "?" + kept.join("&") + (location.hash || "")); }
+    catch (e) { /* a host without history: the page still shows the match, the URL just does not say so */ }
+  }
+
   function seekFromHash(){
     var m = /^([0-9]+)(?::([0-9]+))?$/.exec(HASH.t || "");
     if (!m) return;
     var secs = m[2] !== undefined ? Number(m[1]) * 60 + Number(m[2]) : Number(m[1]);
     if (!isFinite(secs)) return;
-    clockT = Math.max(0, Math.min(DURATION, secs));
-    playing = false;
-    var b = document.getElementById("btnPlay");
-    if (!b) return;
-    b.classList.remove("on");
-    b.textContent = "Play";
+    setClock(secs);
   }
 
   function failPage(title, body, code){
@@ -1475,20 +3831,23 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (text) text.textContent = body;
   }
 
-  // Nothing auto-folds the readout rows any more: ROWS is a button, and a second thing flipping it is exactly
-  // the duplication this page is meant to remove.
-  var booting = false;
+  // There is nothing to fold any more: the readout rows are gone and the band is one fixed block pair, so the
+  // Rows button went with them instead of becoming a switch over an empty box.
+  // The picker owns "we do not know which match". The reason card keeps its own four answers about a match we DO know.
+  var CURRENT = "", booting = false;
   function boot(){
-    var id = String(HASH.m || "").trim();
-    if (!id){
-      failPage("THIS PAGE NEEDS A MATCH", "Open it as ?m=<matchId> (or #m=). The mod appends the match it is showing; the page fetches everything else itself.");
-      return;
-    }
+    var id = matchId(HASH.m);
+    if (!id){ showPicker(); return; }
+    openMatch(id, false);
+  }
+  function loadInto(id){
     if (booting) return;
     booting = true;
     loadMatch(id).then(function(){
       booting = false;
       document.getElementById("reason").classList.remove("on");
+      var tl = document.getElementById("tl");
+      if (tl) tl.classList.remove("nomatch");
       seekFromHash();
       buildMarkers();
       buildTimeline();
@@ -1500,6 +3859,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     }).catch(function(e){
       booting = false;
       var why = String((e && e.message) || e);
+      var line = document.getElementById("matchLine");
+      if (line) line.textContent = "Match " + id + " \u00b7 not loaded";
       // A 429 is not a missing match: the provider is well and asking us to slow down, which is a different thing to
       // say and a different thing to do about it. Both leave the Retry button useful.
       if (/HTTP 429/.test(why)){
@@ -1517,9 +3878,31 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   // Retry re-asks, and drops this match's cached metadata first so a retry is a real question rather than the same
   // answer out of localStorage.
   document.getElementById("rRetry").addEventListener("click", function(){
-    try { localStorage.removeItem(CACHE_PREFIX + API + "/matches/" + String(HASH.m || "").trim() + "/metadata"); } catch (e) { /* no cache */ }
-    boot();
+    try { localStorage.removeItem(CACHE_PREFIX + API + "/matches/" + matchId(CURRENT || HASH.m) + "/metadata"); } catch (e) { /* no cache */ }
+    if (matchId(CURRENT || HASH.m)) openMatch(CURRENT || HASH.m, false); else showPicker();
   });
+
+  /* ---------------- the picker's own controls ----------------
+     The rule is the same one the query string is judged by, so the button and the address bar can never disagree about
+     what a match id is. Escape belongs to nothing here: a panel that closes on an escape key would be closed by the
+     game's own dismissal, which is not this card's business. */
+  var pickInput = document.getElementById("pickInput"), pickOpenBtn = document.getElementById("pickOpen");
+  function pickSync(){
+    if (!pickOpenBtn) return;
+    pickOpenBtn.disabled = !matchId(pickInput.value);
+  }
+  if (pickInput){
+    pickInput.addEventListener("input", pickSync);
+    pickInput.addEventListener("keydown", function(ev){
+      if (ev.key === "Enter"){
+        ev.preventDefault();
+        if (matchId(pickInput.value)) openMatch(pickInput.value, true);   // the same rule as the button
+        return;
+      }
+      if (ev.key === "Escape") ev.stopPropagation();                      // nothing to close here
+    });
+  }
+  if (pickOpenBtn) pickOpenBtn.addEventListener("click", function(){ openMatch(pickInput.value, true); });
 
   boot();
 })();
