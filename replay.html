@@ -403,6 +403,94 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .legend .ramp{display:inline-flex}
 .legend .ramp b{width:9px;height:8px}
 
+/* ---------------- the board ----------------
+   The native post-game screen our pak replaced, drawn from the payload already loaded: no request is made for any of it,
+   and a field the record does not carry is left out rather than shown as a zero. */
+.views{display:flex;gap:4px}
+.views button{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.2px;padding:3px 7px;
+  border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
+.views button:hover{color:var(--ink)}
+.views button.on{color:var(--ink);border-color:var(--ink27);background:var(--ink11)}
+
+.board{display:none;flex:1 1 auto;min-height:0;flex-direction:column;gap:8px}
+.wrap.boardview .stage{display:none}
+.wrap.boardview .board{display:flex}
+
+.rb{display:flex;align-items:stretch;border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a07)}
+.rb .side{flex:1 1 0;min-width:0;padding:7px 12px;display:flex;flex-direction:column;gap:2px}
+.rb .side.r{align-items:flex-end;text-align:right}
+.rb .nm{display:flex;align-items:center;gap:6px;font-family:var(--f-block);font-size:8.5px;letter-spacing:1.8px;
+  text-transform:uppercase;color:var(--ink44)}
+.rb .side.r .nm{flex-direction:row-reverse}
+.rb .nm i{width:7px;height:7px;flex:0 0 7px}
+.rb .side.t1 .nm i{background:var(--amber)}
+.rb .side.t2 .nm i{background:var(--sapphire)}
+.rb .sc{font-family:var(--f-display);font-size:19px;line-height:1;letter-spacing:.5px;color:var(--ink)}
+.rb .sc small{font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink27)}
+.rb .win{font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase}
+.rb .side.t1 .win{color:var(--amber)}
+.rb .side.t2 .win{color:var(--sapphire)}
+.rb .mid{flex:0 0 auto;padding:7px 16px;border-left:1px solid var(--ink06);border-right:1px solid var(--ink06);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+.rb .mid b{font-family:var(--f-display);font-size:15px;font-weight:400;letter-spacing:.5px}
+.rb .mid span{font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;text-transform:uppercase;color:var(--ink27);
+  white-space:nowrap}
+
+.bcols{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1 1 auto;min-height:0}
+.bteam{border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a06);display:flex;flex-direction:column;
+  min-height:0;overflow:hidden}
+.bteam .hd{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid var(--ink06);
+  font-family:var(--f-block);font-size:8px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink27)}
+.bteam .hd i{width:7px;height:7px;flex:0 0 7px}
+.bteam.t1 .hd i{background:var(--amber)}
+.bteam.t2 .hd i{background:var(--sapphire)}
+.bteam .hd .v{margin-left:auto;color:var(--ink44)}
+.bteam .rows{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
+.bteam .rows::-webkit-scrollbar{width:5px}
+.bteam .rows::-webkit-scrollbar-thumb{background:var(--ink11)}
+.pc{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;grid-template-rows:auto auto;gap:2px 9px;
+  align-items:center;width:100%;flex:1 1 auto;min-height:52px;text-align:left;padding:6px 10px;border:0;
+  border-bottom:1px solid var(--ink03);background:transparent;color:var(--ink67);cursor:pointer;font-family:var(--f-sans)}
+.pc:hover{background:var(--ink03);color:var(--ink)}
+.pc .face{grid-row:1 / span 2;width:28px;height:28px;border-radius:50%;display:block;object-fit:cover;
+  box-shadow:0 0 0 1px rgba(232,146,12,.55)}
+.pc .face.ph{background:var(--ink11)}
+.bteam.t2 .pc .face{box-shadow:0 0 0 1px rgba(77,127,224,.55)}
+.pc .who{display:flex;align-items:baseline;gap:6px;min-width:0}
+.pc .who b{font-family:var(--f-sans);font-size:12px;font-weight:400;color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc .who i{font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
+  font-style:normal;white-space:nowrap}
+.pc .kda{font-family:var(--f-block);font-size:9px;letter-spacing:.6px;color:var(--ink67);white-space:nowrap}
+.pc .net{font-family:var(--f-display);font-size:13px;letter-spacing:.4px;color:var(--ink);white-space:nowrap;text-align:right}
+.pc .line2{grid-column:2 / -1;display:flex;align-items:center;gap:8px;min-width:0}
+.pc .nums{font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc .build{display:flex;gap:2px;align-items:center;min-width:0;overflow:hidden}
+.pc .build img,.pc .build .ph{width:15px;height:15px;display:block;flex:0 0 15px;object-fit:contain;
+  background:var(--ink03);border:1px solid var(--ink06)}
+.pc .build .sold{opacity:.32}
+.pc .marks{display:flex;gap:4px;margin-left:auto}
+.pc .mk{font-family:var(--f-block);font-size:7px;letter-spacing:1px;text-transform:uppercase;color:var(--gold);
+  border:1px solid var(--ink11);padding:0 3px;white-space:nowrap}
+
+.bmoney{display:flex;flex-direction:column;flex:1 1 auto;min-height:130px;border:1px solid var(--ink11);
+  background:linear-gradient(180deg,#0b0d09,#080a07);padding:6px 10px 1px}
+.bmoney .key{display:flex;gap:14px;padding:0 0 4px;font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;
+  text-transform:uppercase;color:var(--ink27)}
+.bmoney .key i{display:inline-block;width:8px;height:2px;margin-right:5px;vertical-align:middle}
+.bmoney .key .a i{background:var(--amber)}
+.bmoney .key .b i{background:var(--sapphire)}
+.bmoney .key .v{margin-left:auto;color:var(--ink44)}
+.bmoney .plot2{position:relative;height:78px;flex:1 1 auto}
+.bmoney svg{position:absolute;inset:0;width:100%;height:100%}
+.bmoney polyline{fill:none;stroke-width:2}
+.bmoney polyline.t1{stroke:var(--amber)}
+.bmoney polyline.t2{stroke:var(--sapphire)}
+.bmoney .grid{stroke:var(--ink06);stroke-width:1}
+.baxis{position:relative;height:14px}
+.baxis .lab{position:absolute;top:0;transform:translateX(-50%);font-family:var(--f-sans);font-size:10px;color:#CCCCCC}
+
 /* ---------------- notes drawer ---------------- */
 .drawer{position:fixed;inset:0;z-index:60;display:none;overflow-y:auto;padding:22px;
   background:rgba(4,6,4,.93);backdrop-filter:blur(3px)}
@@ -449,6 +537,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     <button data-t="0" class="on">Both</button>
     <button data-t="1" title="The Hidden King">Hidden King</button>
     <button data-t="2" title="The Archmother">Archmother</button>
+  </span>
+  <span class="views" id="views" title="The map, or the post-game board the pak replaced">
+    <button data-v="map" class="on">Map</button>
+    <button data-v="board">Board</button>
   </span>
   <span class="menuWrap">
     <button class="btn" id="btnMenu">Display</button>
@@ -731,6 +823,29 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   </div>
 </div>
 
+<!-- ============ BOARD: the post-game screen the pak replaced ============ -->
+<div class="board" id="board">
+  <div class="rb" id="rb"></div>
+  <div class="bcols" id="bcols"></div>
+  <div class="bmoney">
+    <div class="key" id="mkey">
+      <span class="a"><i></i><span id="mk1">Hidden King</span></span>
+      <span class="b"><i></i><span id="mk2">Archmother</span></span>
+      <span class="v" id="mkn">souls, absolute</span>
+    </div>
+    <div class="plot2">
+      <svg viewBox="0 0 1000 100" preserveAspectRatio="none">
+        <line class="grid" x1="0" y1="25" x2="1000" y2="25"/>
+        <line class="grid" x1="0" y1="50" x2="1000" y2="50"/>
+        <line class="grid" x1="0" y1="75" x2="1000" y2="75"/>
+        <polyline id="money1" class="t1" points=""/>
+        <polyline id="money2" class="t2" points=""/>
+      </svg>
+    </div>
+    <div class="baxis" id="baxis"></div>
+  </div>
+</div>
+
 <!-- ============ NOTES DRAWER ============ -->
 <div class="drawer" id="drawer">
   <div class="drawerInner">
@@ -805,6 +920,27 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 (function(){
   "use strict";
 
+  /* ONE delegated click for both views, on the document, and it looks its targets up AT CLICK TIME.
+     That is deliberate: a listener bound straight onto `#views button` only exists if the statement that binds it is
+     reached, and one uncaught error earlier in this block — or a page served from a half-written save, which is what a
+     header with these buttons and no script at all looks like — leaves a button that hovers (`:hover` is CSS) but never
+     moves `.on` (that needs this code). Delegation has nothing to attach to but the document, and nothing to miss. */
+  document.addEventListener("click", function(ev){
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var viewBtn = t.closest("#views button");
+    if (viewBtn){
+      setView(viewBtn.getAttribute("data-v"));
+      return;
+    }
+    var card = t.closest("#bcols .pc");
+    if (!card) return;
+    var i = Number(card.getAttribute("data-i"));
+    if (!isFinite(i)) return;
+    sel = i;
+    setView("map");
+  });
+
   var DURATION = 2700, COLUMNS = 40, HEAT_COLS = 20;
   var clockT = 0, playing = true, speed = 1, heatOn = false, teamFilter = 0, sel = null;
   var hoverCol = -1, last = 0;
@@ -836,7 +972,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   var players = [], deaths = [], EVENTS = [], OBJECTIVES = [], HERO_NAME = {}, HERO_ICON = {};
   // /v1/assets/items, keyed by the class_name the damage matrix uses: the damage sources that resolve to a real
   // item or ability (125 of the 165 names in a real match do) get their own icon; the generic ones do not.
-  var ITEM_ICON = {}, ITEM_NAME = {}, DMG = null, MID_BOSS = [];
+  var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, DMG = null, MID_BOSS = [];
 
   /* The item table, on first use. A kill row that resolves to a real ability needs it; nothing else does. It is one
      request through the same cached path as the other assets (so the local companion serves it too, and it is held for
@@ -844,11 +980,16 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      back to anyway. When it arrives the rows are repainted in place: no placeholder, no spinner, no layout shift. */
   var itemsAsked = null;
   function absorbItems(items){
-    ITEM_ICON = {}; ITEM_NAME = {};
+    ITEM_ICON = {}; ITEM_NAME = {}; ITEM_BY_ID = {};
     (items || []).forEach(function(it){
-      if (!it || !it.class_name) return;
-      if (it.image_webp) ITEM_ICON[it.class_name] = it.image_webp;
-      if (it.name) ITEM_NAME[it.class_name] = it.name;
+      if (!it) return;
+      if (it.class_name && it.image_webp) ITEM_ICON[it.class_name] = it.image_webp;
+      if (it.class_name && it.name) ITEM_NAME[it.class_name] = it.name;
+      // a match's builds and its ability_stats name items by NUMBER, not by class_name: this is the only way to put a
+      // name or an icon on one
+      if (it.id !== undefined && it.id !== null){
+        ITEM_BY_ID[it.id] = { name: it.name || "", icon: it.image_webp || it.image || "" };
+      }
     });
   }
   function ensureItems(){
@@ -860,6 +1001,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     }).then(function(list){
       absorbItems(list);
       paintEvents();                       // the rows that wanted an icon upgrade here, in place
+      if (VIEW === "board") renderBoard(); // and the builds, the same way
       return true;
     }).catch(function(){ return false; });
     return itemsAsked;
@@ -868,7 +1010,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   var OBJ_OFFMAP = [], OBJ_BY_KEY = {}, STRUCT_KEYS = { 1: [], 2: [] };
   // per-column series, filled in loadMatch from worthAt and the death list
   var COL_T = [], SERIES = { w1:[], w2:[], lead:[], k1:[], k2:[], d1:[], d2:[] };
-  var MATCH = { id:"", loaded:false, why:"" }, ASSET = null;
+  var MATCH = { id:"", loaded:false, why:"" }, ASSET = null, MI = null;
 
   function uOf(x){ return (x + MAP_RADIUS) / MAP_SPAN; }
   function vOf(y){ return (MAP_RADIUS - y) / MAP_SPAN; }
@@ -1746,6 +1888,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       });
       DURATION = Number(info.duration_s) || 0;
       MATCH = { id: String(id), loaded: true, why: "" };
+      MI = info;
 
       // Art. mid_tunnels and rat_tunnels are two more full renders of the same city, so they start at 0: they are
       // a mode set from the Display menu, never a stack over the base map.
@@ -1795,8 +1938,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         var hero = HERO_NAME[p.hero_id] || ("HERO " + p.hero_id);
         var entry = { i: i, slot: p.player_slot, team: Number(p.team) === 0 ? 1 : 2, hero: hero,
           icon: HERO_ICON[p.hero_id] || "", name: hero, account: p.account_id, k: Number(p.kills) || 0, d: Number(p.deaths) || 0,
-          a: Number(p.assists) || 0, net: Number(p.net_worth) || 0,
-          path: [], hp: [], stats: p.stats || [] };
+          a: Number(p.assists) || 0, net: Number(p.net_worth) || 0, level: Number(p.level) || 0,
+          path: [], hp: [], stats: p.stats || [],
+          // the board's own fields, straight off the record; absent stays absent
+          items: p.items || [], abilities: p.ability_stats || [], accolades: p.accolades || [],
+          mvp: p.mvp_rank || 0 };
         if (path) { var s = samplesOf(path); entry.path = s.path; entry.hp = s.hp; entry.jump = s.jump; }
         players.push(entry);
         (p.death_details || []).forEach(function(dd){
@@ -4350,6 +4496,211 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   // The load generation: a load that is overtaken by a newer one stops quietly instead of painting over it.
   var LOAD_GEN = 0;
 
+  /* ---------------- the board: the screen our pak replaced ----------------
+     Scoreboard, twelve cards and the money graph, all from the metadata already loaded — nothing here fetches, and a
+     field the record does not carry is left out rather than printed as a zero. The only way out of the board is the
+     MAP button, and the only thing a card does to the map is select that player, which the map already understands. */
+  var VIEW_STORE = CACHE_PREFIX + "view";
+  var VIEW = "map";
+
+  function setView(view, remember){
+    VIEW = view === "board" ? "board" : "map";
+    var wrap = document.querySelector(".wrap");
+    if (wrap) wrap.classList.toggle("boardview", VIEW === "board");
+    Array.prototype.forEach.call(document.querySelectorAll("#views button"), function(b){
+      b.classList.toggle("on", b.getAttribute("data-v") === VIEW);
+    });
+    if (VIEW === "board") renderBoard();
+    else if (MATCH.loaded){ fitPlot(); paintTimeline(); paintAll(); }
+    if (remember !== false) cachePut(VIEW_STORE, VIEW);
+  }
+
+  function lastSample(p){
+    var list = p.stats || [];
+    return list.length ? list[list.length - 1] : null;
+  }
+  function winnerTeam(){
+    var w = Number(MI && MI.winning_team);
+    if (!isFinite(w) || MI.winning_team === null || MI.winning_team === undefined) return 0;
+    return w === 0 ? 1 : w === 1 ? 2 : 0;
+  }
+  function teamKillsOf(team){
+    var n = 0;
+    deaths.forEach(function(d){ if (d.kTeam === team) n++; });
+    return n;
+  }
+  function buildIcons(p){
+    var items = p.items || [], out = [], i;
+    var all = items.map(function(it){
+      var known = ITEM_BY_ID[it.item_id] || null;
+      var sold = (Number(it.sold_time_s) || 0) > 0;
+      return (known ? known.name : "item " + it.item_id) + " @ " + fmt(Number(it.game_time_s) || 0) +
+        (sold ? " (sold " + fmt(Number(it.sold_time_s)) + ")" : "");
+    }).join(" \u00b7 ");
+    for (i = 0; i < items.length && i < 14; i++){
+      var it2 = items[i], known2 = ITEM_BY_ID[it2.item_id] || null;
+      var sold2 = (Number(it2.sold_time_s) || 0) > 0;
+      var title = (known2 ? known2.name : "item " + it2.item_id) + " \u00b7 bought " + fmt(Number(it2.game_time_s) || 0) +
+        (sold2 ? " \u00b7 sold " + fmt(Number(it2.sold_time_s)) : "");
+      out.push(known2 && known2.icon
+        ? '<img class="' + (sold2 ? "sold" : "") + '" src="' + esc(known2.icon) + '" alt="" title="' + esc(title) + '">'
+        : '<span class="ph' + (sold2 ? " sold" : "") + '" title="' + esc(title) + '"></span>');
+    }
+    if (!out.length) return "";
+    return '<span class="build" title="' + esc(all) + '">' + out.join("") + "</span>";
+  }
+  function marksOf(p){
+    var out = [];
+    if (p.mvp) out.push('<span class="mk" title="mvp_rank ' + esc(p.mvp) + ' from this match">MVP ' + esc(p.mvp) + "</span>");
+    var ac = p.accolades || [];
+    if (ac.length){
+      out.push('<span class="mk" title="' + esc(ac.map(function(a){
+        return "accolade " + a.accolade_id + " = " + a.accolade_stat_value + " (threshold " + a.accolade_threshold_achieved + ")";
+      }).join(" \u00b7 ")) + '">' + ac.length + " acc</span>");
+    }
+    return out.length ? '<span class="marks">' + out.join("") + "</span>" : "";
+  }
+  function cardHtml(p){
+    var last = lastSample(p);
+    var bits = [], ability = "";
+    if (last && isFinite(+last.player_damage)) bits.push(thousands(+last.player_damage) + " dmg");
+    if (last && isFinite(+last.player_healing)) bits.push(thousands(+last.player_healing) + " heal");
+    if (last && isFinite(+last.player_damage_taken)) bits.push(thousands(+last.player_damage_taken) + " taken");
+    var ab = (p.abilities || []).slice().sort(function(a, b){
+      return (Number(b.ability_value) || 0) - (Number(a.ability_value) || 0);
+    })[0];
+    if (ab && ITEM_BY_ID[ab.ability_id]){
+      ability = "top ability " + ITEM_BY_ID[ab.ability_id].name + " (" + ab.ability_value + ")";
+    }
+    var title = [p.name, p.level ? "LV " + p.level : "", p.k + " / " + p.d + " / " + p.a,
+      thousands(p.net) + " souls"].concat(bits).concat(ability ? [ability] : []).join(" \u00b7 ");
+    var face = p.icon
+      ? '<img class="face" src="' + esc(p.icon) + '" alt="">'
+      : '<span class="face ph"></span>';
+    return '<button class="pc" data-i="' + p.i + '" title="' + esc(title) + ' · opens this player on the map">' +
+      face +
+      '<span class="who"><b>' + esc(p.name) + "</b>" + (p.level ? "<i>LV " + esc(p.level) + "</i>" : "") + "</span>" +
+      '<span class="kda">' + p.k + " / " + p.d + " / " + p.a + "</span>" +
+      '<span class="net">' + thousands(p.net) + "</span>" +
+      '<span class="line2"><span class="nums">' + (bits.join(" \u00b7 ") || "&mdash;") + "</span>" +
+      buildIcons(p) + marksOf(p) + "</span></button>";
+  }
+  function renderResult(host){
+    var win = winnerTeam(), out = [];
+    [1, 2].forEach(function(team){
+      var score = (MI && MI.team_score && MI.team_score.length) ? MI.team_score[team === 1 ? 0 : 1] : null;
+      var badge = MI ? Number(team === 1 ? MI.average_badge_team0 : MI.average_badge_team1) : 0;
+      var bits = ['<span class="nm"><i></i>' + esc(teamLabel(team)) + "</span>"];
+      bits.push('<span class="sc">' + (score === null || score === undefined || score === ""
+        ? thousands(teamKillsOf(team)) + " <small>kills</small>"
+        : esc(score) + " <small>score</small>") + "</span>");
+      if (badge > 0) bits.push('<span class="nm">avg badge ' + badge + "</span>");
+      if (win === team) bits.push('<span class="win">winner</span>');
+      out.push('<div class="side t' + team + (team === 2 ? " r" : "") + '">' + bits.join("") + "</div>");
+    });
+    var mid = ['<b>' + fmt(DURATION) + "</b>"];
+    var mode = [];
+    if (MI && MI.game_mode !== undefined) mode.push("game " + MI.game_mode);
+    if (MI && MI.match_mode !== undefined) mode.push("match " + MI.match_mode);
+    mid.push('<span title="the record’s own enums; this page does not map them to names">' +
+      (mode.length ? esc(mode.join(" · ")) : "mode &mdash;") + "</span>");
+    if (MI && MI.match_outcome !== undefined) mid.push('<span>outcome ' + esc(MI.match_outcome) + "</span>");
+    out.splice(1, 0, '<div class="mid">' + mid.join("") + "</div>");
+    host.innerHTML = out.join("");
+  }
+  function renderTeams(host){
+    var out = [];
+    [1, 2].forEach(function(team){
+      var list = players.filter(function(p){ return p.team === team; })
+        .sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
+      out.push('<div class="bteam t' + team + '"><div class="hd"><i></i>' + esc(teamLabel(team)) +
+        '<span class="v">' + list.length + ' players</span></div><div class="rows">' +
+        list.map(cardHtml).join('') + '</div></div>');
+    });
+    host.innerHTML = out.join("");
+  }
+  function worthSeries(){
+    var times = [];
+    players.forEach(function(p){
+      (p.stats || []).forEach(function(r){
+        var t = Number(r.time_stamp_s);
+        if (isFinite(t) && times.indexOf(t) < 0) times.push(t);
+      });
+    });
+    times.sort(function(a, b){ return a - b; });
+    var one = [], two = [];
+    times.forEach(function(t){
+      var w1 = 0, w2 = 0;
+      players.forEach(function(p){
+        var w = worthAt(p, t);
+        if (w === null) return;
+        if (p.team === 1) w1 += w; else w2 += w;
+      });
+      one.push([t, w1]);
+      two.push([t, w2]);
+    });
+    return { times: times, one: one, two: two };
+  }
+  function paintMoney(){
+    var one = document.getElementById("money1"), two = document.getElementById("money2"),
+        axis = document.getElementById("baxis");
+    if (!one || !two) return;
+    if (!MATCH.loaded || !players.length || !DURATION){
+      one.setAttribute("points", ""); two.setAttribute("points", "");
+      if (axis) axis.innerHTML = "";
+      return;
+    }
+    var series = worthSeries(), max = 1;
+    series.one.concat(series.two).forEach(function(pt){ if (pt[1] > max) max = pt[1]; });
+    function points(list){
+      return list.map(function(pt){
+        return ((pt[0] / DURATION) * 1000).toFixed(1) + "," + (96 - (pt[1] / max) * 90).toFixed(1);
+      }).join(" ");
+    }
+    one.setAttribute("points", points(series.one));
+    two.setAttribute("points", points(series.two));
+    // what the two lines end at, so "by how much" is readable and not only a shape
+    var k1 = document.getElementById("mk1"), k2 = document.getElementById("mk2"), kn = document.getElementById("mkn");
+    if (k1 && series.one.length) k1.textContent = teamLabel(1) + " " + thousands(series.one[series.one.length - 1][1]);
+    if (k2 && series.two.length) k2.textContent = teamLabel(2) + " " + thousands(series.two[series.two.length - 1][1]);
+    if (kn) kn.textContent = "souls, absolute \u00b7 " + fmt(DURATION);
+    if (axis){
+      axis.innerHTML = "";
+      for (var m = 0; m * 60 <= DURATION; m += 5){
+        var frac = (m * 60) / DURATION;
+        if (frac > 0.985) continue;
+        var lab = document.createElement("div");
+        lab.className = "lab";
+        lab.style.left = (frac * 100) + "%";
+        lab.textContent = m + " min";
+        axis.appendChild(lab);
+      }
+    }
+  }
+  function renderBoard(){
+    var rb = document.getElementById("rb"), cols = document.getElementById("bcols");
+    if (!rb || !cols) return;
+    if (!MATCH.loaded || !players.length){
+      rb.innerHTML = '<div class="side t1"><span class="nm"><i></i>' + esc(teamLabel(1)) + '</span>' +
+        '<span class="sc">&mdash;</span></div><div class="mid"><b>&mdash;</b><span>no match loaded</span></div>' +
+        '<div class="side t2 r"><span class="nm"><i></i>' + esc(teamLabel(2)) + '</span>' +
+        '<span class="sc">&mdash;</span></div>';
+      cols.innerHTML = "";
+      paintMoney();
+      return;
+    }
+    try {
+      renderResult(rb);
+      renderTeams(cols);
+      paintMoney();
+    } catch (e) {
+      // one bad field must not leave a blank screen with no reason: say so in the strip, in the page's own voice
+      rb.innerHTML = '<div class="side t1"><span class="nm"><i></i>the board could not be drawn</span>' +
+        '<span class="sc"><small>' + esc(String((e && e.message) || e)) + "</small></span></div>";
+      cols.innerHTML = "";
+    }
+  }
+
   /* ---------------- one reset, one loop ----------------
      Switching matches used to leave the last one on screen: the markers host and the ink groups kept its contents, the
      panes kept its rows, the signature caches kept saying "nothing changed" so no repaint happened, and every load
@@ -4360,11 +4711,19 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     players = []; deaths = []; EVENTS = []; OBJECTIVES = [];
     OBJ_OFFMAP = []; OBJ_BY_KEY = {}; STRUCT_KEYS = { 1: [], 2: [] };
     COL_T = []; SERIES = { w1: [], w2: [], lead: [], k1: [], k2: [], d1: [], d2: [] };
-    DURATION = 0; ASSET = null; MID_BOSS = []; DMG = null;
+    DURATION = 0; ASSET = null; MID_BOSS = []; DMG = null; MI = null;
     MATCH = { id: "", loaded: false, why: "" };
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     demoClusters = null; demoClustersId = "";
     sel = null; hoverCol = -1; clockT = 0;
+    ["rb", "bcols", "baxis"].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    });
+    ["money1", "money2"].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.setAttribute("points", "");
+    });
     // the caches that decide whether a paint happens at all: a stale one is a blank frame, not a slow one
     heatSig = ""; structSig = ""; demoSig = ""; blocksSig = "";
     // every host that holds per-match ink, emptied rather than overwritten
@@ -4446,6 +4805,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       paintTimeline();
       paintAll();
       paintStats();
+      if (VIEW === "board") renderBoard();
       restartLoop();                 // one chain, restarted: never a second one beside it
     }).catch(function(e){
       if (mine !== LOAD_GEN) return;
@@ -4494,6 +4854,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     });
   }
   if (pickOpenBtn) pickOpenBtn.addEventListener("click", function(){ openMatch(pickInput.value, true); });
+
+  setView(cacheGet(VIEW_STORE, Infinity) === "board" ? "board" : "map", false);
 
   boot();
 })();
