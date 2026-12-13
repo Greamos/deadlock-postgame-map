@@ -294,6 +294,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .ev .ic{width:15px;height:15px;flex:0 0 15px}
 .ev[data-t]{cursor:pointer}
 .ev[data-t]:hover{background:var(--ink03)}
+/* the row a band mark is pointing at: the same moment, lit on both sides of the page */
+.ev.hot{background:var(--ink06);box-shadow:inset 2px 0 0 var(--brand)}
 /* a kill's damage source is a 3-minute inference, so its icon wears a dotted underline to say so */
 .ev .icw{width:16px;height:16px;flex:0 0 16px;padding-bottom:1px;border-bottom:1px dotted var(--ink27)}
 .ev .icw img{width:15px;height:15px;display:block;object-fit:contain}
@@ -399,7 +401,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    the graph (--band-h), so their last row — the hero icons — ends on the graph's own bottom edge instead of
    printing over the axis labels underneath it. */
 .band{--band-h:92px;display:grid;grid-template-columns:210px minmax(0,1fr) 210px;gap:8px;align-items:start;
-  padding:8px 10px 5px;border-bottom:1px solid var(--ink06)}
+  padding:8px 10px 10px;border-bottom:1px solid var(--ink06)}
 .band .mid{min-width:0;display:flex;flex-direction:column;justify-content:flex-start}
 .tb{display:flex;flex-direction:column;gap:2px;justify-content:space-between;height:var(--band-h);min-width:0}
 .tb .nm{display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;
@@ -419,6 +421,14 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tb .heroes .av{width:20px;height:20px;flex:0 0 20px;font-size:7px;box-shadow:0 0 0 1px rgba(232,146,12,.55)}
 .tb.t2 .heroes .av{box-shadow:0 0 0 1px rgba(77,127,224,.55)}
 .tb .heroes .av.dead{opacity:.25}
+/* the player's own death count, under his portrait: the block is a death list as well as a team tally */
+.tb .heroes .av{position:relative;overflow:visible}
+/* the count sits on the portrait's own bottom edge, not under it: under it is the page's last pixel */
+.tb .heroes .av em{position:absolute;left:50%;bottom:-2px;transform:translateX(-50%);font-style:normal;
+  font-family:var(--f-block);font-size:6.5px;line-height:1.3;letter-spacing:0;color:var(--ink);
+  background:rgba(4,6,4,.86);padding:0 2px;border-radius:1px}
+.tb .heroes .av em:empty{display:none}
+.tb .heroes .av.dim{opacity:.22}
 /* 92px, not 70: each half needs room for a real lead and a real deficit to end visibly inside the plate instead of
    lying on its border. The height comes out of the plot, which fitPlot() measures and re-fits. */
 .graph{position:relative;height:var(--band-h,92px);margin:0;border-bottom:1px solid var(--ink06);overflow:hidden}
@@ -432,6 +442,10 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .strip.on{background:rgba(255,239,215,.045)}
 .graph{cursor:crosshair}
 .graph:focus{outline:none}
+/* a mark on the band is a control, not decoration: it seeks to its own moment and lights its row in the feed */
+.graph .bmk{cursor:pointer}
+.graph .bmk:hover{opacity:1}
+.graph .bmk.hot{stroke:var(--ink);stroke-width:1.4;opacity:1}
 .cursor{position:absolute;top:0;bottom:0;width:2px;background:rgba(255,239,215,.67);pointer-events:none;display:none;z-index:6}
 .cursor.on{display:block}
 .ph{position:absolute;top:0;bottom:0;width:2px;background:var(--brand);pointer-events:none;z-index:5;opacity:.85}
@@ -463,6 +477,22 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .board{display:none;flex:1 1 auto;min-height:0;flex-direction:column;gap:8px}
 .wrap.boardview .stage{display:none}
 .wrap.boardview .board{display:flex}
+
+/* The board's own bar: one grouped control for what a player row shows, and one line saying where those numbers come
+   from. Grouped buttons — a single hairline round the set, the lit one filled — because seven separately bordered
+   buttons in a row is the grammar this page used before the mockup's strip. */
+.bview{display:flex;align-items:center;gap:14px;flex:0 0 auto;height:28px;padding:0 1px}
+.bview .cap{font-family:var(--f-block);font-size:8px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
+.bview .seg{display:flex;border:1px solid var(--ink11)}
+.bview .seg button{font-family:var(--f-block);font-size:9px;letter-spacing:1.5px;text-transform:uppercase;
+  padding:5px 12px;background:transparent;border:0;border-right:1px solid var(--ink11);color:var(--ink44);cursor:pointer}
+.bview .seg button:last-child{border-right:0}
+.bview .seg button:hover{color:var(--ink)}
+.bview .seg button.on{background:var(--ink11);color:var(--ink)}
+.bview .note{font-family:var(--f-block);font-size:8px;letter-spacing:1.3px;text-transform:uppercase;color:var(--ink20);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* a row's numbers line is the stats[] triple, which is not what the other two modes are about */
+.board.bv-farm .pc .nums,.board.bv-damage .pc .nums{display:none}
 
 .rb{display:flex;align-items:stretch;border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a07)}
 .rb .side{flex:1 1 0;min-width:0;padding:7px 12px;display:flex;flex-direction:column;gap:2px}
@@ -496,8 +526,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam .rows{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
 .bteam .rows::-webkit-scrollbar{width:5px}
 .bteam .rows::-webkit-scrollbar-thumb{background:var(--ink11)}
-.pc{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;grid-template-rows:auto auto;gap:2px 9px;
-  align-items:center;width:100%;flex:1 1 auto;min-height:52px;text-align:left;padding:6px 10px;border:0;
+.pc{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;gap:2px 9px;
+  align-content:center;align-items:center;width:100%;flex:1 1 auto;min-height:52px;text-align:left;padding:6px 10px;border:0;
   border-bottom:1px solid var(--ink03);background:transparent;color:var(--ink67);cursor:pointer;font-family:var(--f-sans)}
 .pc:hover{background:var(--ink03);color:var(--ink)}
 .pc .face{grid-row:1 / span 2;width:28px;height:28px;border-radius:50%;display:block;object-fit:cover;
@@ -532,6 +562,18 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .krow .sold{opacity:.32}
 .pc .krow.ab .sold{opacity:.24}
 .pc .marks{display:flex;gap:4px;margin-left:auto}
+
+/* The other two things a row can show: one stacked bar and one line of labels, in the row's own grammar.
+   A slice is a source of souls, or a type of damage, and the whole of it is in the row's title. */
+.pc .mode{grid-column:2 / -1;display:flex;align-items:center;gap:8px;min-width:0;margin-top:2px}
+.pc .mode:empty{display:none}
+.pc .mbar{display:flex;flex:0 0 150px;width:150px;height:5px;gap:1px;background:var(--ink03)}
+.pc .mbar i{display:block;height:5px}
+.pc .mtx{flex:1 1 auto;min-width:0;font-family:var(--f-block);font-size:8px;letter-spacing:1.1px;text-transform:uppercase;
+  color:var(--ink44);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc .mnum{flex:0 0 auto;font-family:var(--f-display);font-size:12px;letter-spacing:.4px;color:var(--ink);white-space:nowrap}
+.pc .mnum small{display:block;font-family:var(--f-block);font-size:6.5px;letter-spacing:1.1px;text-transform:uppercase;
+  color:var(--ink20);text-align:right}
 .pc .mk{font-family:var(--f-block);font-size:7px;letter-spacing:1px;text-transform:uppercase;color:var(--gold);
   border:1px solid var(--ink11);padding:0 3px;white-space:nowrap}
 
@@ -832,6 +874,24 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
 <!-- ============ BOARD: the post-game screen the pak replaced ============ -->
 <div class="board" id="board">
+  <!-- What a player row shows. Three modes, one control: the purchases (what the card has always shown), the souls
+       they earned and where from, or the damage they dealt and where from. Everything is read AT the clock, so the
+       board answers "how much had he farmed by minute 20" as well as "at the end". -->
+  <div class="bview">
+    <span class="cap">Rows</span>
+    <span class="seg" id="bviewSeg">
+      <button data-bv="items" class="on">Items</button>
+      <button data-bv="farm">Farm</button>
+      <button data-bv="damage">Damage</button>
+    </span>
+    <span class="note" id="bviewNote">Purchases up to the clock &middot; build &middot; ability upgrades</span>
+    <!-- Ability upgrades are purchases too, so by default they share the row with the shop build. This drops them:
+         a row is then the shop only, which is what a reader comparing two builds is actually looking at. -->
+    <span class="seg" id="babSeg" title="Ability upgrades are bought like items, so by default they share the row. Shop only hides them, at every player, for the whole match.">
+      <button data-ab="1" class="on">Shop + abilities</button>
+      <button data-ab="0">Shop only</button>
+    </span>
+  </div>
   <div class="rb" id="rb"></div>
   <div class="bcols" id="bcols"></div>
 
@@ -3015,6 +3075,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         row.classList.add("ack");
       });
       row.addEventListener("animationend", function(){ row.classList.remove("ack"); });
+      // the other half of the tie: hovering a feed row lights the mark for the same moment on the band
+      row.addEventListener("mouseenter", function(){ hotAt(Number(row.getAttribute("data-t")) || 0); });
+      row.addEventListener("mouseleave", clearHot);
     });
   }
 
@@ -3409,6 +3472,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (!(worst < 0)) out += " " + teamLabel(2) + " never led in this match, so the half below the centre is empty by fact, not by a bug.";
     if (!(best > 0)) out += " " + teamLabel(1) + " never led in this match, so the half above the centre is empty.";
     document.getElementById("graph").setAttribute("title", out);
+    // the scale, on the plot: a half that stays flat is the match, not a squeeze, and the number says how big a lead
+    // would have to be to fill it
+    var lab = document.querySelector("#graph .leadlab");
+    if (lab) lab.textContent = LEAD_P90 > 0 ? "lead \u00b1" + thousands(LEAD_P90) : "lead";
     paintLeadNotes();
   }
 
@@ -3437,6 +3504,27 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     line(document.getElementById("tb2Never"), SERIES.lead.length ? -SERIES.lead[lo] : 0, lo, 2);
   }
 
+  /* A mark and the feed row for the same moment light each other, and a click on one seeks to it. Before this, a
+     triangle on the band was a colour with a title: nothing said which kill it was, and pressing it did nothing. The
+     slack is a few seconds because the two are the same event rounded to the same second. */
+  function hotAt(t){
+    var k = 3;
+    Array.prototype.forEach.call(document.querySelectorAll("#graph .bmk"), function(m){
+      m.classList.toggle("hot", Math.abs(Number(m.getAttribute("data-t")) - t) <= k);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#pane-events .ev[data-t]"), function(r){
+      r.classList.toggle("hot", Math.abs(Number(r.getAttribute("data-t")) - t) <= k);
+    });
+  }
+  function clearHot(){ hotAt(-999); }
+  function bandSeek(t){
+    seekTo(Number(t) || 0);
+    hotAt(Number(t) || 0);
+    clearTimeout(bandSeek.timer);
+    bandSeek.timer = setTimeout(clearHot, 1200);
+  }
+  bandSeek.timer = 0;
+
   function buildBandMarks(){
     var kg = document.getElementById("bandKills"), og = document.getElementById("bandObjs");
     kg.innerHTML = ""; og.innerHTML = "";
@@ -3447,7 +3535,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       // a 6.8px-wide triangle standing on the centre line: the same shape at every window width, because these are
       // pixels now and not stretched plot units
       var y0 = mid + (up ? -0.015 : 0.015) * box.h, y1 = mid + (up ? -0.08 : 0.08) * box.h;
-      var el = svgEl("path", { d: "M" + x.toFixed(1) + " " + y1.toFixed(1) + " L" + (x - 3.4).toFixed(1) + " " +
+      var el = svgEl("path", { "class": "bmk", "data-t": String((Number(d.t) || 0).toFixed(1)),
+        d: "M" + x.toFixed(1) + " " + y1.toFixed(1) + " L" + (x - 3.4).toFixed(1) + " " +
         y0.toFixed(1) + " L" + (x + 3.4).toFixed(1) + " " + y0.toFixed(1) + " Z",
         fill: up ? "#E8920C" : "#4D7FE0", opacity: ".95" });
       el.appendChild(svgEl("title", {})).textContent = d.kName + " killed " + d.vName + " at " + fmt(d.t);
@@ -3455,7 +3544,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     });
     OBJECTIVES.forEach(function(o){
       var x = (o.t / DURATION) * box.w, cy = mid + (o.owner === 1 ? -0.07 : 0.07) * box.h, h = 5.5;
-      var el = svgEl("path", { d: "M" + x.toFixed(1) + " " + (cy - h).toFixed(1) + " L" + (x + h).toFixed(1) + " " +
+      var el = svgEl("path", { "class": "bmk", "data-t": String((Number(o.t) || 0).toFixed(1)),
+        d: "M" + x.toFixed(1) + " " + (cy - h).toFixed(1) + " L" + (x + h).toFixed(1) + " " +
         cy.toFixed(1) + " L" + x.toFixed(1) + " " + (cy + h).toFixed(1) + " L" + (x - h).toFixed(1) + " " +
         cy.toFixed(1) + " Z", fill: "#FFED79", opacity: ".9" });
       el.appendChild(svgEl("title", {})).textContent = o.label + " fell at " + fmt(o.t) + " (" + teamLabel(o.owner) + ")";
@@ -3464,10 +3554,23 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     MID_BOSS.forEach(function(mb){
       var t = Number((mb && mb.destroyed_time_s) || 0);
       if (!t) return;
-      var el = svgEl("circle", { cx: ((t / DURATION) * box.w).toFixed(1), cy: mid.toFixed(1), r: 3.4, fill: "none",
-        stroke: "#FFED79", "stroke-width": "1.3" });
+      var el = svgEl("circle", { "class": "bmk", "data-t": String(t.toFixed(1)), cx: ((t / DURATION) * box.w).toFixed(1),
+        cy: mid.toFixed(1), r: 3.4, fill: "none", stroke: "#FFED79", "stroke-width": "1.3" });
       el.appendChild(svgEl("title", {})).textContent = "Mid boss fell at " + fmt(t);
       og.appendChild(el);
+    });
+    [kg, og].forEach(function(g){
+      g.onclick = function(ev){
+        var t = ev && ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-t") : null;
+        if (t === null || t === undefined) return;
+        ev.stopPropagation();              // the band under the mark seeks too; this is the mark's own moment
+        bandSeek(Number(t));
+      };
+      g.onmouseover = function(ev){
+        var t = ev && ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-t") : null;
+        if (t !== null && t !== undefined) hotAt(Number(t));
+      };
+      g.onmouseleave = clearHot;
     });
   }
 
@@ -3733,9 +3836,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var list = players.filter(function(p){ return p.team === team; })
         .sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
       BLOCK[team].players = list;
+      // each icon carries its player's deaths at the clock (paintBlocks writes the number): a row of portraits that
+      // also reads as the team's death list, without a second table for it
       host.innerHTML = list.map(function(p){
         return '<span class="av' + (team === 2 ? " t2" : "") + '" title="' + esc(p.name) + '">' +
-          (p.icon ? '<img src="' + esc(p.icon) + '" alt="">' : initials(p.hero)) + '</span>';
+          (p.icon ? '<img src="' + esc(p.icon) + '" alt="">' : initials(p.hero)) + '<em class="d"></em></span>';
       }).join("");
       BLOCK[team].dots = host.querySelectorAll(".av");
     });
@@ -3743,6 +3848,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
   function paintBlocks(t){
     var txt = {}, deadSigs = [];
+    // deaths per slot up to the clock, once, for the icons and the selected-player dim
+    var lostBy = {};
+    for (var q = 0; q < deaths.length; q++){
+      if (deaths[q].t > t) continue;
+      lostBy[deaths[q].slot] = (lostBy[deaths[q].slot] || 0) + 1;
+    }
     [1, 2].forEach(function(team){
       var b = BLOCK[team], w = 0, known = 0, kills = 0, lost = 0, fallen = 0, i;
       b.players.forEach(function(p){
@@ -3778,8 +3889,19 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       document.getElementById("tb" + team + "Souls").textContent = txt[team][0];
       document.getElementById("tb" + team + "KD").textContent = txt[team][1];
       document.getElementById("tb" + team + "St").textContent = txt[team][2];
-      var dots = BLOCK[team].dots, ds = deadSigs[team - 1];
-      for (var i = 0; i < dots.length; i++) dots[i].classList.toggle("dead", ds.charAt(i) === "0");
+      var dots = BLOCK[team].dots, ds = deadSigs[team - 1], plist = BLOCK[team].players;
+      for (var i = 0; i < dots.length; i++){
+        dots[i].classList.toggle("dead", ds.charAt(i) === "0");
+        var pl = plist[i], n = pl ? (lostBy[pl.slot] || 0) : 0;
+        var em = dots[i].querySelector("em");
+        if (em){
+          em.textContent = n ? String(n) : "";
+          dots[i].title = pl ? pl.name + (n ? " \u00b7 " + n + (n === 1 ? " death" : " deaths") + " by " + fmt(t)
+            : " \u00b7 no deaths by " + fmt(t)) : "";
+        }
+        // focusing one player narrows the row to him; the rest of the block stays, dimmed, so the team is still there
+        dots[i].classList.toggle("dim", sel !== null && !!pl && pl.i !== sel);
+      }
     });
   }
 
@@ -5167,7 +5289,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       '<span class="bk" title="' + esc(kitTitle(p, kind)) + '">' + icons + "</span></span>";
   }
   function kitHtml(p, t){
-    return kitRow(p, t, "b", "build") + kitRow(p, t, "ab", "abilities");
+    // "shop only" is the same row minus the ability upgrades: those are purchases with their own times, and a reader
+    // comparing two shop builds does not want them in the same line
+    return kitRow(p, t, "b", BSHOW_AB ? "build" : "items") + (BSHOW_AB ? kitRow(p, t, "ab", "abilities") : "");
   }
   /* Rebuilding fourteen item images sixty times a second is not free, so the build is only re-made when the owned
      set actually changes: this is the signature of that set. */
@@ -5208,6 +5332,204 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     }
     return out.length ? '<span class="marks">' + out.join("") + "</span>" : "";
   }
+  /* ---------------- three things a row can show ----------------
+     The original board — Detailed PostGame, merged into QOLLOCK as pg_board.js — turns each row through a FAMILY of
+     stats on a click of the row's name, because inside the client it can only read the stock graph panels: SOULS ->
+     SOULS/MIN, KILLS -> KDA, DEATHS -> DAMAGE TAKEN -> TAKEN/LIFE, ASSISTS -> KILL PARTICIPATION, PLAYER DAMAGE ->
+     DAMAGE/MIN -> DAMAGE/LIFE -> BULLET -> HEADSHOT -> ABILITY -> MELEE, OBJECTIVE DAMAGE -> /MIN, HEALING -> HEALING
+     ONLY -> BARRIERS. This page has the whole record instead of twelve graphs, so the same families are one switch,
+     and the two the client could never show are here: souls BY SOURCE, and damage BY SOURCE — which ability did it.
+     Everything is read at the clock, so a row answers "by minute 20" as well as "at the end". */
+  var BVIEW = "items";
+  var BVIEW_NOTE = {
+    items: "Purchases up to the clock \u00b7 build \u00b7 ability upgrades",
+    farm: "Souls by source, stats[] up to the clock \u00b7 the named counters are not all of net worth",
+    damage: "Damage dealt by source, damage_matrix up to the clock \u00b7 headshot is split out of bullet"
+  };
+  /* stats[] carries eight gold counters per ~4-minute row. They are NOT a partition of net_worth: on match 153386736
+     they sum 2.3k-7.4k short of it, so what they do not account for is drawn as its own slice and said so, never
+     folded into a real one. */
+  var FARM_SRC = [
+    ["gold_lane_creep", "lane creeps", "#FFED79"],
+    ["gold_lane_creep_orbs", "lane orbs", "rgba(255,237,121,.52)"],
+    ["gold_neutral_creep", "neutrals", "#5FE69E"],
+    ["gold_boss", "bosses", "rgba(95,230,158,.45)"],
+    ["gold_player", "hero kills", "#CE90FF"],
+    ["gold_treasure", "treasure", "#AEAA94"],
+    ["gold_denied", "denies", "rgba(255,239,215,.42)"]
+  ];
+  function farmAt(p, t){
+    var s = sampleAt(p, t);
+    if (!s) return null;
+    var parts = [], sum = 0, i;
+    for (i = 0; i < FARM_SRC.length; i++){
+      var v = Number(s[FARM_SRC[i][0]]) || 0;
+      sum += v;
+      if (v > 0) parts.push({ label: FARM_SRC[i][1], v: v, colour: FARM_SRC[i][2] });
+    }
+    var net = worthAt(p, t);
+    var other = net === null ? 0 : Math.round(net) - sum;
+    if (other > 0) parts.push({ label: "not in a named counter", v: other, colour: "rgba(255,239,215,.22)" });
+    return { parts: parts, sum: sum, other: other > 0 ? other : 0, net: net, loss: Number(s.gold_death_loss) || 0,
+      kills: Number(s.creep_kills) || 0, neutrals: Number(s.neutral_kills) || 0, denies: Number(s.denies) || 0,
+      possible: Number(s.possible_creeps) || 0, rowT: Number(s.time_stamp_s) || 0 };
+  }
+  /* damage_matrix keeps cumulative damage per (dealer, source, target) at ~15 samples, and its arrays are
+     right-aligned (see killSource), so a sample's value is (arr[a2] - arr[a2-1]) summed over targets. Grouped into the
+     four things the original board's family names — bullet (crit split out), headshot, melee, ability — by source
+     name, which is how the client grouped its graph rows too. Mitigation and crowd-control nodes are not damage. */
+  function damageSplit(p, t){
+    if (!DMG || !DMG.pairs) return null;
+    var times = DMG.times, n = times.length, idx = -1, i;
+    for (i = 0; i < n; i++) if (times[i] <= t) idx = i;
+    if (idx < 0) return null;
+    if (p._ds && p._ds.idx === idx) return p._ds.val;
+    var out = { bullet: 0, headshot: 0, melee: 0, ability: 0, byName: {}, sampleT: times[idx] }, byName = out.byName;
+    var mine = String(p.slot) + ">";
+    Object.keys(DMG.pairs).forEach(function(k){
+      if (k.indexOf(mine) !== 0) return;
+      DMG.pairs[k].forEach(function(src){
+        var arr = src.arr || [], L = arr.length, a2 = idx - (n - L);
+        if (a2 < 0) return;
+        var v = (Number(arr[a2]) || 0) - (a2 > 0 ? (Number(arr[a2 - 1]) || 0) : 0);
+        if (!(v > 0)) return;
+        var nm = String(src.name || ""), low = nm.toLowerCase();
+        if (!nm) return;
+        byName[nm] = (byName[nm] || 0) + v;
+        if (low.indexOf("mitigation") >= 0 || low.indexOf("crowdcontrol") >= 0 || low === "misc" ||
+            low.indexOf("resist") >= 0 || low.indexOf("immunity") >= 0) return;
+        if (low.indexOf("_crit") >= 0) out.headshot += v;
+        else if (low.indexOf("melee") >= 0) out.melee += v;
+        else if (low.indexOf("weapon") >= 0 || low === "bullet" || low.indexOf("bullet") >= 0) out.bullet += v;
+        else out.ability += v;
+      });
+    });
+    var top = Object.keys(byName).map(function(k){ return { name: k, v: byName[k] }; })
+      .sort(function(a, b){ return b.v - a.v; }).slice(0, 4);
+    out.top = top;
+    p._ds = { idx: idx, val: out };
+    return out;
+  }
+  function stackBar(parts, what){
+    var total = 0, i;
+    for (i = 0; i < parts.length; i++) total += parts[i].v;
+    if (!(total > 0)) return '<span class="mbar"></span>';
+    return '<span class="mbar">' + parts.map(function(x){
+      var share = total > 0 ? Math.round((x.v / total) * 100) : 0;
+      return '<i style="width:' + ((x.v / total) * 100).toFixed(1) + '%;background:' + x.colour + '" title="' +
+        esc(x.label + " \u00b7 " + thousands(x.v) + " " + what + " \u00b7 " + share + "% of the bar") + '"></i>';
+    }).join("") + "</span>";
+  }
+  /* What the row is showing, in one sentence, for the parts of the row that are not a number themselves: the gaps
+     between the bar and the labels used to fall through to the card's own paragraph, which reads as a wall. */
+  function modeHint(kind, t){
+    if (kind === "farm") return "Souls by source at " + fmt(t) + " \u00b7 each slice is one of the record's own gold " +
+      "counters, left to right and largest first; whatever they do not account for is the last, grey slice. " +
+      "Hover a slice for its number and share, hover the line for the whole list, hover the figure for the rate.";
+    return "Damage at " + fmt(t) + " \u00b7 each slice is a type of damage from the damage matrix (headshots split out " +
+      "of bullet so the bar adds up), and the figure is damage per minute of match. Hover a slice for its number, " +
+      "hover the line for damage taken, healing and the biggest abilities.";
+  }
+  /* Before a player's first stats[] row there is nothing to read, and saying so with the time it starts is better than
+     an empty row: every field in this mode is a sampled one. */
+  function rowGap(p, what){
+    var rows = (p && p.stats) || [], first = rows.length ? Number(rows[0].time_stamp_s) || 0 : 0;
+    return "no " + what + " yet" + (first ? " \u00b7 the record's first row is " + fmt(first) : "");
+  }
+  function modeHtml(p, t){
+    if (BVIEW === "farm"){
+      var f = farmAt(p, t);
+      if (!f) return '<span class="mtx">' + esc(rowGap(p, "sample")) + "</span>";
+      var spm = t > 0 && f.net !== null ? f.net / (t / 60) : null;
+      var labels = f.parts.slice(0, 3).map(function(x){ return x.label + " " + thousands(x.v); }).join(" \u00b7 ");
+      if (f.parts.length > 3) labels += " +" + (f.parts.length - 3);
+      var farmTitle = "Souls by source at " + fmt(t) + " (stats[] row at " + fmt(f.rowT) + "), largest first: " +
+        f.parts.map(function(x){
+          return x.label + " " + thousands(x.v) +
+            (f.net ? " (" + Math.round((x.v / Math.max(1, f.net)) * 100) + "% of net worth)" : "");
+        }).join(" \u00b7 ") +
+        ". The named counters total " + thousands(f.sum) + " of " + (f.net === null ? "\u2014" : thousands(Math.round(f.net))) +
+        " net worth" + (f.other ? "; " + thousands(f.other) + " is not in a named counter" : "") +
+        (f.loss ? "; " + thousands(f.loss) + " was also lost on death, which no counter above includes" : "") +
+        ". Farm to this point: " + f.kills + " lane creeps, " + f.neutrals + " neutrals, " + f.denies + " denies" +
+        (f.possible ? " of " + f.possible + " possible" : "") + ". Net worth is interpolated between the record's samples.";
+      return stackBar(f.parts, "souls") + '<span class="mtx" title="' + esc(farmTitle) + '">' + esc(labels) + "</span>" +
+        '<span class="mnum" title="' + esc("Net worth at " + fmt(t) + " divided by the minutes played so far: " +
+          (f.net === null ? "no sample yet" : thousands(Math.round(f.net)) + " souls in " + (t / 60).toFixed(1) + " min") +
+          ". Souls are stats[].net_worth, the only per-time economy the record carries, interpolated between its samples.") +
+        '">' + (spm === null ? "\u2014" : thousands(Math.round(spm))) + "<small>souls / min</small></span>";
+    }
+    if (BVIEW === "damage"){
+      var s = sampleAt(p, t), d = damageSplit(p, t);
+      if (!s) return '<span class="mtx">' + esc(rowGap(p, "sample")) + "</span>";
+      var pd = Number(s.player_damage) || 0, tk = Number(s.player_damage_taken) || 0;
+      var hl = Number(s.player_healing) || 0, mit = Number(s.damage_mitigated) || 0;
+      var parts = [];
+      if (d){
+        [["bullet", "bullet", "#E58A00"], ["headshot", "headshot", "#FFD18D"],
+         ["melee", "melee", "#C98B4B"], ["ability", "ability", "#CE90FF"]].forEach(function(x){
+          if (d[x[0]] > 0) parts.push({ label: x[1], v: d[x[0]], colour: x[2] });
+        });
+      }
+      var dmgTitle = "Damage at " + fmt(t) + ": " + thousands(pd) + " dealt, " + thousands(tk) + " taken, " +
+        thousands(hl) + " healed, " + thousands(mit) + " mitigated. Dealt splits into " +
+        (parts.length ? parts.map(function(x){ return x.label + " " + thousands(x.v); }).join(" \u00b7 ") : "nothing yet") +
+        ", and the totals are the nearest stats[] sample at or before this second while the split is damage_matrix " +
+        "sample " + fmt(d ? d.sampleT : 0) + "." +
+        (d && d.top.length ? " Biggest single sources: " +
+          d.top.map(function(x){ return x.name + " " + thousands(x.v); }).join(", ") + "." : "");
+      var perMin = t > 0 ? pd / (t / 60) : null;
+      var labels = "dealt " + thousands(pd) +
+        (parts.length ? " \u00b7 " + parts.slice(0, 3).map(function(x){ return x.label + " " + thousands(x.v); }).join(" \u00b7 ") : "");
+      if (parts.length > 3) labels += " +" + (parts.length - 3);
+      return stackBar(parts, "damage") + '<span class="mtx" title="' + esc(dmgTitle) + '">' +
+        esc(labels) + "</span>" +
+        '<span class="mnum" title="' + esc("Player damage dealt at " + fmt(t) + " (" + thousands(pd) + ") divided by " +
+          "the minutes played so far. Over the whole match this is " + thousands(pd) + " in " + (t / 60).toFixed(1) +
+          " min; per life it is " + thousands(Math.round(pd / Math.max(1, kdaAt(p, t).d))) + " over " +
+          Math.max(1, kdaAt(p, t).d) + " deaths.") + '">' +
+        (perMin === null ? "\u2014" : thousands(Math.round(perMin))) + "<small>dmg / min</small></span>";
+    }
+    return "";
+  }
+  var BSHOW_AB = true;
+  function bindBoardView(){
+    var seg = document.getElementById("bviewSeg"), note = document.getElementById("bviewNote");
+    var ab = document.getElementById("babSeg");
+    var board = document.getElementById("board");
+    if (!seg) return;
+    function paint(){
+      Array.prototype.forEach.call(seg.children, function(b){
+        b.classList.toggle("on", b.getAttribute("data-bv") === BVIEW);
+      });
+      if (note) note.textContent = BVIEW_NOTE[BVIEW] || "";
+      if (board){
+        board.classList.toggle("bv-farm", BVIEW === "farm");
+        board.classList.toggle("bv-damage", BVIEW === "damage");
+      }
+      // the shop/abilities control only means something where purchases are drawn
+      if (ab) ab.style.display = BVIEW === "items" ? "" : "none";
+    }
+    Array.prototype.forEach.call(seg.children, function(b){
+      b.addEventListener("click", function(){
+        BVIEW = b.getAttribute("data-bv");
+        paint();
+        renderBoard();
+      });
+    });
+    if (ab){
+      Array.prototype.forEach.call(ab.children, function(b){
+        b.addEventListener("click", function(){
+          BSHOW_AB = b.getAttribute("data-ab") === "1";
+          Array.prototype.forEach.call(ab.children, function(o){ o.classList.toggle("on", o === b); });
+          renderBoard();
+        });
+      });
+    }
+    paint();
+  }
+
+  bindBoardView();
   function cardHtml(p){
     var t = clockT, s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
     var bits = sampleBits(s), kit = kitHtml(p, t), nm = nameOf(p);
@@ -5222,7 +5544,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       '<span class="net">' + (worth === null ? "&mdash;" : thousands(worth)) + "</span>" +
       '<span class="line2"><span class="nums">' + (bits.join(" \u00b7 ") || "&mdash;") + "</span>" +
       marksOf(p) + "</span>" +
-      '<span class="kit">' + kit + "</span></button>";
+      '<span class="kit">' + (BVIEW === "items" ? kit : "") + "</span>" +
+      '<span class="mode" title="' + (BVIEW === "items" ? "" : esc(modeHint(BVIEW, t))) + '">' +
+        (BVIEW === "items" ? "" : modeHtml(p, t)) + "</span></button>";
   }
   function renderResult(host){
     var win = winnerTeam(), out = [];
@@ -5237,13 +5561,18 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       if (win === team) bits.push('<span class="win">winner</span>');
       out.push('<div class="side t' + team + (team === 2 ? " r" : "") + '">' + bits.join("") + "</div>");
     });
+    // The raw enums stay in the title and out of the strip: "game 1 · match 4 · outcome 11" is a decoder ring, not a
+    // fact, and on screen it reads as a broken stat. What the record actually supports is a length, a winner and a
+    // kill tally, and all three are computed here rather than mapped by guesswork.
     var mid = ['<b>' + fmt(DURATION) + "</b>"];
-    var mode = [];
-    if (MI && MI.game_mode !== undefined) mode.push("game " + MI.game_mode);
-    if (MI && MI.match_mode !== undefined) mode.push("match " + MI.match_mode);
-    mid.push('<span title="the record’s own enums; this page does not map them to names">' +
-      (mode.length ? esc(mode.join(" · ")) : "mode &mdash;") + "</span>");
-    if (MI && MI.match_outcome !== undefined) mid.push('<span>outcome ' + esc(MI.match_outcome) + "</span>");
+    var w = winnerTeam();
+    var enums = [];
+    if (MI && MI.game_mode !== undefined) enums.push("game_mode " + MI.game_mode);
+    if (MI && MI.match_mode !== undefined) enums.push("match_mode " + MI.match_mode);
+    if (MI && MI.match_outcome !== undefined) enums.push("match_outcome " + MI.match_outcome);
+    mid.push('<span title="' + esc("the record's own enums, unmapped: " + (enums.join(", ") || "none")) + '">' +
+      (w ? "won by " + esc(teamLabel(w)) : "no winner in the record") + "</span>");
+    mid.push("<span>kills " + teamKillsAt(1, DURATION) + " / " + teamKillsAt(2, DURATION) + "</span>");
     out.splice(1, 0, '<div class="mid">' + mid.join("") + "</div>");
     host.innerHTML = out.join("");
   }
@@ -5267,6 +5596,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       if (!p) return;
       p._el = { root: el, who: el.querySelector(".who i"), kda: el.querySelector(".kda"),
         net: el.querySelector(".net"), nums: el.querySelector(".nums"), kit: el.querySelector(".kit"),
+        mode: el.querySelector(".mode"), msig: "",
         sig: buildSig(p, clockT) };
     });
   }
@@ -5282,9 +5612,25 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       setText(el.net, worth === null ? "\u2014" : thousands(worth));
       setText(el.nums, sampleBits(s).join(" \u00b7 ") || "\u2014");
       setText(el.who, lvl ? "LV " + lvl : "");
-      if (el.root) el.root.title = cardTitle(p, t) + " \u00b7 opens this player on the map";
+      // the card's own paragraph is about the record's sampling; in the other two modes the row explains itself, so
+      // the card keeps a one-liner and the block under it carries the detail
+      if (el.root) el.root.title = BVIEW === "items"
+        ? cardTitle(p, t) + " \u00b7 opens this player on the map"
+        : p.name + " at " + fmt(t) + " \u00b7 " + (BVIEW === "farm" ? "souls by source" : "damage by source") +
+          " \u00b7 " + kdaText(kda) + " \u00b7 " + (worth === null ? "\u2014" : thousands(worth)) + " souls" +
+          " \u00b7 opens this player on the map";
       var sig = buildSig(p, t);
-      if (el.kit && sig !== el.sig){ el.sig = sig; el.kit.innerHTML = kitHtml(p, t); }
+      if (BVIEW === "items"){
+        if (el.kit && sig !== el.sig){ el.sig = sig; el.kit.innerHTML = kitHtml(p, t); }
+      } else if (el.mode){
+        // the mode block moves with the nearest stats[] row and the damage-matrix sample, not with every frame
+        var row = sampleAt(p, t), msig = BVIEW + ":" + (row ? Number(row.time_stamp_s) : "-");
+        if (msig !== el.msig){
+          el.msig = msig;
+          el.mode.innerHTML = modeHtml(p, t);
+          el.mode.title = modeHint(BVIEW, t);
+        }
+      }
     });
     // the strip's own tally, unless the record carries a real team_score (then that number is final, not a tally)
     if (!(MI && MI.team_score && MI.team_score.length)){
@@ -5308,6 +5654,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     try {
       renderResult(rb);
       renderTeams(cols);
+      // the item table is what gives a purchase its icon and its name: the feed asks for it when it needs one, and
+      // the board asks for it here, so a row is never a box of empty squares. ensureItems is idempotent and repaints
+      // the board itself when the table lands.
+      if (BVIEW === "items") ensureItems();
     } catch (e) {
       // one bad field must not leave a blank screen with no reason: say so in the strip, in the page's own voice
       rb.innerHTML = '<div class="side t1"><span class="nm"><i></i>the board could not be drawn</span>' +
