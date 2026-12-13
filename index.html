@@ -71,8 +71,11 @@
       if (xhr.status === 429 && !retried429) {
         // The API asks for a pause; take it once rather than reporting a failure the user cannot act on.
         retried429 = true;
-        var wait = parseInt(xhr.getResponseHeader("Retry-After"), 10);
-        if (!(wait > 0)) wait = 3;
+        var told = parseInt(xhr.getResponseHeader("Retry-After"), 10);
+        if (!(told > 0)) told = 3;
+        // The API can ask for half an hour. Waiting that long inside the page looks like a hang and holds the panel open,
+        // so the retry is capped and the real wait is reported: the client shows "rate limited" and the next open is cheap.
+        var wait = Math.min(told, 10);
         say("rate limited, retrying in " + wait + " s");
         setTimeout(function () { try { xhr.send(); } catch (error) { done("no request", null); } }, wait * 1000);
         return;
