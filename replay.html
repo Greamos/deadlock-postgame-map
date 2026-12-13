@@ -586,12 +586,40 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function plotX(x){ return uOf(x) * 1000; }
   function plotY(y){ return vOf(y) * 1000; }
 
-  function getJSON(url){
+  // THE PROVIDER IS NOT FREE. deadlock-api rate-limits per IP, and a page that refetches 1.3 MB of metadata plus a
+  // 1.2 MB hero table every time it is opened spends that budget on nothing. Assets barely change (a hero icon, the
+  // map art) and a match's metadata never does, so both are cached in localStorage with a TTL. A cache miss, a quota
+  // error or a corrupt entry falls through to the network: the cache can cost a request, never a picture.
+  var CACHE_PREFIX = "ps2d:";
+  function cacheGet(key, ttlMs){
+    try {
+      var raw = localStorage.getItem(key);
+      if (!raw) return null;
+      var hit = JSON.parse(raw);
+      if (!hit || typeof hit.t !== "number" || !hit.d) return null;
+      if (Date.now() - hit.t > ttlMs) return null;
+      return hit.d;
+    } catch (e) { return null; }
+  }
+  function cachePut(key, data){
+    try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) { /* quota: no cache */ }
+  }
+  function getJSON(url, ttlMs){
+    var key = CACHE_PREFIX + url;
+    if (ttlMs) {
+      var cached = cacheGet(key, ttlMs);
+      if (cached) return Promise.resolve(cached);
+    }
     return fetch(url, { mode: "cors" }).then(function(r){
       if (!r.ok) throw new Error(url.replace(API, "") + " -> HTTP " + r.status);
-      return r.json();
+      return r.json().then(function(data){
+        if (ttlMs) cachePut(key, data);
+        return data;
+      });
     });
   }
+  var TTL_ASSET = 24 * 3600 * 1000;   // the map art and the hero table: once a day is enough
+  var TTL_MATCH = 6 * 3600 * 1000;    // a played match's metadata never changes
   function setArt(id, url, opacity){
     var el = document.getElementById(id);
     if (!el) return;
@@ -668,8 +696,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
   /* The one load. Everything the page draws comes out of these three answers. */
   function loadMatch(id){
-    var jobs = [getJSON(API + "/matches/" + id + "/metadata"), getJSON(API + "/assets/map")];
-    jobs.push(getJSON(API + "/assets/heroes").catch(function(){ return []; }));
+    var jobs = [getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH), getJSON(API + "/assets/map", TTL_ASSET)];
+    jobs.push(getJSON(API + "/assets/heroes", TTL_ASSET).catch(function(){ return []; }));
     return Promise.all(jobs).then(function(res){
       var info = (res[0] && res[0].match_info) || {}, assets = res[1] || {}, heroes = res[2] || [];
       heroes.forEach(function(h){
@@ -1437,25 +1465,30 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     b.textContent = "Play";
   }
 
-  function failPage(title, body){
+  function failPage(title, body, code){
     var el = document.getElementById("reason");
     if (!el) return;
     el.classList.add("on");
-    var code = document.getElementById("rCode"), head = document.getElementById("rTitle"), text = document.getElementById("rBody");
-    if (code) code.textContent = "no-match";
+    var tag = document.getElementById("rCode"), head = document.getElementById("rTitle"), text = document.getElementById("rBody");
+    if (tag) tag.textContent = code || "no-match";
     if (head) head.textContent = title;
     if (text) text.textContent = body;
   }
 
   // Nothing auto-folds the readout rows any more: ROWS is a button, and a second thing flipping it is exactly
   // the duplication this page is meant to remove.
+  var booting = false;
   function boot(){
     var id = String(HASH.m || "").trim();
     if (!id){
-      failPage("THIS PAGE NEEDS A MATCH", "Open it as #m=<matchId>. The mod appends the match it is showing; the page fetches everything else itself.");
+      failPage("THIS PAGE NEEDS A MATCH", "Open it as ?m=<matchId> (or #m=). The mod appends the match it is showing; the page fetches everything else itself.");
       return;
     }
+    if (booting) return;
+    booting = true;
     loadMatch(id).then(function(){
+      booting = false;
+      document.getElementById("reason").classList.remove("on");
       seekFromHash();
       buildMarkers();
       buildTimeline();
@@ -1465,9 +1498,28 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       paintStats();
       requestAnimationFrame(tick);
     }).catch(function(e){
-      failPage("THE PROVIDER DID NOT ANSWER", String((e && e.message) || e));
+      booting = false;
+      var why = String((e && e.message) || e);
+      // A 429 is not a missing match: the provider is well and asking us to slow down, which is a different thing to
+      // say and a different thing to do about it. Both leave the Retry button useful.
+      if (/HTTP 429/.test(why)){
+        failPage("THE PROVIDER ASKED US TO WAIT",
+          "api.deadlock-api.com rate-limits per address, and this one has been asked for a lot of matches in a short time. Wait a minute, then Retry.", "rate-limited");
+      } else if (/HTTP 404/.test(why)){
+        failPage("MATCH NOT IN THE API YET",
+          "The provider has no record of this match. One played in the last few minutes has usually not been ingested; anything much older than that is not coming.", "not-ingested");
+      } else {
+        failPage("THE PROVIDER DID NOT ANSWER", why, "api-error");
+      }
     });
   }
+
+  // Retry re-asks, and drops this match's cached metadata first so a retry is a real question rather than the same
+  // answer out of localStorage.
+  document.getElementById("rRetry").addEventListener("click", function(){
+    try { localStorage.removeItem(CACHE_PREFIX + API + "/matches/" + String(HASH.m || "").trim() + "/metadata"); } catch (e) { /* no cache */ }
+    boot();
+  });
 
   boot();
 })();
