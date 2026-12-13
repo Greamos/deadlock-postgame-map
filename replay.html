@@ -214,7 +214,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .waiter .retry:hover{color:var(--brand);border-color:rgba(95,230,158,.4)}
 .picker{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,5,.93);z-index:21}
 .picker.on{display:flex}
-.picker .card{width:340px;padding:20px 20px 18px;border:1px solid var(--ink11);
+.picker .card{width:372px;padding:20px 20px 18px;border:1px solid var(--ink11);
   background:linear-gradient(180deg,#0d100a,#080a07);text-align:left}
 .picker .code{font-family:var(--f-block);font-size:8.5px;letter-spacing:2px;text-transform:uppercase;color:var(--ink27)}
 .picker h3{font-family:var(--f-block);font-size:12px;letter-spacing:1.8px;text-transform:uppercase;margin:9px 0 7px}
@@ -223,9 +223,39 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .picker .pickList:empty{display:none;margin:0}
 .picker .pickList::-webkit-scrollbar{width:5px}
 .picker .pickList::-webkit-scrollbar-thumb{background:var(--ink11)}
-.picker .pick{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border:1px solid var(--ink06);
-  background:transparent;color:var(--ink80);cursor:pointer;text-align:left}
+.picker .pick{display:flex;flex-direction:column;align-items:stretch;gap:2px;width:100%;padding:6px 8px;
+  border:1px solid var(--ink06);background:transparent;color:var(--ink80);cursor:pointer;text-align:left}
 .picker .pick:hover,.picker .pick:focus{color:var(--ink);border-color:var(--ink27);outline:none}
+.picker .pick .line1{display:flex;align-items:baseline;gap:8px;min-width:0}
+/* each row says, in words, that it is not being claimed as the match you just played */
+.picker .pick .cap{font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;text-transform:uppercase;
+  color:var(--ink27)}
+.picker .pick.lead{border-color:var(--ink27);background:var(--ink03)}
+.picker .pick.lead .cap{color:var(--ink44)}
+.picker .bar{position:relative;height:2px;background:var(--ink06);overflow:hidden;margin:0 0 14px}
+.picker .bar i{position:absolute;top:0;bottom:0;width:36%;background:var(--brand);animation:waitSlide 1.2s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.picker .bar i{animation:none;left:0;width:100%;opacity:.45}}
+.picker .pickCap{font-family:var(--f-block);font-size:8px;letter-spacing:1.3px;text-transform:uppercase;
+  color:var(--ink27);margin:0 0 5px}
+/* the list is an escape hatch, not the screen: closed by default, one word to open it */
+.picker .pickDisc{display:block;width:100%;margin:14px 0 0;padding:5px 8px;text-align:left;cursor:pointer;
+  font-family:var(--f-block);font-size:8.5px;letter-spacing:1.4px;text-transform:uppercase;
+  border:1px solid var(--ink06);background:transparent;color:var(--ink44)}
+.picker .pickDisc:hover{color:var(--ink);border-color:var(--ink27)}
+.picker .pickDisc::after{content:" \25B8"}
+.picker .pickDisc.open::after{content:" \25BE"}
+.picker .pickShelf{display:none;margin-top:8px;max-height:212px;overflow-y:auto}
+.picker .pickShelf.open{display:block}
+.picker .pickShelf::-webkit-scrollbar{width:5px}
+.picker .pickShelf::-webkit-scrollbar-thumb{background:var(--ink11)}
+.picker .pickLead{display:flex;flex-direction:column;gap:2px;margin:0 0 6px}
+.picker .pickLead:empty{display:none;margin:0}
+.picker .pickQuiet{margin:11px 0 0;font-size:11px;color:var(--ink27);line-height:1.55}
+.picker .pickQuiet:empty{display:none;margin:0}
+.picker .pickBack{margin-top:10px}
+.picker .pickBack .retry{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;
+  padding:5px 10px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
+.picker .pickBack .retry:hover{color:var(--ink);border-color:var(--ink27)}
 .picker .pick .id{font-family:var(--f-display);font-size:13px;letter-spacing:1px}
 .picker .pick .st{margin-left:auto;font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;
   text-transform:uppercase;color:var(--ink27)}
@@ -718,19 +748,28 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         <h3>The companion is preparing this match</h3>
         <p id="wBody">The local companion has this match and is working on it.</p>
         <div class="bar"><i></i></div>
-        <div class="actions"><button class="retry" id="wStop">Stop waiting</button></div>
+        <div class="actions"><button class="retry" id="wStop">Stop waiting</button><button class="retry" id="wOther">Open another cached match</button></div>
       </div>
     </div>
     <div class="picker" id="picker">
       <div class="card">
-        <div class="code">no match id</div>
-        <h3>Which match?</h3>
-        <p id="pickHint">The game&rsquo;s own page did not name one. A cached match needs no network at all.</p>
-        <div class="pickList" id="pickList"></div>
+        <div class="code" id="pickCode">no match id</div>
+        <h3 id="pickTitle">The game has not named this match</h3>
+        <p id="pickHint">Valve is throttling the post-game page, so its retry card never fills in the id and this page cannot know which match you just played. The panel switches to it by itself the moment the game names it, so if this is the match you just played, wait a moment.</p>
+        <div class="bar" id="pickBar"><i></i></div>
+        <div class="pickCap">or open a match by id</div>
         <div class="pickRow">
           <input id="pickInput" inputmode="numeric" placeholder="match id" autocomplete="off" spellcheck="false">
           <button class="go" id="pickOpen" disabled>Open</button>
         </div>
+        <p class="pickQuiet" id="pickQuiet">Do nothing and <span id="pickQuietId"></span> still opens by itself when the companion finishes.</p>
+        <button class="pickDisc" id="pickDisc" aria-expanded="false">cached matches</button>
+        <div class="pickShelf" id="pickShelf">
+          <div class="pickCap">other matches the local companion holds, newest first</div>
+          <div class="pickLead" id="pickLead"></div>
+          <div class="pickList" id="pickList"></div>
+        </div>
+        <div class="pickBack" id="pickBackRow" style="display:none"><button class="retry" id="pickBack">Back to waiting</button></div>
       </div>
     </div>
 
@@ -4271,7 +4310,27 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      arrived at in the address bar. */
   document.getElementById("rPick").addEventListener("click", function(){
     document.getElementById("reason").classList.remove("on");
-    showPicker();
+    PICK_ID = matchId(CURRENT) || "";        // the match that was refused, named so no row can look like it
+    showPicker(PICK_ID ? "other" : "noid");
+  });
+
+  /* The waiting card's one extra action: the same list, entered deliberately as a choice of a DIFFERENT match, while the
+     wait for the known id keeps running behind the card. Nothing here loads anything by itself. */
+  document.getElementById("wOther").addEventListener("click", function(){
+    PICK_ID = matchId(WAIT.id) || matchId(CURRENT) || "";
+    showPicker(PICK_ID ? "other" : "noid");
+  });
+  document.getElementById("pickBack").addEventListener("click", function(){ hidePicker(); });
+
+  /* The disclosure: closed it costs one word, open it reveals the same rows — and only then does the 3 s refresh run,
+     because a list nobody is looking at is not worth asking the companion about. */
+  document.getElementById("pickDisc").addEventListener("click", function(){
+    PICK_OPEN = !PICK_OPEN;
+    var shelf = document.getElementById("pickShelf");
+    if (shelf) shelf.classList.toggle("open", PICK_OPEN);
+    pickDiscLabel();
+    if (PICK_OPEN){ pickLoad(); }
+    else if (PICK_TIMER){ clearTimeout(PICK_TIMER); PICK_TIMER = 0; }
   });
 
   /* ---------------- layout: the plot is square and fits the row ---------------- */
@@ -4354,36 +4413,216 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return ID_RULE.test(s.trim()) ? s.trim() : "";
   }
 
-  function showPicker(){
-    var el = document.getElementById("picker");
-    if (el) el.classList.add("on");
-    var r = document.getElementById("reason");
-    if (r) r.classList.remove("on");
-    pickLoad();
+  /* ---------------------------------------------------------------- the picker's two questions
+     This card answers "we do not know which match" — and it must never answer it by guessing. The pak opens the panel
+     with no id when the game's own page is throttled, and that page's retry card never fills the id in, so nothing on
+     this side can know which match was just played. Therefore: no row is ever labelled as if it were his, and every
+     row says in words that it is a cached match and probably not the one he played; the only automatic thing is the
+     pak's own navigation, so the card asks him to wait rather than substituting.
+
+     Two modes, one list:
+       "noid"  — nothing is known: the most recent cached match is a single primary action, the next two are rows;
+       "other" — a match id IS known and is not ready (or hit a quota wall): the same list, framed as a deliberate
+                 choice of a DIFFERENT match, while the wait for the known one keeps running behind it. */
+  var PICK_MODE = "noid", PICK_ID = "", PICK_TIMER = 0, PICK_OPEN = false, PICK_COUNT = -1;
+
+  function pickEl(id){ return document.getElementById(id); }
+
+  /* The static half of the card, per mode. Neither mode ever claims to know which match is being played, and neither
+     opens on a list: the list is behind one collapsed disclosure, and only in "other" mode — which a person has already
+     asked for by pressing "Open another cached match" — is it open. */
+  function pickChrome(){
+    var code = pickEl("pickCode"), title = pickEl("pickTitle"), hint = pickEl("pickHint"),
+        bar = pickEl("pickBar"), quiet = pickEl("pickQuiet"), qid = pickEl("pickQuietId"),
+        disc = pickEl("pickDisc"), shelf = pickEl("pickShelf"), back = pickEl("pickBackRow"),
+        lead = pickEl("pickLead"), list = pickEl("pickList");
+    var other = PICK_MODE === "other";
+    if (other){
+      if (code) code.textContent = "match " + PICK_ID + " not ready";
+      if (title) title.textContent = "Open a different match instead";
+      if (hint) hint.textContent = "The companion is still preparing " + PICK_ID + " and this page keeps asking: it will " +
+        "open by itself when that match is ready. Anything below is a different match.";
+      if (bar) bar.style.display = "none";
+      if (qid) qid.textContent = PICK_ID;
+      if (quiet) quiet.style.display = "";
+      if (disc) disc.style.display = "none";
+      if (shelf) shelf.classList.add("open");          // asked for: the list is the point of this mode
+      if (back) back.style.display = "";
+      PICK_OPEN = true;
+    } else {
+      if (code) code.textContent = "no match id";
+      if (title) title.textContent = "The game has not named this match";
+      if (hint) hint.textContent = "Valve is throttling the post-game page, so its retry card never fills in the id and " +
+        "this page cannot know which match you just played. The panel switches to it by itself the moment the game names " +
+        "it, so if this is the match you just played, wait a moment.";
+      if (bar) bar.style.display = "";
+      if (quiet) quiet.style.display = "none";         // nothing is being waited for by id: the sentence above says it
+      if (disc) disc.style.display = "";
+      if (shelf) shelf.classList.toggle("open", PICK_OPEN);
+      if (back) back.style.display = "none";
+      if (!PICK_OPEN){ if (lead) lead.innerHTML = ""; if (list) list.innerHTML = ""; }
+    }
+    pickDiscLabel();
   }
-  function hidePicker(){ var el = document.getElementById("picker"); if (el) el.classList.remove("on"); }
+
+  function pickDiscLabel(){
+    var disc = pickEl("pickDisc");
+    if (!disc) return;
+    disc.textContent = "cached matches" + (PICK_COUNT > 0 ? " (" + PICK_COUNT + ")" : "");
+    disc.setAttribute("aria-expanded", PICK_OPEN ? "true" : "false");
+    disc.classList.toggle("open", PICK_OPEN);
+  }
+
+  function showPicker(mode){
+    PICK_MODE = mode === "other" ? "other" : "noid";
+    if (PICK_MODE === "noid") PICK_ID = "";
+    PICK_OPEN = PICK_MODE === "other";
+    var el = pickEl("picker");
+    if (el) el.classList.add("on");
+    var r = pickEl("reason");
+    if (r) r.classList.remove("on");
+    pickChrome();
+    pickCount();                 // the disclosure's own number: one loopback request, no quota
+    if (PICK_OPEN) pickLoad();   // "other" mode wants the rows immediately
+    else { pickSchedule(); recentLoad(); }
+  }
+
+  function hidePicker(){
+    var el = pickEl("picker");
+    if (el) el.classList.remove("on");
+    if (PICK_TIMER){ clearTimeout(PICK_TIMER); PICK_TIMER = 0; }   // closed means closed: no more loopback traffic
+  }
+
+  /* While the card is up it re-reads the companion every 3 s, which costs no network and no quota, so a match the
+     helper finishes fetching appears without a reload. It stops the moment the card closes, and does nothing at all
+     while the list is collapsed. */
+  function pickSchedule(){
+    if (PICK_TIMER){ clearTimeout(PICK_TIMER); PICK_TIMER = 0; }
+    var el = pickEl("picker");
+    if (!el || !el.classList.contains("on")) return;
+    if (!PICK_OPEN) return;                    // nothing on screen to refresh: no timer, no traffic
+    PICK_TIMER = setTimeout(function(){
+      PICK_TIMER = 0;
+      var again = pickEl("picker");
+      if (!again || !again.classList.contains("on")) return;
+      pickLoad();
+    }, 3000);
+  }
 
   // The picker's hint, with the companion's own gate appended when it reports one (and nothing when it does not).
   function pickHintText(text){
-    var hint = document.getElementById("pickHint");
+    var hint = pickEl("pickHint");
     if (!hint) return;
     var gate = companionGate();
     hint.textContent = text + (gate ? " " + gate : "");
   }
   function pickNote(text){
-    var hint = document.getElementById("pickHint");
+    var hint = pickEl("pickHint");
     if (hint) hint.textContent = text;
-    var list = document.getElementById("pickList");
+    var list = pickEl("pickList"), lead = pickEl("pickLead");
     if (list) list.innerHTML = "";
+    if (lead) lead.innerHTML = "";
+    pickSchedule();
   }
 
-  // The list is a convenience, never a requirement: it is asked for only once the helper has answered /health, and a
-  // helper that is absent costs one swallowed probe and no /matches request at all.
+  /* ---------------- the match just played, when the game will not say ----------------
+     The pak announces every match it sees to the companion, so the helper knows the newest one even when Valve's page
+     refused to name it: GET /recent answers {id, at, age_s, state, source, cached}. That is the ONLY thing on this
+     path that can support the words "you just played": an id plus an age under two hours. Anything else — an old
+     announcement, or none — falls back to the card with the disclosure, and nothing is ever substituted for a match
+     this page cannot know. One request on open; the 2 s status poll that already exists takes over from there. */
+  var RECENT_MAX_AGE = 2 * 3600;
+
+  function ageWord(sec){
+    var secs = Math.max(0, Math.round(Number(sec) || 0));
+    if (secs < 90) return "under a minute ago";
+    var m = Math.round(secs / 60);
+    if (m < 60) return m + (m === 1 ? " minute ago" : " minutes ago");
+    var h = Math.floor(m / 60), rest = m % 60;
+    return h + (h === 1 ? " hour" : " hours") + (rest ? " " + rest + (rest === 1 ? " minute" : " minutes") : "") + " ago";
+  }
+
+  function pickRecentText(text){
+    var hint = pickEl("pickHint");
+    if (hint) hint.textContent = text;
+  }
+
+  function recentLoad(){
+    probeLocal().then(function(up){
+      if (!up) return false;
+      return fetchIn(LOCAL_BASE + "/recent", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+        "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).then(function(doc){
+        return recentApply(doc);
+      }).catch(function(){ return recentApply(null); });
+    }).catch(function(){ /* nothing to say: pickChrome already said it */ });
+  }
+
+  function recentApply(doc){
+    var card = pickEl("picker");
+    if (!card || !card.classList.contains("on") || PICK_MODE !== "noid") return false;   // the card moved on
+    var id = doc && matchId(doc.id);
+    // an absent age is not an age of zero: null/undefined must not reach the comparison below as 0
+    var hasAge = !!(doc && doc.age_s !== null && doc.age_s !== undefined && isFinite(Number(doc.age_s)));
+    var age = hasAge ? Number(doc.age_s) : NaN;
+    var state = doc ? String(doc.state || "") : "";
+    var source = doc ? String(doc.source || "") : "";
+    var announced = source === "announced";
+    var verb = announced ? "announced" : "recorded";
+    if (!id || !hasAge || age < 0 || age > RECENT_MAX_AGE){
+      // nothing recent enough to offer as "the match you just played"
+      pickRecentText(hasAge
+        ? "The game did not name this match. The companion's newest announcement is " + ageWord(age) +
+          ", which is older than two hours, so it is not offered as the one you played. Valve throttles that page, so " +
+          "its retry card never fills in the id; the panel still switches by itself the moment the game names the match."
+        : "The game did not name this match, and the companion reports nothing recent. Valve throttles that page, so " +
+          "its retry card never fills in the id; the panel still switches by itself the moment the game names the match.");
+      return false;
+    }
+    var who = announced ? "the last match it was told about" : "the last match the helper knows of";
+    var head = "The game did not name this match, so this page is offering " + who + ": " + id + ", " + verb + " " +
+      ageWord(age);
+    if (state === "ready"){
+      pickRecentText(head + ", ready on the companion. It is opening now.");
+      openMatch(id, false);            // the ordinary path; no URL claim the game never made
+      return true;
+    }
+    if (PENDING_STEP[state]){
+      pickRecentText(head + ", and the companion is still preparing it. This page keeps asking and opens it by itself.");
+      openMatch(id, false);            // loadInto shows the waiting card for it, with the same bar and countdown
+      return true;
+    }
+    // a state that is neither ready nor on its way: name it and leave the choice to the disclosure
+    pickRecentText(head + ", but the companion reports it as " + (stateWord(state) || "unknown") +
+      ". It is not opened on its own; pick another match below, or wait for the panel to be told the real id.");
+    return false;
+  }
+
+  // The count behind the disclosure's label: the ids only, no statuses, one request, and only while the card is up.
+  function pickCount(){
+    probeLocal().then(function(up){
+      if (!up){ PICK_COUNT = 0; pickDiscLabel(); return; }
+      return fetch(LOCAL_BASE + "/matches", { mode: "cors", cache: "no-store" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(doc){
+          var ids = [], raw = (doc && doc.match_ids) || [];
+          for (var i = 0; i < raw.length; i++){
+            var one = matchId(raw[i]);
+            if (one && ids.indexOf(one) < 0) ids.push(one);
+          }
+          PICK_COUNT = ids.length;
+          pickDiscLabel();
+        });
+    }).catch(function(){ PICK_COUNT = 0; pickDiscLabel(); });
+  }
+
+  // The list is a convenience, never a requirement: one /matches and one status per id, loopback only.
   function pickLoad(){
     probeLocal().then(function(up){
       if (!up){
-        pickNote("No local companion answered on " + LOCAL_BASE + ", so there is no list to offer. Paste the id from " +
-          "the game's page or your match history.");
+        pickNote("No local companion answered on " + LOCAL_BASE + ", so there is nothing to offer without the network. " +
+          "Paste the id from the game's page or from your match history.");
         return;
       }
       return fetch(LOCAL_BASE + "/matches", { mode: "cors", cache: "no-store" })
@@ -4394,6 +4633,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
             var one = matchId(raw[i]);
             if (one && ids.indexOf(one) < 0) ids.push(one);
           }
+          PICK_COUNT = ids.length;
+          pickDiscLabel();
           if (!ids.length){
             pickNote("The companion is running and has no cached match yet. Paste an id and it will ask the provider.");
             return;
@@ -4405,7 +4646,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     });
   }
 
-  // One request per id, in parallel, and no polling: this is a human-pressed recovery screen, not a loop.
+  // One request per id, in parallel, and no polling of the provider: this is a human-pressed recovery screen.
   function pickStatuses(ids){
     var jobs = ids.map(function(id){
       return fetch(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status", { mode: "cors", cache: "no-store" })
@@ -4416,32 +4657,65 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return Promise.all(jobs).then(function(rows){ pickRender(rows); });
   }
 
+  /* When the helper last wrote this record — the only time these two endpoints carry. It is labelled "held since", not
+     "played at", because the play time lives in the match metadata and that is exactly what this card does not have. */
+  function heldSince(st){
+    var u = Number((st && st.updated_at) || 0);
+    if (!u || !isFinite(u)) return "";
+    var d = new Date(u * 1000);
+    return "held since " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+
   function pickRender(rows){
     rows.sort(function(a, b){
       var d = Number(b.id) - Number(a.id);                       // newest first, by the id itself
       if (d) return d;
       return (Number(b.st.updated_at) || 0) - (Number(a.st.updated_at) || 0);
     });
-    var list = document.getElementById("pickList");
-    if (!list) return;
-    list.innerHTML = rows.map(function(row){
+    var lead = pickEl("pickLead"), list = pickEl("pickList");
+    if (!lead || !list) return;
+    var other = PICK_MODE === "other";
+    /* In "other" mode the list is a choice of a DIFFERENT match, so the match being waited for is removed from it
+       rather than being offered with a caption that says it is not itself. */
+    if (other) rows = rows.filter(function(row){ return String(row.id) !== String(PICK_ID); });
+    if (!rows.length){
+      pickNote(other
+        ? "The companion holds no other match yet. Paste an id, or do nothing: " + PICK_ID + " opens by itself when it is ready."
+        : "The companion is running and has no cached match yet. Paste an id and it will ask the provider.");
+      return;
+    }
+    var leadCap = other ? "most recent \u2014 another match, not " + PICK_ID
+                        : "most recent \u2014 probably not the one you just played";
+    var rowCap = other ? "a different match, not " + PICK_ID : "probably not the one you just played";
+
+    function parts(row, cap){
       var st = row.st || {};
-      var key = st.state ? String(st.state) : "";
-      var bits = [stateWord(key)];
+      var bits = [stateWord(String(st.state || ""))];
       if (st.cached === true) bits.push("cached");
       else if (st.cached === false) bits.push("not cached");
-      var caption = bits.join(" \u00b7 ");
+      var when = heldSince(st);
+      var key = st.state ? String(st.state) : "";
       // the reason card's own words for the same state, when there are any, so a hover says what "absent" means
-      var says = key && STATES[key] ? STATES[key][1] + ". " + STATES[key][2] : "";
-      return '<button class="pick" data-id="' + esc(row.id) + '" title="' + esc(says || caption) + '">' +
-        '<span class="id">' + esc(row.id) + '</span>' +
-        '<span class="st">' + esc(caption) + '</span></button>';
+      var says = key && STATES[key] ? STATES[key][1] + ". " + STATES[key][2] + " " : "";
+      return { id: row.id, meta: (when ? when + " \u00b7 " : "") + bits.join(" \u00b7 "), title: says + cap };
+    }
+
+    var first = parts(rows[0], leadCap);
+    lead.innerHTML = '<button class="pick lead" data-id="' + esc(first.id) + '" title="' + esc(first.title) + '">' +
+      '<span class="line1"><span class="id">' + esc(first.id) + '</span>' +
+      '<span class="st">' + esc(first.meta) + '</span></span>' +
+      '<span class="cap">' + esc(leadCap) + '</span></button>';
+    list.innerHTML = rows.slice(1, 3).map(function(row){
+      var pt = parts(row, rowCap);
+      return '<button class="pick" data-id="' + esc(pt.id) + '" title="' + esc(pt.title) + '">' +
+        '<span class="line1"><span class="id">' + esc(pt.id) + '</span>' +
+        '<span class="st">' + esc(pt.meta) + '</span></span>' +
+        '<span class="cap">' + esc(rowCap) + '</span></button>';
     }).join("");
-    Array.prototype.forEach.call(list.querySelectorAll(".pick"), function(btn){
+    Array.prototype.forEach.call(document.querySelectorAll("#picker .pick"), function(btn){
       btn.addEventListener("click", function(){ openMatch(btn.getAttribute("data-id"), true); });
     });
-    pickHintText(rows.length + (rows.length === 1 ? " match" : " matches") +
-      " on the local companion, newest first, or paste an id.");
+    pickSchedule();
   }
 
   // Every way in lands here: the query string, a listed id, a typed id. One load path, no fork.
@@ -4622,6 +4896,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function failPage(title, body, code){
     var el = document.getElementById("reason");
     if (!el) return;
+    hidePicker();              // a card about a match you know replaces the one about a match nobody knows
     el.classList.add("on");
     var tag = document.getElementById("rCode"), head = document.getElementById("rTitle"), text = document.getElementById("rBody");
     if (tag) tag.textContent = code || "no-match";
@@ -5000,6 +5275,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     loadMatch(id).then(function(){
       if (mine !== LOAD_GEN) return;
       document.getElementById("reason").classList.remove("on");
+      hidePicker();
       var tl = document.getElementById("tl");
       if (tl) tl.classList.remove("nomatch");
       seekFromHash();
