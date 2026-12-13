@@ -37,7 +37,9 @@
 
   var PREFIX = "NSMD:";      // the client's title prefix (pg_map_feed.js)
   var PROTO = 1;             // the client's protocol version
-  var CHUNK = 3600;          // characters per reply; the game cuts HTMLTitle at 4096
+  // Payload characters per chunk. Each one leaves base64-encoded (~4/3 longer), so this is sized to keep the title
+  // around 3.6 KB: the game truncates HTMLTitle at 4096 and a truncated piece is what the client calls a rejected payload.
+  var CHUNK = 2600;
   var API = "https://api.deadlock-api.com";
   var TIMEOUT_MS = 20000;    // one request; the client waits 25 s for the first piece
   var MAX_MATCH = 4 * 1024 * 1024; // a runaway answer is refused rather than cut into 1,200 messages
@@ -325,32 +327,32 @@
     return { v: PROTO, mid: +info.match_id || 0, dur: +info.duration_s || 0, iv: interval, kf: step, res: RESOLUTION,
       pl: pl, ob: objectiveRows(info), mb: bosses };
   }
-  // ASCII only, cut into title-sized pieces.
-  // A slice is not what the engine sees: the reply wraps it in JSON, which escapes every " and \\ inside it, so a
-  // 3600-character slice of payload can leave as a 4000+ character title and be cut at the engine's 4096 limit. That
-  // arrives as a short piece, the client's length check fails, and the map says the payload was rejected. So the slice
-  // is shrunk until the *escaped* reply fits.
-  var TITLE_CAP = 4000;
-  function escapedReplyLength(slice) {
-    var quotes = 0, backslashes = 0;
-    for (var i = 0; i < slice.length; i++) {
-      var c = slice.charCodeAt(i);
-      if (c === 34) quotes++;
-      else if (c === 92) backslashes++;
+  // ASCII only, cut into pieces and base64-encoded.
+  // Base64 is the point, not decoration: the payload is JSON, so a raw slice is full of quotes and backslashes that the
+  // title's own JSON layer would escape again, and any character the channel reinterprets arrives as a short piece. The
+  // client sums what it receives and compares that to this reply's declared length, so one mangled character fails the
+  // whole match. Base64 is alphanumeric plus "+/=", none of which any layer touches.
+  var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function base64(text) {
+    var out = "";
+    for (var i = 0; i < text.length; i += 3) {
+      var a = text.charCodeAt(i);
+      var b = i + 1 < text.length ? text.charCodeAt(i + 1) : NaN;
+      var c = i + 2 < text.length ? text.charCodeAt(i + 2) : NaN;
+      out += B64.charAt(a >> 2);
+      out += B64.charAt(((a & 3) << 4) | (isNaN(b) ? 0 : b >> 4));
+      out += isNaN(b) ? "=" : B64.charAt(((b & 15) << 2) | (isNaN(c) ? 0 : c >> 6));
+      out += isNaN(c) ? "=" : B64.charAt(c & 63);
     }
-    return slice.length + quotes + backslashes + 90 + PREFIX.length; // envelope + prefix
+    return out;
   }
+  var packedLength = 0; // the payload's own length, which is what the client's check compares to
   function pack(payload) {
     var text = JSON.stringify(payload);
     if (/[^\x20-\x7e]/.test(text)) throw new Error("not ascii");
     var parts = [];
-    var at = 0;
-    while (at < text.length) {
-      var take = Math.min(CHUNK, text.length - at);
-      while (take > 1 && escapedReplyLength(text.slice(at, at + take)) > TITLE_CAP) take = Math.floor(take * 0.9);
-      parts.push(text.slice(at, at + take));
-      at += take;
-    }
+    for (var at = 0; at < text.length; at += CHUNK) parts.push(base64(text.slice(at, at + CHUNK)));
+    packedLength = text.length;
     return parts.length ? parts : [""];
   }
 
@@ -374,7 +376,8 @@
       try { parts = pack(payload); } catch (problem) { reply({ i: request.i, o: "md", ok: false, e: "encode" }); return; }
       if (!(index < parts.length)) { reply({ i: request.i, o: "md", ok: false, e: "no such chunk" }); return; }
       say("match " + id + ", " + parts.length + " pieces");
-      reply({ i: request.i, o: "md", ok: true, c: index, n: parts.length, z: parts.join("").length, d: parts[index] });
+      // z is the payload's length, not the encoded length: the client sums what it decodes.
+      reply({ i: request.i, o: "md", ok: true, c: index, n: parts.length, z: packedLength, d: parts[index] });
     });
   }
 
