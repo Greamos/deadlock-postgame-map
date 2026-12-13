@@ -3609,8 +3609,22 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     "not-ingested":["not-ingested","Match not in the API yet","The provider has no record of this match. A match played in the last few minutes is usually not ingested yet. Frame and clock stay."],
     "rate-limited":["rate-limited","Provider asked us to wait","The retry window is capped at 10 s rather than obeyed literally, so this never looks like a hang."],
     "no-demo":["no-demo","No demo file for this match","The metadata answer is complete, so the map draws from it. Creeps and neutrals need the demo route and stay absent rather than approximated."],
-    "pieces-missing":["pieces-missing","Payload came back short","One request in flight at a time, then retry. A partial payload is never treated as the whole match."]
+    "pieces-missing":["pieces-missing","Payload came back short","One request in flight at a time, then retry. A partial payload is never treated as the whole match."],
+    // The two the companion added. Neither is a failure of this page, and both are worth saying rather than falling
+    // through to a generic word.
+    "absent":["absent","The companion does not have this match","It has nothing cached for this id, so it cannot answer from disk. Opening it anyway asks the provider, which may be the very thing that is throttled; the other rows in the picker need no network at all."],
+    "stale":["stale","Cached under an older contract","The companion has this match, but written by an older version of the demo contract, so the rows on disk are not the ones this page reads. It refetches on the next announce; until then, opening it asks the provider."]
   };
+
+  /* The word a picker row shows for a state. The pipeline's own names are kept, `no-demo` and `api-error` are spelled
+     out, and the two the helper added say what they are: `absent` (nothing cached at all) and `stale` (cached, but
+     under an older contract). An id from a newer helper falls through as itself rather than being called unknown. */
+  var STATE_WORD = { ready: "ready", partial: "partial", demo: "demo", "no-demo": "no demo", "api-error": "api error",
+    absent: "absent", stale: "stale" };
+  function stateWord(state){
+    var key = String(state || "");
+    return STATE_WORD[key] || key || "no status";
+  }
   Array.prototype.forEach.call(document.querySelectorAll("[data-state]"), function(b){
     b.addEventListener("click", function(){
       Array.prototype.forEach.call(document.querySelectorAll("[data-state]"), function(x){ x.classList.remove("on"); });
@@ -3770,18 +3784,22 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (!list) return;
     list.innerHTML = rows.map(function(row){
       var st = row.st || {};
-      var bits = [st.state ? String(st.state) : "no status"];
+      var key = st.state ? String(st.state) : "";
+      var bits = [stateWord(key)];
       if (st.cached === true) bits.push("cached");
       else if (st.cached === false) bits.push("not cached");
-      return '<button class="pick" data-id="' + esc(row.id) + '">' +
+      var caption = bits.join(" \u00b7 ");
+      // the reason card's own words for the same state, when there are any, so a hover says what "absent" means
+      var says = key && STATES[key] ? STATES[key][1] + ". " + STATES[key][2] : "";
+      return '<button class="pick" data-id="' + esc(row.id) + '" title="' + esc(says || caption) + '">' +
         '<span class="id">' + esc(row.id) + '</span>' +
-        '<span class="st">' + esc(bits.join(" \u00b7 ")) + '</span></button>';
+        '<span class="st">' + esc(caption) + '</span></button>';
     }).join("");
     Array.prototype.forEach.call(list.querySelectorAll(".pick"), function(btn){
       btn.addEventListener("click", function(){ openMatch(btn.getAttribute("data-id"), true); });
     });
     var hint = document.getElementById("pickHint");
-    if (hint) hint.textContent = rows.length + (rows.length === 1 ? " cached match" : " cached matches") +
+    if (hint) hint.textContent = rows.length + (rows.length === 1 ? " match" : " matches") +
       " on the local companion, newest first, or paste an id.";
   }
 

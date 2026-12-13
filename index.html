@@ -60,7 +60,9 @@ are never sent anywhere.</p>
   var MAX_MATCH = 4 * 1024 * 1024; // a runaway answer is refused rather than cut into 1,200 messages
   var RESOLUTION = 16383;    // match_paths x_resolution / y_resolution
   var CUT_UNITS_S = 1500;    // a faster step than this is a respawn or a teleport: never interpolate across it
-  var KEYFRAME_S = 5;        // the keyframe step (docs/FINDINGS.md §8 arithmetic)
+  var KEYFRAME_S = 2;        // the keyframe step (was 5 s: trails read the real path; the 1 Hz
+                             // match_paths carry health, move_type, combat_type — 2 s halves the
+                             // bridge messages per sample and keeps the payload inside budget)
   var MAP_RADIUS = 10752;    // Chebyshev half-width of the map square (docs/FINDINGS.md §8)
 
   var state = document.getElementById("state");
@@ -396,13 +398,20 @@ are never sent anywhere.</p>
   // compressed and served with no Content-Encoding, so a browser would hand back a frame this page cannot inflate;
   // the Parquet artifact is served as-is and the decoder below is the minimum that reads what parquet-rs writes for
   // these queries (flat schema, dictionary pages, RLE_DICTIONARY indices, UNCOMPRESSED or SNAPPY, data page v1).
-  var DEMO_STAMP = "dm1";        // bump with the query set, the frame constants or the payload shape: it is the cache key's schema
+  var DEMO_STAMP = "dm3";        // bump with the query set, the frame constants or the payload shape: it is the cache key's schema
   var DEMO_FORMAT = "parquet";
   var CELL = 512;                // measured: 512 * m_cellX + m_vecX is a map coordinate, not the raw float
   var DEMO_ORIGIN = [-33843.394, -31692.812]; // measured: the translation from that grid into /v1/assets/map's frame
   var DEMO_RADIUS = 10752;       // /v1/assets/map radius: left = 0.5 + x/21504, top = 0.5 - y/21504
+  var DEMO_CELL_COARSE = 2048;   // the creep cell: 21,504 / 2048 = 10.5 cells across the map, so a lane is a run of cells
+  var DEMO_CAMP_CELL = 256;      // a neutral camp's square: 21,504 / 256 = 84 squares across the map, finer than the gap between camps
   var DEMO_MAX_ARTIFACT = 2 * 1024 * 1024;  // a runaway artifact is refused, not decoded into the panel
-  var DEMO_MAX_ROWS = 4000;      // per family: a query that forgot its GROUP BY fails here instead of in the title
+  // Per family, a ceiling. MEASURED, not guessed: a real dm3 job for a 44-minute match returns 5 066 rows for
+  // creepCells (100 639 bytes), and the 7-minute match recorded in tests/fixtures/demo returns 346, so a ceiling at
+  // 4 000 refused the one family the lane layer is built from. 8 000 leaves room for a longer match and still does the
+  // ceiling's real job: a query that lost its GROUP BY returns six figures, not six thousand, and fails here rather
+  // than being turned into a title. It is enforced per family, so one oversized family costs that family.
+  var DEMO_MAX_ROWS = 8000;
   var DEMO_TTL_MS = 30 * 24 * 3600 * 1000;  // rows are cached: a second open of the match costs no job
   var DEMO_MISS_TTL_MS = 3600 * 1000;       // a match with no demo is not asked about again for an hour
   var DEMO_WAIT_S = 20;          // what the client should wait before asking again while queued/running
@@ -410,25 +419,104 @@ are never sent anywhere.</p>
   var DEMO_RESUBMITS = 2;        // a rejected plan names its query; drop that family and try again, at most twice
 
   // One query per family, `s` seconds per bucket, so the SQL and the client agree on floor(tick / 64 / s).
-  // `est` is the row count measured on the match above: what the payload budget is sized against.
+  //
+  // `groups` names the group columns that sit between the bucket and the count, in payload order. One descriptor
+  // describes both ends: the SQL aliases exactly these, and familyRows() reads the row as
+  // [bucket, ...groups, count, (x, y)]. The grammar the view codes against is written out over demoPayload().
+  //
+  // `coords` says whether the family carries a position at all. The positional families average
+  // cell * 512 + vec server-side; damage and kills carry none by design, and the flag is what guarantees it: a
+  // coordinate that should not exist is not dropped at the last layer, it is never read.
+  //
+  // `cell` is set on the one family that also groups by a coarse cell of that width: its cx and cy sit between the
+  // side and the count, which is why they are named in `groups` too — the descriptor the SQL is built from is the
+  // descriptor familyRows() decodes with.
+  //
+  // `est` is the row count measured on the match above — or, where the payload grammar changed after that recording,
+  // the ceiling the reshape can produce. damage and creepCells are the two that moved: damage now carries a side as
+  // well as a kind, so 2 sides x 3 kinds x 30 buckets = 180 rows instead of the 118 (bucket, citadel_type) rows that
+  // were measured; creepCells is a grid whose row count nobody has counted yet.
   var DEMO_FAMILIES = [
-    { id: "creeps", s: 30, table: "CNPC_Trooper", est: 43 },
-    { id: "creepsBoss", s: 30, table: "CNPC_TrooperBoss", est: 22 },
-    { id: "neutrals", s: 60, table: "CNPC_TrooperNeutral", est: 0 },
-    { id: "objectives", s: 60, est: 32, parts: [["tier2", "CNPC_Boss_Tier2"], ["tier3", "CNPC_Boss_Tier3"], ["barrack", "CNPC_BarrackBoss"], ["mid", "CNPC_MidBoss"]] },
-    { id: "players", s: 5, table: "CCitadelPlayerPawn", est: 184 },
-    { id: "damage", s: 15, table: "DamageEvent", event: "citadel_type", est: 118 },
-    { id: "kills", s: 15, table: "HeroKilledEvent", event: "victim_team_number", est: 12 }
+    { id: "creeps", s: 30, table: "CNPC_Trooper", groups: ["team"], coords: true, est: 43 },
+    { id: "creepsBoss", s: 30, table: "CNPC_TrooperBoss", groups: ["team"], coords: true, est: 22 },
+    // A neutral camp's group column is a camp id derived from where the camp stands, not the game's camp index: this
+    // table does not carry one (measured: camp was 0 for all 43 rows of match 153386736, so every row was the same
+    // camp). The id is x-only and one DEMO_CAMP_CELL wide, so a camp whose troopers straddle a band edge would appear
+    // twice in a bucket; camps do not move, and the row count of a real job is what settles it. The table exists in
+    // every schema this route has seen and is empty when the patch does not use it: 0 rows is the answer, not a failure.
+    { id: "neutrals", s: 60, table: "CNPC_TrooperNeutral", groups: ["camp"], coords: true, est: 0 },
+    // Four tables with the selfsame columns, one query: kind 0 walker, 1 guardian, 2 shrine, 3 boss.
+    { id: "objectives", s: 60, groups: ["team", "kind"], coords: true, est: 32, parts: [
+      { kind: 0, table: "CNPC_Boss_Tier2" },
+      { kind: 1, table: "CNPC_Boss_Tier3" },
+      { kind: 2, table: "CNPC_BarrackBoss" },
+      { kind: 3, table: "CNPC_MidBoss" }
+    ] },
+    { id: "players", s: 5, table: "CCitadelPlayerPawn", groups: ["team"], coords: true, est: 184 },
+    // Counts only, and the two families that carry no position at all: DamageEvent.origin and
+    // BossKilledEvent.entity_position are not in the map frame, so a coordinate from them would be a marker in the
+    // wrong place. `event` is the column the side comes from; `kinds` is the one table that maps a raw enum into the
+    // payload's three damage kinds, and it is measured, not assumed: citadel_type holds 0, 1, 2, 3 and 7 over the 449 s
+    // of the recorded match, where 1 (2,610 events) and 2 (2,256) are the two large buckets, 3 is small (458) and 0 is
+    // a flat 10 events in every 15 s bucket. So 1 -> bullet, 2 -> spirit, 3 -> melee; 0 and 7 are not one of the three
+    // and are filtered out. UNVERIFIED: which raw value means which kind — this table is the one place to correct it.
+    { id: "damage", s: 15, table: "DamageEvent", groups: ["team", "dtype"], coords: false, est: 180,
+      event: "attacker_team_number", kinds: { column: "citadel_type", map: { 1: 0, 2: 1, 3: 2 } } },
+    { id: "kills", s: 15, table: "HeroKilledEvent", groups: ["team"], coords: false, est: 12, event: "victim_team_number" },
+    // The same troopers the creeps family averages, kept instead of collapsed: one row per (bucket, side, coarse cell),
+    // so the cruder family's single front still exists for a cache written before this one and the cells are there for
+    // the lanes. A lane is derived from cells by the geometry the page already builds from the map asset, not by a band
+    // in SQL: this map's lanes run diagonally, so a vertical band would put one lane's troopers in another's front.
+    // est is a ceiling and not a count (a real job has not been read back): 30 buckets x 2 sides x the cells a match
+    // touches, against the page's 4,000-row limit per family.
+    { id: "creepCells", s: 30, table: "CNPC_Trooper", groups: ["team", "cx", "cy"], coords: true, est: 1500, cell: DEMO_CELL_COARSE }
   ];
+  // A submission travels as ids, and a job's artifacts come back in that same order: the two helpers are how the row
+  // reader learns which grammar an artifact at index 3 was written with.
+  function familyIds(families) {
+    var out = [];
+    for (var i = 0; i < families.length; i++) out.push(families[i].id);
+    return out;
+  }
+  function familyById(id) {
+    for (var i = 0; i < DEMO_FAMILIES.length; i++) if (DEMO_FAMILIES[i].id === id) return DEMO_FAMILIES[i];
+    return null;
+  }
 
   // The one place the tick bucket is defined. Integer division in the SQL truncates and these ticks are never
   // negative, so truncate and floor are the same number: the offline test checks the two agree on the fixtures.
   function bucketSeconds(tick, seconds) {
     return Math.floor(tick / 64 / seconds);
   }
-  // The group column is always a BIGINT. m_iTeamNum is a UInt64 and the 0 stands in for a null, so the two together
-  // widen to DECIMAL - which Parquet writes as a fixed-length byte array, a type this page's decoder refuses on purpose.
-  var TEAM = "CAST(coalesce(\"m_iTeamNum\", 0) AS BIGINT)";
+  // Every group expression is a BIGINT, and the cast is not decoration: a column is UInt64 and the 0 stands in for a
+  // null, so coalescing the two widens to DECIMAL - which Parquet writes as a fixed-length byte array, a type this
+  // page's decoder refuses on purpose.
+  function bigint(column) {
+    return "CAST(coalesce(\"" + column + "\", 0) AS BIGINT)";
+  }
+  // WHICH SIDE A TEAM NUMBER IS. Deadlock's replicated m_iTeamNum is 2 for one side and 3 for the other: the recorded
+  // creeps rows are teams 0, 2 and 3, where 0 is a trooper whose team was not replicated yet. The payload's domain is
+  // 0|1 for the two sides and 2 for neutral or unknown, so the mapping happens here, once, in the SQL — a payload that
+  // mixed the two scales would paint one team's creeps in the neutral colour. Anything that is not one of the two side
+  // ids becomes 2, which is also what a patch that renumbers the sides will show: a map with no sides, never a map with
+  // two wrong ones. NOT VERIFIED against a second match; see the doc's "what still needs a live run".
+  function teamSql(column) {
+    var raw = bigint(column);
+    return "CASE WHEN " + raw + " IN (2, 3) THEN " + raw + " - 2 ELSE 2 END";
+  }
+  // A raw enum column folded through one table of {raw value: payload value}. A value the table does not name maps to
+  // -1 and kindFilterSql drops that row, rather than folding it into a neighbour: a patch that renumbers the enum
+  // then loses the rows it cannot classify instead of recolouring them.
+  function mappedSql(column, map) {
+    var cases = [];
+    for (var key in map) if (Object.prototype.hasOwnProperty.call(map, key)) cases.push(" WHEN " + key + " THEN " + map[key]);
+    return "CASE " + bigint(column) + cases.join("") + " ELSE -1 END";
+  }
+  function kindFilterSql(column, map) {
+    var keys = [];
+    for (var key in map) if (Object.prototype.hasOwnProperty.call(map, key)) keys.push(key);
+    return bigint(column) + " IN (" + keys.join(", ") + ")";
+  }
   function signed(value) {
     return (value < 0 ? " - " : " + ") + Math.abs(value);
   }
@@ -443,31 +531,80 @@ are never sent anywhere.</p>
     var vec = axis === 0 ? "CBodyComponent__m_vecX" : "CBodyComponent__m_vecY";
     return "avg(\"" + column + "\" * " + CELL + " + \"" + vec + "\")" + signed(DEMO_ORIGIN[axis]);
   }
+  // The same position before anything is averaged, because a GROUP BY cannot hold an aggregate: a cell column has to be
+  // computed per row. The arithmetic is positionSql's, origin included and applied inside instead of outside — avg() is
+  // linear, so the two forms are the same number for the same rows.
+  function rowPositionSql(axis) {
+    var column = axis === 0 ? "CBodyComponent__m_cellX" : "CBodyComponent__m_cellY";
+    var vec = axis === 0 ? "CBodyComponent__m_vecX" : "CBodyComponent__m_vecY";
+    return "\"" + column + "\" * " + CELL + " + \"" + vec + "\"" + signed(DEMO_ORIGIN[axis]);
+  }
+  // A position folded to a square `span` units wide, in the frame's own units, so the id of a place is a property of
+  // where it is and not of how the rows arrived: the same cell on every run, and two runs are diffable.
+  function gridSql(span, axis) {
+    return "CAST(round((" + rowPositionSql(axis) + ") / " + span + ") AS BIGINT)";
+  }
+  // One entity table, thinned to [b, ...groups, n, x, y].
   function entitySql(family, part) {
     var bucket = bucketSql(family.s);
-    // The bucket comes first in every family, union branches included: a UNION takes its column order from the first
-    // branch, so one inconsistent branch would reorder the families' rows and break `ORDER BY 1`.
-    var label = part ? ", '" + part[0] + "' AS fam" : "";
-    // A group number is always a number: m_iTeamNum is NULL until the server replicates a team (and for anything that
-    // never gets one), and a null in the payload would be a value the client has to guess at.
-    return "SELECT " + bucket + " AS b" + label + ", " + TEAM + " AS team, count(*) AS n, "
-      + positionSql(0) + " AS x, " + positionSql(1) + " AS y FROM " + (part ? part[1] : family.table)
-      + " GROUP BY " + bucket + ", " + TEAM;
+    var side = teamSql("m_iTeamNum");
+    // The coarse-cell family: the cell is in the SELECT and in the GROUP BY both times, because it is an expression of
+    // the row and not a constant — dropping either one collapses every cell back into one centroid per side, which is
+    // the family this one exists to replace.
+    if (family.cell) {
+      var cx = gridSql(family.cell, 0);
+      var cy = gridSql(family.cell, 1);
+      return "SELECT " + bucket + " AS b, " + side + " AS team, " + cx + " AS cx, " + cy + " AS cy, count(*) AS n, "
+        + positionSql(0) + " AS x, " + positionSql(1) + " AS y FROM " + family.table
+        + " GROUP BY " + bucket + ", " + side + ", " + cx + ", " + cy;
+    }
+    // A neutral camp has no side: its group column is the camp's own square, derived from the row's position because the
+    // table carries no camp index. Being an expression, it has to be grouped by as well — a camp that held one id in the
+    // SELECT and another in the GROUP BY would be one row per camp per bucket and a second row per bucket that is the
+    // camp's own average. It is a derived position key, and not the game's camp numbering.
+    var neutral = family.groups[0] === "camp";
+    var select = neutral ? gridSql(DEMO_CAMP_CELL, 0) + " AS camp" : side + " AS team";
+    // The bucket comes first in every branch, union branches included: a UNION takes its column order from the first
+    // branch, so one inconsistent branch would reorder the family's rows and break ORDER BY.
+    var extra = part ? ", " + part.kind + " AS kind" : "";
+    var group = neutral ? bucket + ", " + gridSql(DEMO_CAMP_CELL, 0) : bucket + ", " + side;
+    return "SELECT " + bucket + " AS b, " + select + extra + ", count(*) AS n, "
+      + positionSql(0) + " AS x, " + positionSql(1) + " AS y FROM " + (part ? part.table : family.table)
+      + " GROUP BY " + group;
   }
+  // A count-only family: [b, ...groups, n], and no x or y column at all — the payload has no coordinate to misplace.
+  // DamageEvent.origin is not in the map frame; neither is BossKilledEvent.entity_position.
   function eventSql(family) {
     var bucket = bucketSql(family.s);
-    var group = "CAST(coalesce(\"" + family.event + "\", 0) AS BIGINT)";
-    return "SELECT " + bucket + " AS b, " + group + " AS team, count(*) AS n FROM " + family.table
-      + " GROUP BY " + bucket + ", " + group + " ORDER BY 1, 2";
+    var side = teamSql(family.event);
+    var kinds = family.kinds || null;
+    var kindColumn = kinds ? ", " + mappedSql(kinds.column, kinds.map) + " AS dtype" : "";
+    var kindGroup = kinds ? ", " + mappedSql(kinds.column, kinds.map) : "";
+    var kindFilter = kinds ? " AND " + kindFilterSql(kinds.column, kinds.map) : "";
+    // `side < 2` is the same expression that decides what a side is: a row whose team is neither side (0 or 1) has no
+    // side to be counted under, so it is dropped here rather than given one. This is the one family pair whose payload
+    // domain is 0|1 only, and the filter is what keeps it exact.
+    return "SELECT " + bucket + " AS b, " + side + " AS team" + kindColumn + ", count(*) AS n FROM " + family.table
+      + " WHERE " + side + " < 2" + kindFilter
+      + " GROUP BY " + bucket + ", " + side + kindGroup
+      + " ORDER BY " + orderList(family);
+  }
+  // One ORDER BY term per column the family groups by, plus the bucket: a family with two group columns and one with
+  // three would otherwise both end at "1, 2", the artifact's tail would be in hash order, and two runs of the same
+  // match would not be comparable files.
+  function orderList(family) {
+    var terms = [];
+    for (var i = 1; i <= family.groups.length + 1; i++) terms.push(i);
+    return terms.join(", ");
   }
   // The query for one family, as a string the API can plan. Objectives are four tables with the selfsame columns, so
   // they are one query rather than four: same parse, one artifact, one family in the payload.
   function querySql(family) {
     if (family.event) return eventSql(family);
-    if (!family.parts) return entitySql(family, null) + " ORDER BY 1, 2";
+    if (!family.parts) return entitySql(family, null) + " ORDER BY " + orderList(family);
     var branches = [];
     for (var p = 0; p < family.parts.length; p++) branches.push(entitySql(family, family.parts[p]));
-    return "SELECT * FROM (" + branches.join(" UNION ALL ") + ") t ORDER BY 1, 2, 3";
+    return "SELECT * FROM (" + branches.join(" UNION ALL ") + ") t ORDER BY " + orderList(family);
   }
   function demoQueries(families) {
     var list = families || DEMO_FAMILIES;
@@ -671,27 +808,83 @@ are never sent anywhere.</p>
     }
     return out.slice(0, meta[5]);
   }
-  // An artifact -> the rows the payload carries: [bucket, group, count, x, y] with x/y already in the map frame, and
-  // [bucket, group, count] for a family the SQL gave no position to. Whether a row carries a position is read off the
-  // artifact's own columns, so a family cannot be described one way and decoded the other.
+  // An artifact -> the payload's rows: [bucket, ...the family's group columns, count], with x and y appended when the
+  // family declares a position. The arity comes from the family (the same descriptor the SQL is built from, so the two
+  // cannot disagree) and the artifact is then checked against it: a family that declares coordinates and whose artifact
+  // has none is a schema drift, and it fails the family rather than shipping count-only rows the view would read as a
+  // 5-wide row. damage and kills declare none and are given none even if a future query selected some: a coordinate that
+  // must not exist is never read, not dropped at the last layer.
+  //
+  // STRUCTURE is checked and values are not: arity, numeric-ness and the bucket are this page's own business (a row that
+  // fails that is a family that fails, never a row that is quietly dropped), while which number means which team is the
+  // SQL's (teamSql above). Re-checking the team domain here would be the page disagreeing with itself instead of with
+  // the server, and it would still miss the case that matters — a patch renumbering the sides, which teamSql already
+  // folds into "neutral/unknown".
   function familyRows(family, decoded) {
     if (decoded.length > DEMO_MAX_ROWS) throw new Error(family.id + " has " + decoded.length + " rows");
-    var placed = decoded.length ? decoded[0].x !== undefined && decoded[0].y !== undefined : false;
+    var groups = family.groups || [];
+    var coords = family.coords === true;
     var rows = [];
     for (var i = 0; i < decoded.length; i++) {
       var row = decoded[i];
-      var bucket = +row.b;
-      if (!isFinite(bucket) || bucket < 0) throw new Error(family.id + ": bad bucket");
-      var group = row.fam !== undefined ? row.fam : +row.team;
-      var entry = [bucket, group, +row.n || 0];
-      if (placed) {
-        if (!isFinite(+row.x) || !isFinite(+row.y)) throw new Error(family.id + ": bad position");
-        entry.push(round(+row.x, 1), round(+row.y, 1));
+      var bucket = row.b;
+      if (typeof bucket !== "number" || !isFinite(bucket) || bucket < 0 || Math.floor(bucket) !== bucket) {
+        throw new Error(family.id + ": bad bucket");
+      }
+      var entry = [bucket], unplaced = false;
+      for (var g = 0; g < groups.length; g++) {
+        var value = row[groups[g]];
+        // An ABSENT column is schema drift — the artifact is not this family's — and fails the family. A NULL is
+        // something else, and it is real: the recorded cell artifact carries 12 rows of untracked troopers with
+        // cx: null, cy: null, and reading them as 0 would put them on the world origin. A group value nobody wrote is a
+        // row nobody can place, which is exactly the rule the position below already follows.
+        if (value === undefined) throw new Error(family.id + ": no " + groups[g]);
+        if (value === null) { unplaced = true; break; }
+        if (typeof value !== "number" || !isFinite(value)) throw new Error(family.id + ": no " + groups[g]);
+        entry.push(value);
+      }
+      if (unplaced) continue;
+      if (typeof row.n !== "number" || !isFinite(row.n)) throw new Error(family.id + ": bad count");
+      entry.push(row.n);
+      if (coords) {
+        // An absent column is a schema drift — the artifact is not this family's — and it fails the family. A NULL is
+        // something else, and it is real: the recorded creeps artifact has 12 such rows, all of them the troopers with
+        // no team replicated and no cell/vec written, and their avg() is NULL. `+null` is 0 and 0 is the middle of the
+        // map, which is the same trap this repo already recorded for dead metadata samples. So the row is left out of
+        // the payload: a bucket whose position nobody knows is not a place, and the family's other rows are unaffected.
+        if (row.x === undefined || row.y === undefined) throw new Error(family.id + ": no position");
+        if (row.x === null || row.y === null) continue;
+        if (typeof row.x !== "number" || !isFinite(row.x) || typeof row.y !== "number" || !isFinite(row.y)) {
+          throw new Error(family.id + ": bad position");
+        }
+        entry.push(round(row.x, 1), round(row.y, 1));
       }
       rows.push(entry);
     }
     return rows;
   }
+  // ---------- the payload the view codes against ----------
+  //   { v: 2, mid, q: <stamp>, cell, off, radius: 10752, fam: [[name, bucketS, rows], ...] }
+  //
+  // `fam` is in query order and every row is a plain array of numbers. Per family, exactly:
+  //
+  //   creeps     [bucket, team(0|1|2), count, x, y]                     team 2 = neutral or unknown
+  //   creepsBoss [bucket, team(0|1|2), count, x, y]
+  //   neutrals   [bucket, camp(0), count, x, y]                         0 rows is a value, not a failure
+  //   objectives [bucket, team(0|1|2), kind(0 walker, 1 guardian, 2 shrine, 3 boss), count, x, y]   seven wide
+  //   players    [bucket, team(0|1), count, x, y]                       a team centroid, not a player
+  //   damage     [bucket, team(0|1), type(0 bullet, 1 spirit, 2 melee), count]   no coordinates
+  //   kills      [bucket, team(0|1), count]                             no coordinates
+  //
+  // x and y are avg(cell * 512 + vec) with the frame origin already applied server side, so they arrive in the ±radius
+  // square the map draws with (or just outside it: team 1's fountain sits past the square, so the view clips rather than
+  // assumes). A bucket the server computed no position for is not in the rows at all — 0,0 is the middle of the map, not
+  // a place — and damage and kills carry no coordinates at all. A family the job could not answer still appears here,
+  // with its own name and bucket and an empty rows array: the view draws "no data" for it and the other six still draw.
+  //
+  // `v`, `q`, `cell` and `off` are additive to the three fields the view needs, and each has a job: `v` is what the
+  // transport refuses a payload for not matching, `q` is the same stamp the cache key holds, and `cell`/`off` are the
+  // frame's own constants travelling with the coordinates they produced.
   function demoPayload(matchId, families) {
     var out = [];
     for (var i = 0; i < families.length; i++) out.push([families[i].id, families[i].s, families[i].rows || []]);
@@ -802,20 +995,24 @@ are never sent anywhere.</p>
       for (var i = 0; i < list.length; i++) list[i](reason, payload, wait, text);
     };
     var job = cached && cached.job;
-    if (job && job.id && (job.state === "queued" || job.state === "running")) poll(matchId, job, finish);
+    // A job remembered by an earlier ask carries the family ids it was submitted with, in artifact order: after a
+    // rejected plan dropped one, index 3 is no longer the fourth family of the full set.
+    var ids = (job && job.fams) || familyIds(DEMO_FAMILIES);
+    if (job && job.id && (job.state === "queued" || job.state === "running")) poll(matchId, job, finish, ids);
     else submit(matchId, finish, 0, DEMO_FAMILIES);
   }
   function submit(matchId, finish, attempt, families) {
+    var ids = familyIds(families);
     say("demo " + matchId + ": " + families.length + " queries");
     call("POST", API + "/v1/matches/demo/query", JSON.stringify(demoRequest(matchId, families)), function (reply) {
       if (reply.status === 200 || reply.status === 202) {
         var job = reply.body || {};
         if (!job.job_id) { finish("api-error", null, DEMO_WAIT_S, "no job id"); return; }
         var state = job.status === "running" ? "running" : "queued";
-        remember(matchId, { job: { id: String(job.job_id), state: state } });
+        remember(matchId, { job: { id: String(job.job_id), state: state, fams: ids } });
         // An identical submission is deduplicated, and can come back already finished: then there is nothing to wait
         // for, and the status poll is what carries the artifact urls.
-        if (job.status === "done" || job.status === "failed") { poll(matchId, { id: String(job.job_id), state: state }, finish); return; }
+        if (job.status === "done" || job.status === "failed") { poll(matchId, { id: String(job.job_id), state: state }, finish, ids); return; }
         finish(state, null, DEMO_WAIT_S, "");
         return;
       }
@@ -836,8 +1033,9 @@ are never sent anywhere.</p>
       finish("api-error", null, DEMO_WAIT_S, "http " + reply.status);
     });
   }
-  function poll(matchId, job, finish) {
+  function poll(matchId, job, finish, ids) {
     say("demo " + matchId + ": " + job.state);
+    var wanted = ids || familyIds(DEMO_FAMILIES);
     call("GET", API + "/v1/matches/demo/query/" + encodeURIComponent(job.id), null, function (reply) {
       if (reply.status !== 200) {
         // A 404 here is "job not found or expired", which is not a match without a demo: the row is dropped so the next
@@ -850,7 +1048,7 @@ are never sent anywhere.</p>
       }
       var status = reply.body && reply.body.status;
       if (status === "queued" || status === "running") {
-        remember(matchId, { job: { id: job.id, state: status } });
+        remember(matchId, { job: { id: job.id, state: status, fams: wanted } });
         finish(status, null, waitFor(0, reply.body, 0), "");
         return;
       }
@@ -861,11 +1059,14 @@ are never sent anywhere.</p>
       }
       var urls = (reply.body.result_urls && reply.body.result_urls.length) ? reply.body.result_urls
         : (reply.body.result_url ? [reply.body.result_url] : []);
-      collect(matchId, urls, finish);
+      collect(matchId, urls, wanted, finish);
     });
   }
-  // Every artifact at once: they are small, and the client is waiting on this one request.
-  function collect(matchId, urls, finish) {
+  // Every artifact at once: they are small, and the client is waiting on this one request. `ids` is the family list the
+  // job was submitted with, in the order the artifacts come back: after a rejected plan dropped one, artifact 3 is not
+  // DEMO_FAMILIES[3] any more, and a family decoded with another family's grammar is a bucket width and a row shape
+  // that quietly belong to someone else.
+  function collect(matchId, urls, ids, finish) {
     if (!urls.length) { finish("api-error", null, DEMO_WAIT_S, "no result urls"); return; }
     var families = [];
     var left = urls.length;
@@ -884,11 +1085,14 @@ are never sent anywhere.</p>
     };
     var take = function (index) {
       return function (error, bytes) {
-        var family = { id: "query " + index, s: 0, rows: [] };
-        var known = DEMO_FAMILIES[index];
-        if (known) family = { id: known.id, s: known.s, rows: [] };
+        // A family this page no longer knows (an id from an older submission) has no grammar to read its rows with, so
+        // it fails as a family rather than guessing one.
+        var known = familyById(ids[index]);
+        var family = known ? { id: known.id, s: known.s, groups: known.groups, rows: [] }
+          : { id: String(ids[index] || "query " + index), s: 0, groups: [], rows: [] };
+        if (!error && !known) error = "unknown family";
         if (!error) {
-          try { family.rows = familyRows(known || { id: family.id, s: family.s }, parquetRows(bytes)); }
+          try { family.rows = familyRows(known, parquetRows(bytes)); }
           catch (broken) { error = broken.message; }
         }
         if (error) { failed++; trouble = trouble || error; }
