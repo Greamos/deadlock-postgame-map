@@ -26,10 +26,25 @@
 
   n is the piece count, z the total payload length, d this piece. The client asks for 0, learns n from it, and asks for
   the rest. The match document is fetched once per page load and memoised: a fragment change does not reload the page.
+
+  The demo route is a second, additive op on the same channel. It answers the same way -- one chunk per request, same
+  base64 pieces, same n/z -- but its payload is the bucketed output of SQL run against the match's demo file, which is
+  what the metadata document cannot carry: creeps, neutrals and objectives, and positions thinned by the server rather
+  than streamed. `dm` never blocks on the job it needs: a submission answers `queued` at once, and the client asks
+  again after `w` seconds.
+
+    request   #{"i":"<id>","o":"dm","m":<match>,"c":<n>}    -> {"i","o":"dm","ok":true,"c","n","z","d":"<slice>"}
+    not ready                                               -> {"i","o":"dm","ok":false,"e":"queued|running","w":<s>}
+    no payload ever                                         -> {"i","o":"dm","ok":false,"e":"rate-limited|no-demo|api-error","w","x"}
+
+  `e` is the reason the client shows, and there is always one: an empty answer would leave the view with a black map
+  and nothing to say about it. docs/features/postgame_map_feed.md carries the query set, its cost and the frame.
 -->
 <h1>QOLLOCK post-game map feed</h1>
 <p>This page answers <code>document.title</code> for the QOLLOCK mod. It fetches public match data from
-<code>api.deadlock-api.com</code> and stores nothing.</p>
+<code>api.deadlock-api.com</code> and stores nothing about the viewer. A match's demo-route rows are kept in this
+page's own <code>localStorage</code> (<code>pgmap2-&lt;matchId&gt;</code>) so a second open costs no demo job; they
+are never sent anywhere.</p>
 <p id="state">idle</p>
 <script>
 (function () {
@@ -364,6 +379,519 @@
     return parts.length ? parts : [""];
   }
 
+  // ---------- the demo route: one job, seven bucketed queries ----------
+  // The metadata path above answers for players, at 5 s keyframes. The demo route answers for what it cannot: creeps,
+  // neutrals and objectives, each thinned into a tick bucket by the server, so one match costs a few hundred rows
+  // instead of the millions a demo file holds.
+  //
+  // Measured on match 153203228, 2026-12-13: format=parquet, 7 queries in one job, 2-3 rate-limit units, 10-40 s wall
+  // clock depending on the queue, artifacts 0.6-6.2 KB, 411 rows in total, an 8,756-character payload (4 titles). Parquet and not ndjson because the ndjson artifact is zstd-
+  // compressed and served with no Content-Encoding, so a browser would hand back a frame this page cannot inflate;
+  // the Parquet artifact is served as-is and the decoder below is the minimum that reads what parquet-rs writes for
+  // these queries (flat schema, dictionary pages, RLE_DICTIONARY indices, UNCOMPRESSED or SNAPPY, data page v1).
+  var DEMO_STAMP = "dm1";        // bump with the query set, the frame constants or the payload shape: it is the cache key's schema
+  var DEMO_FORMAT = "parquet";
+  var CELL = 512;                // measured: 512 * m_cellX + m_vecX is a map coordinate, not the raw float
+  var DEMO_ORIGIN = [-33843.394, -31692.812]; // measured: the translation from that grid into /v1/assets/map's frame
+  var DEMO_RADIUS = 10752;       // /v1/assets/map radius: left = 0.5 + x/21504, top = 0.5 - y/21504
+  var DEMO_MAX_ARTIFACT = 2 * 1024 * 1024;  // a runaway artifact is refused, not decoded into the panel
+  var DEMO_MAX_ROWS = 4000;      // per family: a query that forgot its GROUP BY fails here instead of in the title
+  var DEMO_TTL_MS = 30 * 24 * 3600 * 1000;  // rows are cached: a second open of the match costs no job
+  var DEMO_MISS_TTL_MS = 3600 * 1000;       // a match with no demo is not asked about again for an hour
+  var DEMO_WAIT_S = 20;          // what the client should wait before asking again while queued/running
+  var DEMO_MAX_WAIT_S = 600;
+  var DEMO_RESUBMITS = 2;        // a rejected plan names its query; drop that family and try again, at most twice
+
+  // One query per family, `s` seconds per bucket, so the SQL and the client agree on floor(tick / 64 / s).
+  // `est` is the row count measured on the match above: what the payload budget is sized against.
+  var DEMO_FAMILIES = [
+    { id: "creeps", s: 30, table: "CNPC_Trooper", est: 43 },
+    { id: "creepsBoss", s: 30, table: "CNPC_TrooperBoss", est: 22 },
+    { id: "neutrals", s: 60, table: "CNPC_TrooperNeutral", est: 0 },
+    { id: "objectives", s: 60, est: 32, parts: [["tier2", "CNPC_Boss_Tier2"], ["tier3", "CNPC_Boss_Tier3"], ["barrack", "CNPC_BarrackBoss"], ["mid", "CNPC_MidBoss"]] },
+    { id: "players", s: 5, table: "CCitadelPlayerPawn", est: 184 },
+    { id: "damage", s: 15, table: "DamageEvent", event: "citadel_type", est: 118 },
+    { id: "kills", s: 15, table: "HeroKilledEvent", event: "victim_team_number", est: 12 }
+  ];
+
+  // The one place the tick bucket is defined. Integer division in the SQL truncates and these ticks are never
+  // negative, so truncate and floor are the same number: the offline test checks the two agree on the fixtures.
+  function bucketSeconds(tick, seconds) {
+    return Math.floor(tick / 64 / seconds);
+  }
+  // The group column is always a BIGINT. m_iTeamNum is a UInt64 and the 0 stands in for a null, so the two together
+  // widen to DECIMAL - which Parquet writes as a fixed-length byte array, a type this page's decoder refuses on purpose.
+  var TEAM = "CAST(coalesce(\"m_iTeamNum\", 0) AS BIGINT)";
+  function signed(value) {
+    return (value < 0 ? " - " : " + ") + Math.abs(value);
+  }
+  function bucketSql(seconds) {
+    return "floor(tick / 64 / " + seconds + ")";
+  }
+  // Positions go through cell * CELL + vec before they are averaged: averaging the cell and the sub-cell offset
+  // separately would be wrong for any bucket an entity crossed a cell boundary in. The origin is applied here, in
+  // the one place the frame is defined, so what travels is already the coordinate /v1/assets/map draws with.
+  function positionSql(axis) {
+    var column = axis === 0 ? "CBodyComponent__m_cellX" : "CBodyComponent__m_cellY";
+    var vec = axis === 0 ? "CBodyComponent__m_vecX" : "CBodyComponent__m_vecY";
+    return "avg(\"" + column + "\" * " + CELL + " + \"" + vec + "\")" + signed(DEMO_ORIGIN[axis]);
+  }
+  function entitySql(family, part) {
+    var bucket = bucketSql(family.s);
+    // The bucket comes first in every family, union branches included: a UNION takes its column order from the first
+    // branch, so one inconsistent branch would reorder the families' rows and break `ORDER BY 1`.
+    var label = part ? ", '" + part[0] + "' AS fam" : "";
+    // A group number is always a number: m_iTeamNum is NULL until the server replicates a team (and for anything that
+    // never gets one), and a null in the payload would be a value the client has to guess at.
+    return "SELECT " + bucket + " AS b" + label + ", " + TEAM + " AS team, count(*) AS n, "
+      + positionSql(0) + " AS x, " + positionSql(1) + " AS y FROM " + (part ? part[1] : family.table)
+      + " GROUP BY " + bucket + ", " + TEAM;
+  }
+  function eventSql(family) {
+    var bucket = bucketSql(family.s);
+    var group = "CAST(coalesce(\"" + family.event + "\", 0) AS BIGINT)";
+    return "SELECT " + bucket + " AS b, " + group + " AS team, count(*) AS n FROM " + family.table
+      + " GROUP BY " + bucket + ", " + group + " ORDER BY 1, 2";
+  }
+  // The query for one family, as a string the API can plan. Objectives are four tables with the selfsame columns, so
+  // they are one query rather than four: same parse, one artifact, one family in the payload.
+  function querySql(family) {
+    if (family.event) return eventSql(family);
+    if (!family.parts) return entitySql(family, null) + " ORDER BY 1, 2";
+    var branches = [];
+    for (var p = 0; p < family.parts.length; p++) branches.push(entitySql(family, family.parts[p]));
+    return "SELECT * FROM (" + branches.join(" UNION ALL ") + ") t ORDER BY 1, 2, 3";
+  }
+  function demoQueries(families) {
+    var list = families || DEMO_FAMILIES;
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      out.push({ id: list[i].id, s: list[i].s, est: list[i].est, sql: querySql(list[i]) });
+    }
+    return out;
+  }
+  function demoRequest(matchId, families) {
+    var queries = demoQueries(families);
+    var sql = [];
+    for (var i = 0; i < queries.length; i++) sql.push(queries[i].sql);
+    return { match_id: +matchId, format: DEMO_FORMAT, queries: sql };
+  }
+
+  // ---------- parquet, the minimum this route needs ----------
+  // Thrift compact protocol, as Parquet's footer and page headers are written with it.
+  function thrift(bytes, start) {
+    var at = start || 0;
+    function varint() {
+      var x = 0, scale = 1, c;
+      do { c = bytes[at++]; x += (c & 127) * scale; scale *= 128; } while (c & 128);
+      return x;
+    }
+    function zigzag() { var u = varint(); return (u % 2) ? -(u + 1) / 2 : u / 2; }
+    function value(type) {
+      switch (type) {
+        case 1: return true;
+        case 2: return false;
+        case 3: return bytes[at++];
+        case 4: case 5: case 6: return zigzag();
+        case 7: { var d = new DataView(bytes.buffer, bytes.byteOffset + at); var v = d.getFloat64(0, true); at += 8; return v; }
+        case 8: { var n = varint(); var b = bytes.subarray(at, at + n); at += n; return b; }
+        case 9: case 10: {
+          var h = bytes[at++], count = h >> 4, et = h & 15, list = [];
+          if (count === 15) count = varint();
+          for (var i = 0; i < count; i++) list.push(value(et));
+          return list;
+        }
+        case 11: { // map: not written by parquet-rs for these files, but cheap to survive
+          var size = varint(), map = {};
+          if (!size) return map;
+          var kv = bytes[at++], kt = kv >> 4, vt = kv & 15;
+          for (var m = 0; m < size; m++) { var key = value(kt); map[key] = value(vt); }
+          return map;
+        }
+        case 12: return struct();
+        default: throw new Error("thrift " + type);
+      }
+    }
+    function struct() {
+      var out = {}, last = 0;
+      for (;;) {
+        var h = bytes[at++];
+        if (h === 0) return out;
+        var delta = h >> 4, type = h & 15;
+        var id = delta === 0 ? zigzag() : last + delta;
+        last = id;
+        out[id] = value(type);
+      }
+    }
+    return { struct: struct, pos: function () { return at; } };
+  }
+  // RLE / bit-packed hybrid: definition levels and dictionary indices, both written this way.
+  function hybrid(bytes, width, count) {
+    var out = [], at = 0, nbytes = Math.ceil(width / 8);
+    while (out.length < count && at < bytes.length) {
+      var header = 0, scale = 1, c;
+      do { c = bytes[at++]; header += (c & 127) * scale; scale *= 128; } while (c & 128);
+      if (header & 1) {
+        var groups = header >> 1, start = at;
+        for (var i = 0; i < groups * 8; i++) {
+          var v = 0;
+          for (var k = 0; k < width; k++) {
+            var bit = i * width + k;
+            v |= ((bytes[start + (bit >> 3)] >> (bit & 7)) & 1) << k;
+          }
+          out.push(v);
+        }
+        at = start + groups * width;
+      } else {
+        var run = header >> 1, rv = 0;
+        for (var r = 0; r < nbytes; r++) rv |= bytes[at + r] << (8 * r);
+        at += nbytes;
+        for (var q = 0; q < run; q++) out.push(rv);
+      }
+    }
+    return out.slice(0, count);
+  }
+  function snappy(bytes) {
+    var at = 0, len = 0, scale = 1, c;
+    do { c = bytes[at++]; len += (c & 127) * scale; scale *= 128; } while (c & 128);
+    var out = new Uint8Array(len), o = 0;
+    while (at < bytes.length) {
+      var tag = bytes[at++], kind = tag & 3, n, off, i;
+      if (kind === 0) {
+        n = tag >> 2;
+        if (n >= 60) { var nb = n - 59; n = 0; for (i = 0; i < nb; i++) n |= bytes[at + i] << (8 * i); at += nb; }
+        n += 1;
+        out.set(bytes.subarray(at, at + n), o); at += n; o += n;
+      } else {
+        if (kind === 1) { n = 4 + ((tag >> 2) & 7); off = ((tag >> 5) << 8) | bytes[at++]; }
+        else if (kind === 2) { n = (tag >> 2) + 1; off = bytes[at] | (bytes[at + 1] << 8); at += 2; }
+        else { n = (tag >> 2) + 1; off = bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24); at += 4; }
+        for (i = 0; i < n; i++) out[o + i] = out[o - off + i];
+        o += n;
+      }
+    }
+    return out;
+  }
+  function plain(bytes, type, count) {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var out = [], at = 0;
+    for (var i = 0; i < count; i++) {
+      if (type === 5) { out.push(view.getFloat64(at, true)); at += 8; }
+      else if (type === 4) { out.push(view.getFloat32(at, true)); at += 4; }
+      else if (type === 1) { out.push(view.getInt32(at, true)); at += 4; }
+      else if (type === 2) { // int64 as two halves: no BigInt in a Panorama CEF build we control, and these are counts
+        var lo = view.getUint32(at, true), hi = view.getInt32(at + 4, true);
+        out.push(hi * 4294967296 + lo); at += 8;
+      } else if (type === 6) { // a family label, in the pages the writer did not dictionary-encode
+        var len = view.getUint32(at, true);
+        out.push(utf8(bytes.subarray(at + 4, at + 4 + len)));
+        at += 4 + len;
+      } else throw new Error("plain " + type);
+    }
+    return out;
+  }
+  function utf8(bytes) {
+    var text = "";
+    for (var i = 0; i < bytes.length; i++) {
+      var b = bytes[i];
+      if (b < 0x80) text += String.fromCharCode(b);
+      else if (b > 0xbf) {
+        var n = b < 0xe0 ? 1 : b < 0xf0 ? 2 : 3;
+        var cp = b & (0x3f >> n);
+        while (n-- && i + 1 < bytes.length) cp = (cp << 6) | (bytes[++i] & 0x3f);
+        text += String.fromCharCode(cp);
+      }
+    }
+    return text;
+  }
+  // One flat parquet file -> [{column: value}]. Anything this does not understand throws: a half-decoded artifact
+  // must not become a plausible-looking map.
+  function parquetRows(bytes) {
+    if (bytes.length < 12 || bytes[0] !== 0x50 || bytes[1] !== 0x41 || bytes[2] !== 0x52 || bytes[3] !== 0x31) throw new Error("not parquet");
+    var tail = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 8);
+    var meta = thrift(bytes, bytes.length - 8 - tail.getUint32(0, true)).struct();
+    var leaves = [];
+    for (var s = 1; s < meta[2].length; s++) {
+      var element = meta[2][s];
+      leaves.push({ name: byteString(element[4]), type: element[1], optional: element[3] === 1 });
+    }
+    var rows = [];
+    for (var g = 0; g < meta[4].length; g++) {
+      var group = meta[4][g], columns = [];
+      for (var c = 0; c < group[1].length; c++) columns.push(readColumn(bytes, group[1][c][3], leaves[c]));
+      for (var r = 0; r < group[3]; r++) {
+        var row = {};
+        for (var k = 0; k < leaves.length; k++) row[leaves[k].name] = columns[k][r];
+        rows.push(row);
+      }
+    }
+    return rows;
+  }
+  function byteString(raw) {
+    if (!raw) return "";
+    var text = "";
+    for (var i = 0; i < raw.length; i++) text += String.fromCharCode(raw[i]);
+    return text;
+  }
+  function readColumn(bytes, meta, leaf) {
+    var out = [], dict = null, maxDef = leaf.optional ? 1 : 0;
+    var at = meta[11] !== undefined ? meta[11] : meta[9];
+    var codec = meta[4];
+    for (var guard = 0; out.length < meta[5] && guard < 1024; guard++) {
+      var head = thrift(bytes, at), page = head.struct(), body = head.pos();
+      var payload = bytes.subarray(body, body + page[3]);
+      at = body + page[3];
+      if (codec === 1) payload = snappy(payload);
+      else if (codec !== 0) throw new Error("codec " + codec);
+      if (page[1] === 2) { dict = plain(payload, meta[1], page[7][1]); continue; }
+      if (page[1] !== 0) throw new Error("page " + page[1]);
+      var header = page[5], at2 = 0, defs = null;
+      if (maxDef > 0) {
+        var len = payload[0] | (payload[1] << 8) | (payload[2] << 16) | (payload[3] << 24);
+        at2 = 4 + len;
+        defs = hybrid(payload.subarray(4, at2), 1, header[1]);
+      }
+      var values;
+      if (header[2] === 0) values = plain(payload.subarray(at2), meta[1], header[1]);
+      else if (header[2] === 8 || header[2] === 2) {
+        if (!dict) throw new Error("no dictionary");
+        var idx = hybrid(payload.subarray(at2 + 1), payload[at2], header[1]);
+        values = [];
+        for (var v = 0; v < header[1]; v++) values.push(dict[idx[v]]);
+      } else throw new Error("encoding " + header[2]);
+      var next = 0;
+      for (var n = 0; n < header[1]; n++) out.push(!defs || defs[n] === maxDef ? values[next++] : null);
+    }
+    return out.slice(0, meta[5]);
+  }
+  // An artifact -> the rows the payload carries: [bucket, group, count, x, y] with x/y already in the map frame, and
+  // [bucket, group, count] for a family the SQL gave no position to. Whether a row carries a position is read off the
+  // artifact's own columns, so a family cannot be described one way and decoded the other.
+  function familyRows(family, decoded) {
+    if (decoded.length > DEMO_MAX_ROWS) throw new Error(family.id + " has " + decoded.length + " rows");
+    var placed = decoded.length ? decoded[0].x !== undefined && decoded[0].y !== undefined : false;
+    var rows = [];
+    for (var i = 0; i < decoded.length; i++) {
+      var row = decoded[i];
+      var bucket = +row.b;
+      if (!isFinite(bucket) || bucket < 0) throw new Error(family.id + ": bad bucket");
+      var group = row.fam !== undefined ? row.fam : +row.team;
+      var entry = [bucket, group, +row.n || 0];
+      if (placed) {
+        if (!isFinite(+row.x) || !isFinite(+row.y)) throw new Error(family.id + ": bad position");
+        entry.push(round(+row.x, 1), round(+row.y, 1));
+      }
+      rows.push(entry);
+    }
+    return rows;
+  }
+  function demoPayload(matchId, families) {
+    var out = [];
+    for (var i = 0; i < families.length; i++) out.push([families[i].id, families[i].s, families[i].rows || []]);
+    return { v: 2, mid: +matchId, q: DEMO_STAMP, cell: CELL, off: DEMO_ORIGIN, radius: DEMO_RADIUS, fam: out };
+  }
+
+  // ---------- cache, one document per match ----------
+  // `payload` when the rows are known, `job` while they are not. The stamp is the schema: a page that changes its
+  // query set must not read rows built by the old one.
+  function store() {
+    try { return typeof localStorage === "undefined" ? null : localStorage; } catch (blocked) { return null; }
+  }
+  function cacheKey(matchId) { return "pgmap2-" + matchId; }
+  function readCache(matchId) {
+    var saved = store();
+    if (!saved) return null;
+    try {
+      var doc = JSON.parse(saved.getItem(cacheKey(matchId)) || "null");
+      if (!doc || doc.v !== DEMO_STAMP || !isFinite(+doc.at)) return null;
+      var ttl = doc.payload ? DEMO_TTL_MS : DEMO_MISS_TTL_MS;
+      if (Date.now() - +doc.at > ttl) return null;
+      return doc;
+    } catch (broken) { return null; }
+  }
+  function remember(matchId, doc, kind) {
+    var saved = store();
+    if (!saved) return;
+    doc.v = DEMO_STAMP;
+    doc.at = Date.now();
+    try { saved.setItem(cacheKey(matchId), JSON.stringify(doc)); } catch (quota) { /* no cache, still answered */ }
+  }
+  function forget(matchId) {
+    var saved = store();
+    if (!saved) return;
+    try { saved.removeItem(cacheKey(matchId)); } catch (broken) { /* nothing to do */ }
+  }
+
+  // ---------- the job ----------
+  var REASONS = ["queued", "running", "rate-limited", "no-demo", "api-error"];
+  function reasonFor(status, body) {
+    if (status === 404) return "no-demo";
+    if (status === 429) return "rate-limited";
+    return "api-error";
+  }
+  function waitFor(status, body, told) {
+    var seconds = parseInt(told, 10);
+    if (!(seconds > 0) && body) {
+      if (isFinite(+body.next_request_in)) seconds = +body.next_request_in;
+      else if (body.quota && isFinite(+body.quota.period)) seconds = +body.quota.period;
+      else if (isFinite(+body.retry_after)) seconds = +body.retry_after;
+    }
+    if (!(seconds > 0)) seconds = DEMO_WAIT_S;
+    return Math.min(Math.max(1, Math.round(seconds)), DEMO_MAX_WAIT_S);
+  }
+  // One call, no retrying: a demo request reports its state, it does not sit on it. The metadata path keeps its own
+  // `get` above, retry included, because it has a payload to answer with either way.
+  function call(method, url, body, done) {
+    var xhr = null;
+    try {
+      xhr = new XMLHttpRequest();
+      xhr.open(method, url);
+      xhr.timeout = TIMEOUT_MS;
+      if (method === "POST") xhr.setRequestHeader("Content-Type", "application/json");
+    } catch (error) { done({ status: 0, text: "no request" }); return; }
+    xhr.onload = function () {
+      var parsed = null;
+      try { parsed = JSON.parse(xhr.responseText); } catch (notJson) { parsed = null; }
+      done({ status: xhr.status, text: xhr.responseText || "", body: parsed,
+        retry: xhr.getResponseHeader("Retry-After") });
+    };
+    xhr.onerror = function () { done({ status: 0, text: "network" }); };
+    xhr.ontimeout = function () { done({ status: 0, text: "timeout" }); };
+    try { xhr.send(body ? body : null); } catch (error) { done({ status: 0, text: "no request" }); }
+  }
+  function binary(url, done) {
+    var xhr = null;
+    try {
+      xhr = new XMLHttpRequest();
+      xhr.open("GET", url);
+      xhr.responseType = "arraybuffer";
+      xhr.timeout = TIMEOUT_MS;
+    } catch (error) { done("no request", null); return; }
+    xhr.onload = function () {
+      if (xhr.status !== 200) { done("artifact " + xhr.status, null); return; }
+      var bytes = null;
+      try { bytes = new Uint8Array(xhr.response); } catch (noBody) { done("no body", null); return; }
+      if (bytes.length > DEMO_MAX_ARTIFACT) { done("artifact too big", null); return; }
+      done("", bytes);
+    };
+    xhr.onerror = function () { done("network", null); };
+    xhr.ontimeout = function () { done("timeout", null); };
+    try { xhr.send(); } catch (error) { done("no request", null); }
+  }
+  function detail(text) { return String(text || "").slice(0, 24); }
+
+  // One match, one job, coalesced: two chunk requests while it runs cost one poll, not two submissions.
+  var demoJobs = {};
+  function loadDemo(matchId, done) {
+    var cached = readCache(matchId);
+    if (cached && cached.payload) { done("", cached.payload, 0); return; }
+    if (cached && cached.job && cached.job.state === "no-demo") { done("no-demo", null, 0, "cached"); return; }
+    var waiters = demoJobs[matchId];
+    if (waiters) { waiters.push(done); return; }
+    demoJobs[matchId] = [done];
+    var finish = function (reason, payload, wait, text) {
+      var list = demoJobs[matchId] || [];
+      delete demoJobs[matchId];
+      for (var i = 0; i < list.length; i++) list[i](reason, payload, wait, text);
+    };
+    var job = cached && cached.job;
+    if (job && job.id && (job.state === "queued" || job.state === "running")) poll(matchId, job, finish);
+    else submit(matchId, finish, 0, DEMO_FAMILIES);
+  }
+  function submit(matchId, finish, attempt, families) {
+    say("demo " + matchId + ": " + families.length + " queries");
+    call("POST", API + "/v1/matches/demo/query", JSON.stringify(demoRequest(matchId, families)), function (reply) {
+      if (reply.status === 200 || reply.status === 202) {
+        var job = reply.body || {};
+        if (!job.job_id) { finish("api-error", null, DEMO_WAIT_S, "no job id"); return; }
+        var state = job.status === "running" ? "running" : "queued";
+        remember(matchId, { job: { id: String(job.job_id), state: state } });
+        // An identical submission is deduplicated, and can come back already finished: then there is nothing to wait
+        // for, and the status poll is what carries the artifact urls.
+        if (job.status === "done" || job.status === "failed") { poll(matchId, { id: String(job.job_id), state: state }, finish); return; }
+        finish(state, null, DEMO_WAIT_S, "");
+        return;
+      }
+      var reason = reasonFor(reply.status, reply.body);
+      if (reason === "no-demo") { remember(matchId, { job: { state: "no-demo" } }); finish(reason, null, 0, "no demo"); return; }
+      if (reason === "rate-limited") { finish(reason, null, waitFor(reply.status, reply.body, reply.retry), "429"); return; }
+      // A plan the demo's own schema rejected names the query that did not fit. Dropping that one family and asking
+      // again costs one submission, and keeps the rest of the map instead of losing it to one absent table.
+      var named = /Query (\d+) of (\d+)/.exec(reply.text || "");
+      if (reply.status === 400 && named && attempt < DEMO_RESUBMITS && families.length > 1) {
+        var dropped = families[+named[1] - 1];
+        var rest = [];
+        for (var f = 0; f < families.length; f++) if (families[f] !== dropped) rest.push(families[f]);
+        say("demo " + matchId + ": dropping " + (dropped ? dropped.id : "query " + named[1]));
+        submit(matchId, finish, attempt + 1, rest);
+        return;
+      }
+      finish("api-error", null, DEMO_WAIT_S, "http " + reply.status);
+    });
+  }
+  function poll(matchId, job, finish) {
+    say("demo " + matchId + ": " + job.state);
+    call("GET", API + "/v1/matches/demo/query/" + encodeURIComponent(job.id), null, function (reply) {
+      if (reply.status !== 200) {
+        // A 404 here is "job not found or expired", which is not a match without a demo: the row is dropped so the next
+        // ask submits a fresh job instead of polling a dead id for ever.
+        if (reply.status === 404) forget(matchId);
+        finish(reply.status === 429 ? "rate-limited" : "api-error", null,
+          reply.status === 429 ? waitFor(reply.status, reply.body, reply.retry) : DEMO_WAIT_S,
+          reply.status === 404 ? "job gone" : "http " + reply.status);
+        return;
+      }
+      var status = reply.body && reply.body.status;
+      if (status === "queued" || status === "running") {
+        remember(matchId, { job: { id: job.id, state: status } });
+        finish(status, null, waitFor(0, reply.body, 0), "");
+        return;
+      }
+      if (status !== "done") {
+        forget(matchId);
+        finish("api-error", null, DEMO_WAIT_S, status === "failed" ? detail(reply.body.error || "failed") : "no status");
+        return;
+      }
+      var urls = (reply.body.result_urls && reply.body.result_urls.length) ? reply.body.result_urls
+        : (reply.body.result_url ? [reply.body.result_url] : []);
+      collect(matchId, urls, finish);
+    });
+  }
+  // Every artifact at once: they are small, and the client is waiting on this one request.
+  function collect(matchId, urls, finish) {
+    if (!urls.length) { finish("api-error", null, DEMO_WAIT_S, "no result urls"); return; }
+    var families = [];
+    var left = urls.length;
+    var failed = 0;
+    var trouble = "";
+    var settle = function () {
+      left--;
+      if (left > 0) return;
+      var rows = 0;
+      for (var i = 0; i < families.length; i++) rows += families[i].rows.length;
+      if (failed && !rows) { finish("api-error", null, DEMO_WAIT_S, detail(trouble || "artifacts")); return; }
+      var payload = demoPayload(matchId, families);
+      remember(matchId, { payload: payload });
+      say("demo " + matchId + ": " + rows + " rows");
+      finish("", payload, 0, "");
+    };
+    var take = function (index) {
+      return function (error, bytes) {
+        var family = { id: "query " + index, s: 0, rows: [] };
+        var known = DEMO_FAMILIES[index];
+        if (known) family = { id: known.id, s: known.s, rows: [] };
+        if (!error) {
+          try { family.rows = familyRows(known || { id: family.id, s: family.s }, parquetRows(bytes)); }
+          catch (broken) { error = broken.message; }
+        }
+        if (error) { failed++; trouble = trouble || error; }
+        families[index] = family;
+        settle();
+      };
+    };
+    for (var u = 0; u < urls.length; u++) binary(urls[u], take(u));
+  }
+
   // ---------- the channel ----------
   function handle() {
     var request = null;
@@ -373,6 +901,7 @@
       reply({ i: request.i, o: "ready", ok: true, v: PROTO, h: location.href });
       return;
     }
+    if (request.o === "dm") { answerDemo(request); return; }
     if (request.o !== "md") return;
     var id = String(request.m);
     var index = +request.c;
@@ -389,9 +918,50 @@
     });
   }
 
+  // The demo op. Same chunking as `md` -- first request is c:0, it carries n, every reply repeats it -- and the same
+  // base64 pieces, so the client's unpack path is shared. What differs is that a missing payload is a *reason* with a
+  // wait, never an empty success.
+  function answerDemo(request) {
+    var id = String(request.m);
+    var index = +request.c;
+    if (!/^\d{1,12}$/.test(id) || !(index >= 0) || index > 4096) {
+      reply({ i: request.i, o: "dm", ok: false, e: "api-error", x: "invalid_request", w: 0 });
+      return;
+    }
+    say("demo " + id);
+    loadDemo(id, function (reason, payload, wait, text) {
+      if (reason) {
+        say("demo " + id + ": " + reason);
+        var answer = { i: request.i, o: "dm", ok: false, e: reason, w: wait || 0 };
+        if (text) answer.x = detail(text);
+        reply(answer);
+        return;
+      }
+      var parts = null;
+      try { parts = pack(payload); } catch (problem) { reply({ i: request.i, o: "dm", ok: false, e: "api-error", x: "encode", w: 0 }); return; }
+      if (!(index < parts.length)) { reply({ i: request.i, o: "dm", ok: false, e: "api-error", x: "no such chunk", w: 0 }); return; }
+      say("demo " + id + ", " + parts.length + " pieces");
+      reply({ i: request.i, o: "dm", ok: true, c: index, n: parts.length, z: packedLength, d: parts[index] });
+    });
+  }
+
   window.addEventListener("hashchange", handle);
   // The first load already carries a request in its fragment: answering it saves the client a blank-page retry.
   if (location.hash.length > 1) handle();
+
+  // The offline test drives the page through this object (tools/postgame_map_page/tests/): the query set, the tick
+  // bucket, the decoder and the cache are all worth checking without a network, and the client cannot read them out of
+  // the pak. Nothing in the page itself calls its own functions this way.
+  if (typeof window !== "undefined") {
+    window.PGMapPage = {
+      STAMP: DEMO_STAMP, REASONS: REASONS, FAMILIES: DEMO_FAMILIES, FORMAT: DEMO_FORMAT,
+      CELL: CELL, ORIGIN: DEMO_ORIGIN, RADIUS: DEMO_RADIUS, WAIT: DEMO_WAIT_S,
+      bucket: bucketSeconds, queries: demoQueries, request: demoRequest, sql: querySql,
+      key: cacheKey, readCache: readCache, remember: remember, forget: forget,
+      decode: parquetRows, rows: familyRows, payload: demoPayload,
+      reasonFor: reasonFor, waitFor: waitFor
+    };
+  }
 })();
 </script>
 </html>
