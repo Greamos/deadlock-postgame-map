@@ -187,7 +187,9 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .reason .code{font-family:var(--f-block);font-size:8.5px;letter-spacing:2px;text-transform:uppercase;color:var(--warn)}
 .reason h3{font-family:var(--f-block);font-size:12px;letter-spacing:1.8px;text-transform:uppercase;margin:10px 0 8px}
 .reason p{margin:0;font-size:12px;color:var(--ink44);line-height:1.65}
-.reason .retry{margin-top:14px;font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;
+.reason .actions{display:flex;gap:6px;justify-content:center;margin-top:14px}
+.reason .actions .retry{margin-top:0}
+.reason .retry{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;
   padding:6px 12px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
 .reason .retry:hover{color:var(--brand);border-color:rgba(95,230,158,.4)}
 
@@ -586,7 +588,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         <div class="code" id="rCode">not-ingested</div>
         <h3 id="rTitle">Match not in the API yet</h3>
         <p id="rBody">The provider has no record of this match. A match played in the last few minutes has usually not been ingested. The frame and the clock stay; the reason says why nothing is drawn.</p>
-        <button class="retry" id="rRetry">Retry</button>
+        <div class="actions">
+          <button class="retry" id="rRetry">Retry</button>
+          <!-- shown only when the provider refused on quota AND the companion answered: the way out that needs no network -->
+          <button class="retry" id="rPick" style="display:none">Open a cached match</button>
+        </div>
       </div>
     </div>
     <div class="picker" id="picker">
@@ -868,7 +874,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      this page requires. The probe is one request with an immediate answer — a refused connection on 127.0.0.1
      fails at once, it does not wait for a timeout — and it never blocks a render. */
   var LOCAL_BASE = "http://127.0.0.1:47615";
-  var LOCAL = { ok: false, why: "not asked", root: "" };
+  var LOCAL = { ok: false, why: "not asked", root: "", until: 0 };
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
   /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
      map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
@@ -907,6 +913,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       LOCAL.ok = !!(h && h.ok);
       LOCAL.root = (h && h.cache && h.cache.root) || "";
       LOCAL.why = LOCAL.ok ? "running" : "answered, but not healthy";
+      // the helper's own gate, if it has one: seconds or milliseconds, and absent until it learns to report it
+      LOCAL.until = 0;
+      var gate = h && h.quota;
+      if (gate && gate.until !== undefined && isFinite(+gate.until)){
+        var until = +gate.until;
+        if (until > 1e12) until = until / 1000;
+        if (until * 1000 > Date.now()) LOCAL.until = Math.round(until);
+      }
       if (LOCAL.ok) pingLocal();
       return LOCAL.ok;
     }).catch(function(){
@@ -1395,6 +1409,30 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (!out.limit && !out.period && !out.wait && out.remaining === null) return null;
     return out;
   }
+  /* One sentence about the helper's own gate, when it reports one. Absent is the normal case and prints nothing. */
+  function companionGate(){
+    if (!LOCAL.until) return "";
+    var left = Math.round(LOCAL.until - Date.now() / 1000);
+    if (!(left > 0)) return "";
+    return "The local companion is holding its own requests for about " + waitWord(left) + ".";
+  }
+
+  /* What a companion /match/<id>/status says about waiting. It is the source that knows when it last asked the provider,
+     so its number is preferred to one inferred from the provider's own body. Nothing is returned unless it was read. */
+  function statusWait(st){
+    if (!st) return 0;
+    var gate = st.quota || null;
+    var v = [st.retry_after, st.next_request_in, st.wait_s, gate && gate.retry_after, gate && gate.next_request_in];
+    for (var i = 0; i < v.length; i++) if (isFinite(+v[i]) && +v[i] > 0) return Math.round(+v[i]);
+    if (gate && gate.until !== undefined && isFinite(+gate.until)){
+      var until = +gate.until;
+      if (until > 1e12) until = until / 1000;
+      var left = Math.round(until - Date.now() / 1000);
+      if (left > 0) return left;
+    }
+    return 0;
+  }
+
   function periodWord(seconds){
     var s = Number(seconds) || 0;
     if (s === 60) return "a minute";
@@ -1410,7 +1448,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return s + " seconds";
   }
   // The rate-limited card's body, from the numbers when there are any and from the old sentence when there are not.
-  function rateLimitedBody(err){
+  function rateLimitedBody(err, source){
     var q = (err && err.quota) || null;
     if (!q){
       return "api.deadlock-api.com rate-limits per address, and this one has been asked for a lot of matches in a short " +
@@ -1427,6 +1465,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       out = "api.deadlock-api.com has nothing left for this address;";
     }
     out += q.wait ? " try again in about " + waitWord(q.wait) + "." : " wait a minute, then Retry.";
+    if (source === "companion") out += " That is the companion's own count, which is the one that knows when it last asked.";
     out += " A match the local companion already has needs none of this.";
     return out;
   }
@@ -3663,12 +3702,13 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     }
     var note = document.getElementById("demoNote");
     if (!note) return;
+    var gateNote = companionGate();
     var head = "Needs the local companion: api.deadlock-api.com has no route for these \u2014 the artifacts come from " +
       "the match's demo file, archived locally.";
     if (!DEMO.ok){
       note.textContent = head + " " + (LOCAL.ok ? "The companion answered but had no demo for this match (" +
         DEMO.why + "), so the four switches stay off." : "No companion answered on " + LOCAL_BASE +
-        ", so the four switches stay off.") +
+        ", so the four switches stay off.") + (gateNote ? " " + gateNote : "") +
         " \u201cFetch from provider\u201d asks api.deadlock-api.com for the same artifacts: one job for all five " +
         "families, one at a time, at most ten an hour, and only when pressed.";
       return;
@@ -3679,7 +3719,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         neutrals: "neutral", objectives: "objective" })[k]);
     });
     note.textContent = head + " " + bits.join(", ") + " rows decoded" +
-      (DEMO.why === "browser cache" ? " (from this browser's cache)." : ".");
+      (DEMO.why === "browser cache" ? " (from this browser's cache)." : ".") +
+      (gateNote ? " " + gateNote : "");
   }
   /* ---------------- Refresh assets: the deliberate escape hatch ----------------
      Everything above is local-first. This is the one action that asks the provider for the three asset documents again,
@@ -3897,9 +3938,19 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       document.getElementById("rTitle").textContent = s[1];
       document.getElementById("rBody").textContent = s[2];
       panel.classList.add("on");
+      var way = document.getElementById("rPick");
+      if (way) way.style.display = "none";          // demonstrating a state is not a refusal to escape from
     });
   });
   document.getElementById("rRetry").addEventListener("click", function(){ document.getElementById("reason").classList.remove("on"); });
+
+  /* The way out: the card closes and the PICKER opens, through the functions that already exist — no second list. An id
+     chosen there goes through openMatch, which is the path ?m= takes, so a match picked here is loaded exactly like one
+     arrived at in the address bar. */
+  document.getElementById("rPick").addEventListener("click", function(){
+    document.getElementById("reason").classList.remove("on");
+    showPicker();
+  });
 
   /* ---------------- layout: the plot is square and fits the row ---------------- */
   function fitPlot(){
@@ -3990,6 +4041,13 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
   function hidePicker(){ var el = document.getElementById("picker"); if (el) el.classList.remove("on"); }
 
+  // The picker's hint, with the companion's own gate appended when it reports one (and nothing when it does not).
+  function pickHintText(text){
+    var hint = document.getElementById("pickHint");
+    if (!hint) return;
+    var gate = companionGate();
+    hint.textContent = text + (gate ? " " + gate : "");
+  }
   function pickNote(text){
     var hint = document.getElementById("pickHint");
     if (hint) hint.textContent = text;
@@ -4060,9 +4118,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     Array.prototype.forEach.call(list.querySelectorAll(".pick"), function(btn){
       btn.addEventListener("click", function(){ openMatch(btn.getAttribute("data-id"), true); });
     });
-    var hint = document.getElementById("pickHint");
-    if (hint) hint.textContent = rows.length + (rows.length === 1 ? " match" : " matches") +
-      " on the local companion, newest first, or paste an id.";
+    pickHintText(rows.length + (rows.length === 1 ? " match" : " matches") +
+      " on the local companion, newest first, or paste an id.");
   }
 
   // Every way in lands here: the query string, a listed id, a typed id. One load path, no fork.
@@ -4101,6 +4158,36 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     setClock(secs);
   }
 
+  /* The way out of a quota wall: the picker, which lists what is already on disk. Offered ONLY for a rate limit and
+     only when the companion answered /health — anywhere else it would be an empty promise. */
+  function canOpenCached(code){ return code === "rate-limited" && !!LOCAL.ok; }
+  function showPickAction(){
+    var btn = document.getElementById("rPick");
+    if (btn) btn.style.display = canOpenCached(document.getElementById("rCode").textContent) ? "" : "none";
+    var gate = canOpenCached("rate-limited") ? companionGate() : "";
+    var body = document.getElementById("rBody");
+    if (gate && body && body.textContent.indexOf(gate) < 0) body.textContent = body.textContent + " " + gate;
+  }
+
+  /* The companion's status for this id may carry its own wait. Ask it once, on the failure path only, and prefer its
+     number — never retry the load, and say nothing if it does not answer. */
+  function preferCompanionWait(id, err){
+    if (!LOCAL.ok || !id) return;
+    fetchIn(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status", { mode: "cors", cache: "no-store" },
+      LOCAL_TIMEOUT_MS, "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).then(function(st){
+        var wait = statusWait(st);
+        if (!(wait > 0)) return;
+        var quota = (err && err.quota) || { limit: 0, period: 0, remaining: null, wait: 0 };
+        var body = document.getElementById("rBody"), panel = document.getElementById("reason");
+        if (!body || !panel || panel.className.indexOf("on") < 0) return;
+        body.textContent = rateLimitedBody({ quota: { limit: quota.limit, period: quota.period,
+          remaining: quota.remaining, wait: wait } }, "companion") +
+          (companionGate() ? " " + companionGate() : "");
+      }).catch(function(){ /* a companion with no opinion changes nothing */ });
+  }
+
   function failPage(title, body, code){
     var el = document.getElementById("reason");
     if (!el) return;
@@ -4109,6 +4196,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (tag) tag.textContent = code || "no-match";
     if (head) head.textContent = title;
     if (text) text.textContent = body;
+    showPickAction();          // the way out appears only where it can work: a quota wall with a companion to ask
   }
 
   // There is nothing to fold any more: the readout rows are gone and the band is one fixed block pair, so the
@@ -4145,6 +4233,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       // say and a different thing to do about it. Both leave the Retry button useful.
       if (/HTTP 429/.test(why)){
         failPage("THE PROVIDER ASKED US TO WAIT", rateLimitedBody(e), "rate-limited");
+        preferCompanionWait(id, e);       // the companion knows when IT last asked: prefer its count, once
       } else if (/HTTP 404/.test(why)){
         failPage("MATCH NOT IN THE API YET",
           "The provider has no record of this match. One played in the last few minutes has usually not been ingested; anything much older than that is not coming.", "not-ingested");
