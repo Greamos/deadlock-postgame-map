@@ -195,6 +195,23 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 
 /* which match? — the same plate as the reason card, left-aligned because it holds a list and an input. It is a
    different question from the card next door: that one is about a match we know, this one is about not knowing which */
+/* the waiting card: what the companion is doing, an INDETERMINATE bar (it reports no progress, so none is drawn),
+   and its own countdown. Same plate as the other two. */
+.waiter{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,5,.93);z-index:21}
+.waiter.on{display:flex}
+.waiter .card{width:340px;padding:20px 20px 18px;border:1px solid var(--ink11);
+  background:linear-gradient(180deg,#0d100a,#080a07);text-align:left}
+.waiter .code{font-family:var(--f-block);font-size:8.5px;letter-spacing:2px;text-transform:uppercase;color:var(--ink27)}
+.waiter h3{font-family:var(--f-block);font-size:12px;letter-spacing:1.8px;text-transform:uppercase;margin:9px 0 7px}
+.waiter p{margin:0;font-size:11.5px;color:var(--ink44);line-height:1.6}
+.waiter .bar{position:relative;height:2px;background:var(--ink06);overflow:hidden;margin:13px 0 0}
+.waiter .bar i{position:absolute;top:0;bottom:0;width:36%;background:var(--brand);animation:waitSlide 1.2s ease-in-out infinite}
+@keyframes waitSlide{0%{left:-36%}100%{left:100%}}
+@media (prefers-reduced-motion: reduce){.waiter .bar i{animation:none;left:0;width:100%;opacity:.45}}
+.waiter .actions{display:flex;gap:6px;margin-top:14px}
+.waiter .retry{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;
+  padding:6px 12px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
+.waiter .retry:hover{color:var(--brand);border-color:rgba(95,230,158,.4)}
 .picker{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,5,.93);z-index:21}
 .picker.on{display:flex}
 .picker .card{width:340px;padding:20px 20px 18px;border:1px solid var(--ink11);
@@ -593,6 +610,15 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           <!-- shown only when the provider refused on quota AND the companion answered: the way out that needs no network -->
           <button class="retry" id="rPick" style="display:none">Open a cached match</button>
         </div>
+      </div>
+    </div>
+    <div class="waiter" id="waitcard">
+      <div class="card">
+        <div class="code" id="wStep">waiting</div>
+        <h3>The companion is preparing this match</h3>
+        <p id="wBody">The local companion has this match and is working on it.</p>
+        <div class="bar"><i></i></div>
+        <div class="actions"><button class="retry" id="wStop">Stop waiting</button></div>
       </div>
     </div>
     <div class="picker" id="picker">
@@ -1442,10 +1468,16 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return s + " seconds";
   }
   function waitWord(seconds){
-    var s = Number(seconds) || 0;
-    if (s >= 3600) return Math.round(s / 3600) + (Math.round(s / 3600) === 1 ? " hour" : " hours");
-    if (s >= 60) return Math.round(s / 60) + " minutes";
-    return s + " seconds";
+    var s = Math.max(0, Number(seconds) || 0);
+    if (s >= 3600){
+      var h = Math.round(s / 3600);
+      return h + (h === 1 ? " hour" : " hours");
+    }
+    if (s >= 60){
+      var m = Math.round(s / 60);
+      return m + (m === 1 ? " minute" : " minutes");
+    }
+    return (s === 1 ? "1 second" : s + " seconds");
   }
   // The rate-limited card's body, from the numbers when there are any and from the old sentence when there are not.
   function rateLimitedBody(err, source){
@@ -3434,9 +3466,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
   /* ---------------- clock ---------------- */
   function tick(ts){
+    LOOP.frames++;
+    var mine = LOOP.gen;                        // the generation this callback belongs to
     if (!last) last = ts;
     var dt = (ts - last) / 1000; last = ts;
-    if (playing){
+    if (mine === LOOP.gen && playing && DURATION){
       clockT += dt * speed * 8;
       if (clockT >= DURATION){
         clockT = DURATION; playing = false;
@@ -3446,7 +3480,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       paintMarkers();
       if (Math.floor(clockT) % 2 === 0) paintAll();
     }
-    requestAnimationFrame(tick);
+    // a callback from an older generation, or one whose frame was cancelled, never re-arms the chain
+    if (mine === LOOP.gen) LOOP.raf = requestAnimationFrame(tick);
   }
 
   /* ---------------- controls ---------------- */
@@ -4135,18 +4170,25 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     loadInto(id);
   }
 
-  // Keep the panel's own query shape: v stays, m is replaced or added, the hash (which can carry the clock) is kept.
+  /* Keep the panel's own query shape: v stays, m is replaced or added. A CLOCK DOES NOT FOLLOW THE ID: `t=1500` in the
+     address named the match the address named, so switching to another one drops it and the new match starts at 00:00,
+     rather than landing at the end of a shorter match because a stale second was clamped to its duration. */
   function pushMatchId(id){
     var search = String(location.search || "").replace(/^[?]/, "");
     var kept = [], had = false;
     search.split("&").forEach(function(kv){
       if (!kv) return;
-      if (kv.split("=")[0] === "m"){ kept.push("m=" + id); had = true; return; }
+      var key = kv.split("=")[0];
+      if (key === "m"){ kept.push("m=" + id); had = true; return; }
+      if (key === "t") return;                       // the old match's clock
       kept.push(kv);
     });
     if (!had) kept.push("m=" + id);
     HASH.m = id;
-    try { history.replaceState(null, "", location.pathname + "?" + kept.join("&") + (location.hash || "")); }
+    HASH.t = "";
+    var hash = location.hash || "";
+    if (/^#?m=/.test(hash)) hash = "";               // #m=<id>:<t> named the previous match as well
+    try { history.replaceState(null, "", location.pathname + "?" + kept.join("&") + hash); }
     catch (e) { /* a host without history: the page still shows the match, the URL just does not say so */ }
   }
 
@@ -4157,6 +4199,108 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     if (!isFinite(secs)) return;
     setClock(secs);
   }
+
+  /* ---------------- a match the companion is still preparing ----------------
+     /match/{id}/status is the only thing that knows: `metadata`, `demo` and `partial` mean "not yet, ask again", and it
+     is also the only source asked — the provider is never polled, and never re-asked. Nothing here invents a progress
+     figure: the helper reports none, so the bar is indeterminate and the numbers that do appear are the helper's own. */
+  var PENDING_STEP = { metadata: "reading its metadata", demo: "running the demo", partial: "finishing the parts it has" };
+  var WAIT = { id: "", timer: 0, polls: 0, tick: 0, until: 0, st: null };
+
+  /* The countdown: the companion's own number, kept in step locally so it moves between polls instead of standing still
+     for two seconds at a time. It is a clock on a number the helper gave, never a progress figure this page made up. */
+  function waitTick(){
+    if (!WAIT.id) return;
+    var left = WAIT.until ? Math.round((WAIT.until - Date.now()) / 1000) : 0;
+    var body = document.getElementById("wBody");
+    if (body && WAIT.st && left > 0){
+      var copy = {}, k;
+      for (k in WAIT.st) if (Object.prototype.hasOwnProperty.call(WAIT.st, k)) copy[k] = WAIT.st[k];
+      copy.retry_after = left;                 // desired: the remaining seconds, not the original estimate
+      delete copy.next_request_in;
+      if (copy.quota){ var q = {}; for (k in copy.quota) if (Object.prototype.hasOwnProperty.call(copy.quota, k)) q[k] = copy.quota[k]; delete q.until; copy.quota = q; }
+      body.textContent = waitBody(copy);
+    }
+    WAIT.tick = setTimeout(waitTick, 1000);
+  }
+  function waitSet(st){
+    WAIT.st = st;
+    var wait = statusWait(st);
+    WAIT.until = wait > 0 ? Date.now() + wait * 1000 : 0;
+    if (WAIT.tick){ clearTimeout(WAIT.tick); WAIT.tick = 0; }
+    if (WAIT.id) WAIT.tick = setTimeout(waitTick, 1000);
+  }
+
+  function statusOf(id){
+    return fetchIn(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status", { mode: "cors", cache: "no-store" },
+      LOCAL_TIMEOUT_MS, "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).catch(function(){ return null; });
+  }
+  function waitBody(st){
+    var state = String((st && st.state) || "");
+    var bits = ["The local companion has this match and is " + (PENDING_STEP[state] || "working on it") + "."];
+    var wait = statusWait(st);
+    if (wait > 0) bits.push("Its own estimate is about " + waitWord(wait) + ".");
+    var quota = (st && st.quota) || null;
+    if (quota && isFinite(+quota.limit) && isFinite(+quota.period) && +quota.limit > 0 && +quota.period > 0){
+      bits.push("The provider's window is " + Math.round(+quota.limit) + " requests " + periodWord(+quota.period) + ".");
+    }
+    bits.push("This page asks the companion only, every 2 seconds, and opens the match by itself when it is ready.");
+    return bits.join(" ");
+  }
+  function showWaiting(id, st){
+    WAIT.id = id; WAIT.polls = 0;
+    var card = document.getElementById("waitcard");
+    if (card) card.classList.add("on");
+    var reason = document.getElementById("reason");
+    if (reason) reason.classList.remove("on");
+    hidePicker();
+    var step = document.getElementById("wStep"), body = document.getElementById("wBody");
+    if (step) step.textContent = String((st && st.state) || "waiting");
+    if (body) body.textContent = waitBody(st);
+    waitSet(st);
+    var line = document.getElementById("matchLine");
+    if (line) line.textContent = "Match " + id + " \u00b7 waiting for the companion";
+  }
+  function stopWaiting(quiet){
+    if (WAIT.timer){ clearTimeout(WAIT.timer); WAIT.timer = 0; }
+    if (WAIT.tick){ clearTimeout(WAIT.tick); WAIT.tick = 0; }
+    WAIT.id = ""; WAIT.until = 0; WAIT.st = null;
+    var card = document.getElementById("waitcard");
+    if (card) card.classList.remove("on");
+    if (!quiet){
+      var line = document.getElementById("matchLine");
+      if (line) line.textContent = "Match " + CURRENT + " \u00b7 waiting stopped";
+    }
+  }
+  /* The poll: the companion's status, every 2 s, and nothing else. It stops on dismissal, on a new load, on `ready`
+     (which opens the match through the ordinary path) and on any final state (which leaves today's cards to say so). */
+  function pollWaiting(id, mine){
+    WAIT.timer = setTimeout(function(){
+      WAIT.timer = 0;
+      if (mine !== LOAD_GEN || WAIT.id !== id) return;
+      WAIT.polls++;
+      statusOf(id).then(function(st){
+        if (mine !== LOAD_GEN || WAIT.id !== id) return;
+        var state = String((st && st.state) || "");
+        if (PENDING_STEP[state]){
+          var step = document.getElementById("wStep"), body = document.getElementById("wBody");
+          if (step) step.textContent = state;
+          if (body) body.textContent = waitBody(st);
+          waitSet(st);
+          pollWaiting(id, mine);
+          return;
+        }
+        stopWaiting(true);
+        var line = document.getElementById("matchLine");
+        if (state === "ready" && line) line.textContent = "Match " + id + " \u00b7 ready from the companion";
+        // ready, silent, or final: the ordinary load path decides what to draw, and it is the path ?m= takes
+        startLoad(id, mine);
+      });
+    }, 2000);
+  }
+  document.getElementById("wStop").addEventListener("click", function(){ stopWaiting(false); });
 
   /* The way out of a quota wall: the picker, which lists what is already on disk. Offered ONLY for a rate limit and
      only when the companion answered /health — anywhere else it would be an empty promise. */
@@ -4202,17 +4346,96 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   // There is nothing to fold any more: the readout rows are gone and the band is one fixed block pair, so the
   // Rows button went with them instead of becoming a switch over an empty box.
   // The picker owns "we do not know which match". The reason card keeps its own four answers about a match we DO know.
-  var CURRENT = "", booting = false;
+  var CURRENT = "";
+  // The load generation: a load that is overtaken by a newer one stops quietly instead of painting over it.
+  var LOAD_GEN = 0;
+
+  /* ---------------- one reset, one loop ----------------
+     Switching matches used to leave the last one on screen: the markers host and the ink groups kept its contents, the
+     panes kept its rows, the signature caches kept saying "nothing changed" so no repaint happened, and every load
+     started ANOTHER requestAnimationFrame chain, so two clocks advanced the same clockT. All of that is here. */
+  var LOOP = { raf: 0, gen: 0, frames: 0 };
+
+  function resetForMatch(){
+    players = []; deaths = []; EVENTS = []; OBJECTIVES = [];
+    OBJ_OFFMAP = []; OBJ_BY_KEY = {}; STRUCT_KEYS = { 1: [], 2: [] };
+    COL_T = []; SERIES = { w1: [], w2: [], lead: [], k1: [], k2: [], d1: [], d2: [] };
+    DURATION = 0; ASSET = null; MID_BOSS = []; DMG = null;
+    MATCH = { id: "", loaded: false, why: "" };
+    DEMO = { ok: false, why: "not asked", id: "", rows: null };
+    demoClusters = null; demoClustersId = "";
+    sel = null; hoverCol = -1; clockT = 0;
+    // the caches that decide whether a paint happens at all: a stale one is a blank frame, not a slow one
+    heatSig = ""; structSig = ""; demoSig = ""; blocksSig = "";
+    // every host that holds per-match ink, emptied rather than overwritten
+    ["gHeat", "gTrails", "gDeaths", "gStructures", "gZiplines", "gCamps", "gObjectives", "gFrame",
+     "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
+     "markers", "pings", "tb1Heroes", "tb2Heroes", "pickList",
+     "pane-events", "pane-objectives", "pane-creeps", "pane-damage", "pane-kills", "pane-stats", "pane-net"
+    ].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    });
+    ["leadUp", "leadDn", "fillUp", "fillDn"].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.setAttribute("d", "");
+    });
+    [["tb1Souls", "\u2014"], ["tb2Souls", "\u2014"], ["tb1KD", "\u2014"], ["tb2KD", "\u2014"],
+     ["tb1St", "\u2014"], ["tb2St", "\u2014"]].forEach(function(pair){
+      var el = document.getElementById(pair[0]);
+      if (el) el.textContent = pair[1];
+    });
+    var tl = document.getElementById("tl");
+    if (tl) tl.classList.add("nomatch");
+    var clock = document.getElementById("clock");
+    if (clock) clock.textContent = "00:00";
+    var tot = document.getElementById("clockTot");
+    if (tot) tot.textContent = " / \u2014";
+    var line = document.getElementById("matchLine");
+    if (line) line.textContent = "no match";
+    var src = document.getElementById("srcLine");
+    if (src){ src.textContent = "no source"; src.title = ""; }
+  }
+
+  /* One animation chain for the life of the page. A load cancels the pending frame, bumps the generation (so a callback
+     already in flight paints nothing and schedules nothing) and starts exactly one new frame. */
+  function restartLoop(){
+    if (LOOP.raf){ try { cancelAnimationFrame(LOOP.raf); } catch (e) { /* already gone */ } LOOP.raf = 0; }
+    LOOP.gen++;
+    last = 0;
+    LOOP.raf = requestAnimationFrame(tick);
+  }
   function boot(){
     var id = matchId(HASH.m);
     if (!id){ showPicker(); return; }
     openMatch(id, false);
   }
   function loadInto(id){
-    if (booting) return;
-    booting = true;
+    var mine = ++LOAD_GEN;
+    stopWaiting(true);                 // a wait from the previous match belongs to the previous match
+    resetForMatch();
+    restartLoop();
+    // The companion is the only one asked whether this match is ready: if it is still working, the waiting card takes
+    // over and polls it every 2 s; anything else falls through to the ordinary load, which knows what to say.
+    probeLocal().then(function(up){
+      if (mine !== LOAD_GEN) return;
+      if (!up){ startLoad(id, mine); return; }
+      return statusOf(id).then(function(st){
+        if (mine !== LOAD_GEN) return;
+        var state = String((st && st.state) || "");
+        if (PENDING_STEP[state]){ showWaiting(id, st); pollWaiting(id, mine); return; }
+        startLoad(id, mine);
+      });
+    }).catch(function(){
+      if (mine === LOAD_GEN) startLoad(id, mine);
+    });
+  }
+
+  /* The load itself, once we know the match is worth asking for. `mine` is the generation: if a newer load has started
+     in the meantime, this one finishes its request and paints nothing. */
+  function startLoad(id, mine){
     loadMatch(id).then(function(){
-      booting = false;
+      if (mine !== LOAD_GEN) return;
       document.getElementById("reason").classList.remove("on");
       var tl = document.getElementById("tl");
       if (tl) tl.classList.remove("nomatch");
@@ -4223,9 +4446,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       paintTimeline();
       paintAll();
       paintStats();
-      requestAnimationFrame(tick);
+      restartLoop();                 // one chain, restarted: never a second one beside it
     }).catch(function(e){
-      booting = false;
+      if (mine !== LOAD_GEN) return;
       var why = String((e && e.message) || e);
       var line = document.getElementById("matchLine");
       if (line) line.textContent = "Match " + id + " \u00b7 not loaded";
