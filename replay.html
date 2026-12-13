@@ -523,6 +523,33 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam.t1 .hd i{background:var(--amber)}
 .bteam.t2 .hd i{background:var(--sapphire)}
 .bteam .hd .v{margin-left:auto;color:var(--ink44)}
+/* THE TWO PANELS MIRROR, AND EACH ROW PACKS AGAINST THE CENTRE. A row's portrait sits on its panel's inner edge,
+   at the seam, and its name, numbers and purchases run outward from it; the slack goes to the OUTER side, so both
+   halves are a block against the middle of the screen instead of one list cut in half. The who column is a fixed
+   width so every row's numbers still line up with the row above. */
+.bteam{--who:132px}
+.bteam.t1 .hd{flex-direction:row-reverse}
+.bteam.t1 .hd .v{margin-left:0;margin-right:auto}
+.bteam.t1 .pc{grid-template-columns:minmax(0,1fr) auto auto var(--who) 30px}
+.bteam.t1 .pc .net{grid-column:2;grid-row:1;text-align:left}
+.bteam.t1 .pc .kda{grid-column:3;grid-row:1}
+.bteam.t1 .pc .who{grid-column:4;grid-row:1;align-items:flex-end;width:var(--who)}
+.bteam.t1 .pc .who .top{justify-content:flex-end}
+.bteam.t1 .pc .who .acct{text-align:right}
+.bteam.t1 .pc .face{grid-column:5;grid-row:1 / span 3}
+.bteam.t1 .pc .line2{grid-column:2 / -1;grid-row:2;flex-direction:row-reverse}
+.bteam.t1 .pc .nums{text-align:right}
+.bteam.t1 .pc .marks{margin-left:0;margin-right:auto}
+.bteam.t1 .pc .kit{grid-column:2 / -1;grid-row:3;align-items:flex-end}
+.bteam.t1 .pc .krow{flex-direction:row-reverse}
+.bteam.t1 .pc .krow .bk{justify-content:flex-end}
+.bteam.t1 .pc .mode{grid-column:2 / -1;grid-row:3;flex-direction:row-reverse}
+/* the right panel gets the same treatment the other way round: fixed name column, then its numbers, then slack */
+.bteam.t2 .pc{grid-template-columns:30px var(--who) auto auto minmax(0,1fr)}
+.bteam.t2 .pc .who{width:var(--who)}
+.bteam.t2 .pc .line2{grid-column:2 / 5}
+.bteam.t2 .pc .kit{grid-column:2 / 5}
+.bteam.t2 .pc .mode{grid-column:2 / 5}
 .bteam .rows{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
 .bteam .rows::-webkit-scrollbar{width:5px}
 .bteam .rows::-webkit-scrollbar-thumb{background:var(--ink11)}
@@ -555,12 +582,22 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .krow b{flex:0 0 54px;width:54px;font-weight:400;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.3px;
   text-transform:uppercase;color:var(--ink20)}
 .pc .krow .bk{display:flex;gap:2px;align-items:center;min-width:0;overflow:hidden}
-.pc .krow.b .bk img,.pc .krow.b .bk .ph{width:15px;height:15px;display:block;flex:0 0 15px;object-fit:contain;
-  background:var(--ink03);border:1px solid var(--ink06)}
-.pc .krow.ab .bk img,.pc .krow.ab .bk .ph{width:13px;height:13px;display:block;flex:0 0 13px;object-fit:contain;
-  background:var(--ink03);border:1px solid var(--ink06);opacity:.72}
+/* the item art is a greyscale MASK painted in its shop slot's colour, which is what the game does with the same
+   file: an <img> of it is a white silhouette on a dark box, and that is what a build row used to show */
+.pc .krow.b .bk .it,.pc .krow.b .bk .ph{width:16px;height:16px;display:block;flex:0 0 16px;object-fit:contain;
+  background-color:var(--ink03);border:1px solid var(--ink06)}
+.pc .krow.b .bk .it{background-color:transparent;border:0;
+  -webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;
+  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
+.pc .krow.ab .bk .it,.pc .krow.ab .bk .ph{width:14px;height:14px;display:block;flex:0 0 14px;object-fit:contain;
+  background-color:var(--ink03);border:1px solid var(--ink06);opacity:.78}
+.pc .krow.ab .bk .it{background-color:transparent;border:0;
+  -webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;
+  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
 .pc .krow .sold{opacity:.32}
 .pc .krow.ab .sold{opacity:.24}
+/* an empty row keeps its height so the two panels' icon rows sit on one line all the way down */
+.pc .krow .bk .none{font-family:var(--f-block);font-size:8px;color:var(--ink20)}
 .pc .marks{display:flex;gap:4px;margin-left:auto}
 
 /* The other two things a row can show: one stacked bar and one line of labels, in the row's own grammar.
@@ -885,12 +922,6 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       <button data-bv="damage">Damage</button>
     </span>
     <span class="note" id="bviewNote">Purchases up to the clock &middot; build &middot; ability upgrades</span>
-    <!-- Ability upgrades are purchases too, so by default they share the row with the shop build. This drops them:
-         a row is then the shop only, which is what a reader comparing two builds is actually looking at. -->
-    <span class="seg" id="babSeg" title="Ability upgrades are bought like items, so by default they share the row. Shop only hides them, at every player, for the whole match.">
-      <button data-ab="1" class="on">Shop + abilities</button>
-      <button data-ab="0">Shop only</button>
-    </span>
   </div>
   <div class="rb" id="rb"></div>
   <div class="bcols" id="bcols"></div>
@@ -1100,6 +1131,18 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      24 h), it is asked for once per page, and until it lands every kill row keeps the coarse type glyph it would fall
      back to anyway. When it arrives the rows are repainted in place: no placeholder, no spinner, no layout shift. */
   var itemsAsked = null;
+  /* The provider's item art is a GREYSCALE MASK, not a picture: every icon in /v1/assets/items is an 8-bit
+     luminance+alpha PNG (128 px, LA), and the game itself paints it in the colour of the item's shop category. So an
+     <img> of it is a white silhouette on nothing, which is what a build row has been showing. The fix is the game's
+     own: the mask becomes a CSS mask over a background of the slot's colour. The category is in the icon's own path
+     (upgrades/mods_weapon, mods_armor, mods_tech, mods_utility), which is the only place it survives — the table
+     publishes no slot field. */
+  var TINT_SLOT = { mods_weapon: "#E58A00", mods_armor: "#69E799", mods_tech: "#CE90FF", mods_utility: "#AEAA94" };
+  function iconTint(url, type){
+    var m = /\/images\/upgrades\/(mods_[a-z]+)\//.exec(String(url || ""));
+    if (m && TINT_SLOT[m[1]]) return TINT_SLOT[m[1]];
+    return type === "ability" ? "#FFEFD7" : "rgba(255,239,215,.72)";
+  }
   function absorbItems(items){
     ITEM_ICON = {}; ITEM_NAME = {}; ITEM_BY_ID = {};
     (items || []).forEach(function(it){
@@ -1111,7 +1154,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       if (it.id !== undefined && it.id !== null){
         // the type comes along because a card splits its purchases: an "ability" is an ability upgrade bought at a
         // time, an "upgrade" (and a "weapon", if a patch ever puts one in a build) is an item in the build
-        ITEM_BY_ID[it.id] = { name: it.name || "", icon: it.image_webp || it.image || "", type: it.type || "" };
+        var icon = it.image || it.image_webp || "";
+        ITEM_BY_ID[it.id] = { name: it.name || "", icon: icon, type: it.type || "",
+          tint: iconTint(icon, it.type || "") };
       }
     });
   }
@@ -5277,21 +5322,23 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var title = (known ? known.name : "item " + it.item_id) + " \u00b7 bought " + fmt(bought) +
         (soldAt > 0 ? " \u00b7 sold " + fmt(soldAt) : "");
       out.push(known && known.icon
-        ? '<img class="' + (sold ? "sold" : "") + '" src="' + esc(known.icon) + '" alt="" title="' + esc(title) + '">'
+        ? '<i class="it' + (sold ? " sold" : "") + '" title="' + esc(title) + '" style="background:' +
+          esc(known.tint || "rgba(255,239,215,.72)") + ";-webkit-mask-image:url(" + esc(known.icon) +
+          ");mask-image:url(" + esc(known.icon) + ')"></i>'
         : '<span class="ph' + (sold ? " sold" : "") + '" title="' + esc(title) + '"></span>');
     }
     return out.join("");
   }
+  /* The row is drawn even when it is empty: a card with one purchase would otherwise be two lines shorter than its
+     neighbours, and the icon rows would step up and down the panel instead of lining up across it. */
   function kitRow(p, t, kind, label){
     var icons = kitIcons(p, t, kind);
-    if (!icons) return "";                       // one kind only: no empty labelled row
-    return '<span class="krow ' + kind + '"><b>' + label + '</b>' +
-      '<span class="bk" title="' + esc(kitTitle(p, kind)) + '">' + icons + "</span></span>";
+    return '<span class="krow ' + kind + '"><b>' + label + "</b>" +
+      '<span class="bk" title="' + esc(kitTitle(p, kind) || "nothing bought") + '">' +
+      (icons || '<span class="none">&mdash;</span>') + "</span></span>";
   }
   function kitHtml(p, t){
-    // "shop only" is the same row minus the ability upgrades: those are purchases with their own times, and a reader
-    // comparing two shop builds does not want them in the same line
-    return kitRow(p, t, "b", BSHOW_AB ? "build" : "items") + (BSHOW_AB ? kitRow(p, t, "ab", "abilities") : "");
+    return kitRow(p, t, "b", "build") + kitRow(p, t, "ab", "abilities");
   }
   /* Rebuilding fourteen item images sixty times a second is not free, so the build is only re-made when the owned
      set actually changes: this is the signature of that set. */
@@ -5492,10 +5539,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     }
     return "";
   }
-  var BSHOW_AB = true;
   function bindBoardView(){
     var seg = document.getElementById("bviewSeg"), note = document.getElementById("bviewNote");
-    var ab = document.getElementById("babSeg");
     var board = document.getElementById("board");
     if (!seg) return;
     function paint(){
@@ -5507,8 +5552,6 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         board.classList.toggle("bv-farm", BVIEW === "farm");
         board.classList.toggle("bv-damage", BVIEW === "damage");
       }
-      // the shop/abilities control only means something where purchases are drawn
-      if (ab) ab.style.display = BVIEW === "items" ? "" : "none";
     }
     Array.prototype.forEach.call(seg.children, function(b){
       b.addEventListener("click", function(){
@@ -5517,15 +5560,6 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         renderBoard();
       });
     });
-    if (ab){
-      Array.prototype.forEach.call(ab.children, function(b){
-        b.addEventListener("click", function(){
-          BSHOW_AB = b.getAttribute("data-ab") === "1";
-          Array.prototype.forEach.call(ab.children, function(o){ o.classList.toggle("on", o === b); });
-          renderBoard();
-        });
-      });
-    }
     paint();
   }
 
