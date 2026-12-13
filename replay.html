@@ -5312,7 +5312,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         if (state === "demo" || state === "partial"){
           return recordAvailable(id).then(function(have){
             if (mine !== LOAD_GEN) return;
-            if (have){ startLoad(id, mine); return; }
+            // `partial` means the record is here but the parsed layers are not: the board can be drawn from the
+            // metadata alone, so it is drawn, and the map fills in when the families arrive.
+            if (have){ startLoad(id, mine, true); return; }
             showWaiting(id, st); pollWaiting(id, mine);
           });
         }
@@ -5326,7 +5328,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
   /* The load itself, once we know the match is worth asking for. `mine` is the generation: if a newer load has started
      in the meantime, this one finishes its request and paints nothing. */
-  function startLoad(id, mine){
+  function startLoad(id, mine, partial){
     loadMatch(id).then(function(){
       if (mine !== LOAD_GEN) return;
       document.getElementById("reason").classList.remove("on");
@@ -5338,6 +5340,16 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       buildTimeline();
       fitPlot();
       paintTimeline();
+      // A match whose replay is still being parsed has no map layers at all, and an empty map with a "waiting"
+      // card is a worse answer than the post-game board — which is the same record, read from `match_info`: the
+      // result, both teams, K/D/A, net worth, items, damage and the objective timeline. So the first paint is the
+      // board, said out loud in the header, and the person's stored choice is left untouched (nothing is
+      // remembered, so their next match opens the view they picked).
+      if (partial && VIEW === "map"){
+        setView("board", false);
+        var line = document.getElementById("matchLine");
+        if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min \u00b7 board \u2014 map layers still parsing";
+      }
       paintAll();
       paintStats();
       if (VIEW === "board") renderBoard();
