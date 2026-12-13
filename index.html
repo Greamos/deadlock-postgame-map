@@ -326,11 +326,31 @@
       pl: pl, ob: objectiveRows(info), mb: bosses };
   }
   // ASCII only, cut into title-sized pieces.
+  // A slice is not what the engine sees: the reply wraps it in JSON, which escapes every " and \\ inside it, so a
+  // 3600-character slice of payload can leave as a 4000+ character title and be cut at the engine's 4096 limit. That
+  // arrives as a short piece, the client's length check fails, and the map says the payload was rejected. So the slice
+  // is shrunk until the *escaped* reply fits.
+  var TITLE_CAP = 4000;
+  function escapedReplyLength(slice) {
+    var quotes = 0, backslashes = 0;
+    for (var i = 0; i < slice.length; i++) {
+      var c = slice.charCodeAt(i);
+      if (c === 34) quotes++;
+      else if (c === 92) backslashes++;
+    }
+    return slice.length + quotes + backslashes + 90 + PREFIX.length; // envelope + prefix
+  }
   function pack(payload) {
     var text = JSON.stringify(payload);
     if (/[^\x20-\x7e]/.test(text)) throw new Error("not ascii");
     var parts = [];
-    for (var at = 0; at < text.length; at += CHUNK) parts.push(text.slice(at, at + CHUNK));
+    var at = 0;
+    while (at < text.length) {
+      var take = Math.min(CHUNK, text.length - at);
+      while (take > 1 && escapedReplyLength(text.slice(at, at + take)) > TITLE_CAP) take = Math.floor(take * 0.9);
+      parts.push(text.slice(at, at + take));
+      at += take;
+    }
     return parts.length ? parts : [""];
   }
 
