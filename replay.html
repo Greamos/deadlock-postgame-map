@@ -850,6 +850,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .vssum .b{text-align:left}
 
 /* ---- focus, everywhere the same player appears ---- */
+.net .pl.foc,.pane .pl.foc{background:rgba(255,239,215,.06);box-shadow:inset 2px 0 0 var(--ink44)}
+.net .pl.dim,.pane .pl.dim{opacity:.45}
 .ev.foc{background:rgba(255,239,215,.05)}
 .ev.foc .tx b{color:var(--ink)}
 .ev.off{opacity:.42}
@@ -3522,7 +3524,8 @@ window.onerror = function(msg, src, line, col, err){
     var host = document.getElementById("pane-stats");
     host.innerHTML = players.map(function(p){
       var off = teamFilter && p.team !== teamFilter;
-      return '<div class="pl' + (p.team === 2 ? " t2" : "") + (off ? " off" : "") + '" data-i="' + p.i +
+      return '<div class="pl' + (p.team === 2 ? " t2" : "") + (off ? " off" : "") +
+        (sel !== null && p.i === sel ? " foc" : (sel !== null ? " dim" : "")) + '" data-i="' + p.i +
         '" title="' + esc(whoTitle(p)) + '">' +
         '<span class="sw"></span><span class="nm">' + p.name + '</span><span class="kd">' + p.k + '/' + p.d + '</span></div>';
     }).join("");
