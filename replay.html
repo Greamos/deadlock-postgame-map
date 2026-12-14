@@ -6187,10 +6187,10 @@ window.onerror = function(msg, src, line, col, err){
       if (cap) cap.textContent = "";
       return;
     }
-    var n = list.length, w = 0, k = 0, d = 0, a = 0, souls = 0, best = {}, minutes = 0;
+    var n = list.length, w = 0, k = 0, d = 0, a = 0, souls = 0, best = {}, secs = 0;
     list.forEach(function(x){
       w += x.win ? 1 : 0; k += x.k || 0; d += x.d || 0; a += x.a || 0;
-      souls += x.souls || 0; minutes += x.t || 0;
+      souls += x.souls || 0; secs += x.t || 0;
       var hero = x.hero || "unknown";
       best[hero] = best[hero] || { n: 0, w: 0, k: 0, d: 0 };
       best[hero].n++; best[hero].w += x.win ? 1 : 0; best[hero].k += x.k || 0; best[hero].d += x.d || 0;
@@ -6200,8 +6200,8 @@ window.onerror = function(msg, src, line, col, err){
       [["matches", n, "recorded on this machine"],
        ["won", w + " / " + n, n ? Math.round((w / n) * 100) + "% of them" : ""],
        ["k / d / a", k + " / " + d + " / " + a, "totals across the season"],
-       ["souls", thousands(souls), minutes ? thousands(Math.round(souls / (minutes / 60))) + " per minute" : ""],
-       ["played", Math.round(minutes / 60) + " h", "match time"]
+       ["souls", thousands(souls), secs ? thousands(Math.round(souls / (secs / 60))) + " per minute" : ""],
+       ["played", secs >= 5400 ? (Math.round(secs / 360)) / 10 + " h" : Math.round(secs / 60) + " min", "match time"]
       ].map(function(x){
         return '<div class="tile"><span>' + x[0] + "</span><b>" + esc(String(x[1])) + "</b><i>" + esc(x[2]) + "</i></div>";
       }).join("") + "</div>" +
