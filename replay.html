@@ -456,12 +456,22 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .graph .bmk.hot{stroke:var(--ink);stroke-width:1.4;opacity:1}
 .cursor{position:absolute;top:0;bottom:0;width:2px;background:rgba(255,239,215,.67);pointer-events:none;display:none;z-index:6}
 .cursor.on{display:block}
-.ph{position:absolute;top:0;bottom:0;width:2px;background:var(--brand);pointer-events:none;z-index:5;opacity:.85}
+/* the playhead and the cursor marks are addressed by id: `ph` is also the class of an empty item slot, and a rule on
+   the class turned every one of those into a full-height green bar over the panel */
+#playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--brand);pointer-events:none;z-index:5;opacity:.85}
 .cursordot{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--ink);transform:translate(-50%,-50%);display:none;z-index:7;pointer-events:none}
 .cursordot.on{display:block}
 .chip{position:absolute;transform:translate(-50%,-115%);background:#0d100a;border:1px solid var(--ink20);
   padding:1px 5px;font-family:var(--f-block);font-size:8.5px;letter-spacing:.8px;color:var(--ink);display:none;z-index:8;white-space:nowrap}
 .chip.on{display:block}
+/* A TOOLTIP THE PANEL CAN ACTUALLY DRAW. Every explanation on this page is a title attribute, and a title is an
+   operating-system tooltip: CEF inside the game's panel draws no such layer, so in the client every one of them was
+   invisible. This is the same sentence, in the page's own ink, following the pointer. It reads the title the page
+   already carries and puts it back on the way out, so no markup had to change. */
+.tip{position:fixed;z-index:99;max-width:320px;padding:5px 7px;background:#0d100a;border:1px solid var(--ink20);
+  font-family:var(--f-sans);font-size:11px;line-height:1.4;color:var(--ink80);pointer-events:none;display:none;
+  box-shadow:0 2px 10px rgba(0,0,0,.6);white-space:pre-line}
+.tip.on{display:block}
 
 .axis{position:relative;height:15px;margin:0;border-bottom:1px solid var(--ink06)}
 .axis .lab{position:absolute;top:1px;transform:translateX(-50%);
@@ -750,6 +760,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   -webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;
   -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
 .dkit .it.sold{opacity:.3}
+.dkit .ph{width:22px;height:22px;flex:0 0 22px;display:block;background:var(--ink03);border:1px solid var(--ink06)}
 .dpicks{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;min-width:0}
 /* A picker chip is a portrait and a name, and the name has to fit: the old 64px cap turned "Nurse Harrow" into
    "NURSE HA..." and every short name into "...". The chip grows with its column and the ring stays a square, so a
@@ -1244,6 +1255,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   </div>
 
 <!-- ============ NOTES DRAWER ============ -->
+<div class="tip" id="tip"></div>
+
 <div class="drawer" id="drawer">
   <div class="drawerInner">
     <button class="drawerX" id="drawerX">Close</button>
@@ -2479,6 +2492,25 @@ window.onerror = function(msg, src, line, col, err){
       MID_BOSS = (info.mid_boss || []).slice();
       DMG = buildDamageIndex(info.damage_matrix);
 
+      /* WHOSE SIDE IS THE BOTTOM. The two cores sit at opposite ends of the map, so the turn is decided by the record
+         and not by taste: the local player's own core goes to the bottom edge. Nothing in the payload says which
+         player is local, so the pak names him (#you=<slot>); with no such name the manual switch rules. */
+      if (HASH.you !== undefined || HASH.p !== undefined){
+        var mineRaw = HASH.you !== undefined ? HASH.you : HASH.p, me = null;
+        (info.players || []).forEach(function(q){
+          if (String(q.account_id) === String(mineRaw)) me = q;           // an account id, which is what we know
+        });
+        if (!me) (info.players || []).forEach(function(q){
+          if (String(q.player_slot) === String(mineRaw)) me = q;          // a bare slot, for a quick look
+        });
+        if (me){
+          var myTeam = Number(me.team) === 0 ? 1 : 2;
+          if ((myTeam === 2) !== FLIP){ FLIP = myTeam === 2; applyFlip(); }
+          var sw = document.getElementById("swFlip");
+          if (sw) sw.title = "turned by the record: you are " + (teamLabel(myTeam)) + ", so your core is on the " +
+            "bottom edge. The switch still turns it by hand.";
+        }
+      }
       var roster = (info.players || []).slice().sort(function(a, b){ return (a.player_slot || 0) - (b.player_slot || 0); });
       var bySlot = {};
       ((info.match_paths && info.match_paths.paths) || []).forEach(function(p){ bySlot[p.player_slot] = p; });
@@ -4844,6 +4876,62 @@ window.onerror = function(msg, src, line, col, err){
   }
   document.getElementById("btnRefresh").addEventListener("click", refreshAssets);
 
+  /* ---------------- hover, in the page's own ink ----------------
+     One delegated handler for the whole document. It looks for the nearest element carrying a title (or, for SVG, a
+     <title> child), shows that sentence in #tip beside the pointer, and blanks the attribute while it is up so a
+     browser that does draw native tooltips does not draw both. Nothing is added to the markup: every explanation the
+     page already has works here, and it works inside the game's panel, which is the point. */
+  var tipEl = null, tipOwner = null, tipSaved = "", tipSavedNode = null;
+  function tipShow(el, x, y){
+    if (!tipEl) tipEl = document.getElementById("tip");
+    if (!tipEl || !el) return;
+    var text = "";
+    if (el.getAttribute){
+      var t = el.getAttribute("title");
+      if (t){ text = t; tipSaved = t; el.removeAttribute("title"); tipOwner = el; tipSavedNode = null; }
+    }
+    if (!text && el.querySelector){
+      var kid = el.querySelector("title");
+      if (kid && kid.textContent){
+        text = kid.textContent;
+        tipSavedNode = kid; tipOwner = el; tipSaved = text;
+        kid.textContent = "";                       // so a browser's own tooltip cannot double it
+      }
+    }
+    if (!text){ tipHide(); return; }
+    tipEl.textContent = text;
+    tipEl.classList.add("on");
+    tipPlace(x, y);
+  }
+  function tipPlace(x, y){
+    if (!tipEl) return;
+    var w = tipEl.offsetWidth || 200, h = tipEl.offsetHeight || 30;
+    var left = Math.min(x + 14, window.innerWidth - w - 8);
+    var top = y + 16;
+    if (top + h > window.innerHeight - 8) top = y - h - 12;
+    tipEl.style.left = Math.max(6, left) + "px";
+    tipEl.style.top = Math.max(6, top) + "px";
+  }
+  function tipHide(){
+    if (!tipEl) tipEl = document.getElementById("tip");
+    if (tipEl) tipEl.classList.remove("on");
+    if (tipOwner && tipSaved){
+      if (tipSavedNode) tipSavedNode.textContent = tipSaved;
+      else if (tipOwner.setAttribute) tipOwner.setAttribute("title", tipSaved);
+    }
+    tipOwner = null; tipSaved = ""; tipSavedNode = null;
+  }
+  document.addEventListener("mouseover", function(ev){
+    var el = ev.target;
+    if (!el || !el.closest || el.closest("#tip")) return;
+    tipShow(el, ev.clientX, ev.clientY);
+  });
+  document.addEventListener("mousemove", function(ev){
+    if (tipEl && tipEl.classList.contains("on")) tipPlace(ev.clientX, ev.clientY);
+  });
+  document.addEventListener("mouseout", tipHide);
+  window.addEventListener("blur", tipHide);
+
   /* ---------------- the key ----------------
      Stored in this browser, sent to api.deadlock-api.com and nowhere else. The field shows the first four characters back
      so a reader can tell which key is in there without it being readable across a shoulder. */
@@ -5761,9 +5849,15 @@ window.onerror = function(msg, src, line, col, err){
   function defaultPlayer(){
     var p = playerAt(sel);
     if (p) return p;
-    if (HASH.p !== undefined){
-      var bySlot = players.filter(function(q){ return String(q.slot) === String(HASH.p); })[0];
-      if (bySlot) return bySlot;
+    /* WHO THE PAGE OPENS ON. `#you=` (or `#p=`) names the local player by ACCOUNT ID, which is what the record
+       carries and what the ingest ledger records - 417558716 on this machine, at slot 5, 7, 9 or 11 depending on the
+       match. A bare slot is still accepted. With neither, the richest player of team 1 stands in, and the head says
+       nothing about being "you" because it is not. */
+    var mineRaw = HASH.you !== undefined ? HASH.you : HASH.p;
+    if (mineRaw !== undefined){
+      var byId = players.filter(function(q){ return String(q.account || "") === String(mineRaw); })[0] ||
+                 players.filter(function(q){ return String(q.slot) === String(mineRaw); })[0];
+      if (byId) return byId;
     }
     var t1 = players.filter(function(q){ return q.team === 1; });
     t1.sort(function(a, b){ return (worthAt(b, clockT) || 0) - (worthAt(a, clockT) || 0); });
