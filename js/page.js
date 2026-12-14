@@ -381,6 +381,27 @@
      It exists because a mask-image that fails paints a solid block instead of nothing, so "no picture" and "no mask"
      look identical on screen: one URL flag is what tells them apart without guessing. */
   var ART_LOCAL = !/[?&]nolocal=1/.test(String(location.search || ""));
+  /* A PLACE TO READ THE ART REPORT, because document.title is the page's own channel for the match id and anything
+     written there is overwritten the moment a match lands. Shown only with `?art=1`, fixed over the header, and never
+     part of the product: it exists so one screenshot answers a question that would otherwise be three guesses. */
+  var ART_DEBUG = /[?&]art=1/.test(String(location.search || ""));
+  var ART_LINES = [];
+  function artLog(text){
+    ART_LINES.push(String(text));
+    if (ART_LINES.length > 14) ART_LINES.shift();
+    if (ART_DEBUG){
+      var box = document.getElementById("artLog");
+      if (!box){
+        box = document.createElement("pre");
+        box.id = "artLog";
+        box.style.cssText = "position:fixed;right:8px;top:44px;z-index:99999;max-width:640px;margin:0;padding:8px 10px;" +
+          "background:rgba(6,8,5,.94);color:#E8920C;font:10px/1.45 monospace;white-space:pre-wrap;border:1px solid #2a2f24";
+        document.body.appendChild(box);
+      }
+      box.textContent = ART_LINES.join("\n");
+    }
+    try { document.title = "2DPS-ERROR: " + text; } catch (e) { /* no document */ }
+  }
   function imgSrc(u){
     var s = String(u || "");
     if (!s || s.indexOf("http") !== 0) return s;
@@ -408,7 +429,7 @@
      about a fresh load of the same URL, 4 s and 5.5 s after a match is up, through the title channel the game logs.
      Deleted once the answer is known. */
   setTimeout(function(){
-    function note(text){ try { document.title = "2DPS-ERROR: " + text; } catch (e) { /* no document */ } }
+    var note = artLog;
     var all = document.querySelectorAll("img"), portraits = document.querySelectorAll(".av img");
     var first = portraits.length ? portraits[0] : null;
     if (!first){
@@ -454,7 +475,7 @@
   /* And the same question for the item slots, which are masks rather than pictures: how many the table resolved, how
      many slots drew a mask and how many fell back to an empty placeholder, and what the first mask actually says. */
   setTimeout(function(){
-    function note(text){ try { document.title = "2DPS-ERROR: " + text; } catch (e) { /* no document */ } }
+    var note = artLog;
     function slots(){ return document.querySelectorAll(".bk .it").length + "/" + document.querySelectorAll(".bk .ph").length; }
     try {
       note("items: before keys=" + Object.keys(ITEM_BY_ID).length + " asked=" + (itemsAsked ? "yes" : "no") + " masks/placeholders=" + slots());
