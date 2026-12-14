@@ -428,6 +428,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tb .heroes{display:flex;gap:3px;min-width:0}
 .tb .heroes .av{width:20px;height:20px;flex:0 0 20px;font-size:7px;box-shadow:0 0 0 1px rgba(232,146,12,.55)}
 .tb.t2 .heroes .av{box-shadow:0 0 0 1px rgba(77,127,224,.55)}
+.tb .heroes .av{cursor:pointer}
+.tb .heroes .av:hover{box-shadow:0 0 0 2px var(--ink44)}
 .tb .heroes .av.dead{opacity:.25}
 /* the player's own death count, under his portrait: the block is a death list as well as a team tally */
 .tb .heroes .av{position:relative;overflow:visible}
@@ -628,7 +630,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .mnum{flex:0 0 auto;font-family:var(--f-display);font-size:12px;letter-spacing:.4px;color:var(--ink);white-space:nowrap}
 .pc .mnum small{display:block;font-family:var(--f-block);font-size:6.5px;letter-spacing:1.1px;text-transform:uppercase;
   color:var(--ink20);text-align:right}
-.pc .dhead .mvp,.dcard .mvp{font-family:var(--f-block);font-size:7.5px;letter-spacing:1.2px;border:1px solid var(--ink11);
+.pc /* a season bar row: name, share, count, win rate, line */
+.dhead .mvp,.dcard .mvp{font-family:var(--f-block);font-size:7.5px;letter-spacing:1.2px;border:1px solid var(--ink11);
   padding:1px 4px;color:var(--gold)}
 .dpicks .mvp{font-style:normal;color:var(--gold);font-size:9px;line-height:1;margin-left:1px}
 .sbt .mvph{font-family:var(--f-block);font-size:6.5px;letter-spacing:1px;color:var(--gold);border:1px solid var(--ink11);
@@ -671,7 +674,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .wrap[data-view="board"] .board,
 .wrap[data-view="player"] #pvPlayer,
 .wrap[data-view="table"] #pvTable,
-.wrap[data-view="vs"] #pvVS{display:flex}
+.wrap[data-view="vs"] #pvVS,
+.wrap[data-view="season"] #pvSeason{display:flex}
 .wrap:not([data-view="map"]) .viewwrap > .stage{flex:0 0 306px;display:flex;flex-direction:column;gap:8px}
 /* NO POSITIONS, NO MAP. The plot, its key and the dock's caption go; the cards that live on the map box (reason,
    waiter, picker) stay, because those are what a reader needs when nothing can be drawn. */
@@ -855,6 +859,21 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .ev.foc{background:rgba(255,239,215,.05)}
 .ev.foc .tx b{color:var(--ink)}
 .ev.off{opacity:.42}
+/* a flex row, not a grid: the bar is the flexible one and everything else has a fixed slot, so the columns cannot
+   reflow into extra lines the way a grid inside a card did */
+.sxrow{display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid var(--ink03);
+  font-family:var(--f-block);font-size:9px;letter-spacing:.6px}
+.sxrow:last-child{border-bottom:0}
+.sxrow .h{flex:0 0 104px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--f-sans);
+  font-size:11.5px;letter-spacing:0}
+.sxrow .b{flex:1 1 auto;height:7px;background:var(--ink03);display:flex;min-width:0}
+.sxrow .b i{display:block;height:7px;background:var(--brand);opacity:.55}
+.sxrow .n{flex:0 0 28px;text-align:right;color:var(--ink67)}
+.sxrow .r{flex:0 0 34px;text-align:right;color:var(--ink44)}
+.sxrow .k{flex:0 0 72px;text-align:right;color:var(--ink27)}
+.sxres{display:inline-block;width:20px;height:20px;line-height:20px;text-align:center;margin:0 3px 3px 0;
+  font-family:var(--f-block);font-size:8.5px;letter-spacing:1px;border:1px solid var(--ink11);color:var(--ink44)}
+.sxres.w{color:#0F1A12;background:var(--brand);border-color:var(--brand)}
 </style>
 </head>
 <body>
@@ -886,6 +905,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     <button data-v="table" title="A scoreboard: twelve rows, every cell read at the playhead">Table</button>
     <button data-v="player" title="The focused player's own match: kills, deaths, purchases, farm and damage by source">Player</button>
     <button data-v="vs" title="Two players, the same numbers, one row each">VS</button>
+    <button data-v="season" title="Everything this browser has recorded: agents, results, teammates">Season</button>
   </span>
   <span class="menuWrap">
     <button class="btn" id="btnMenu">Settings</button>
@@ -894,79 +914,80 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           <!-- A row says what it does in four words. What will not fit in four words is that row's title, read on
                hover: the paragraphs that used to sit under every group were the menu's whole width of text and
                nobody read them twice. -->
-          <div class="grp" title="Map art, structures, objectives and ziplines are always drawn: they are the map, not an overlay.">Base map</div>
-          <div class="mrow" title="A full second render of the city, not an overlay: it draws at full strength and the base art dims under it. Turning it on turns Rat holes off, because two whole maps stacked is unreadable.">
+          <div class="grp" data-set="map" title="Map art, structures, objectives and ziplines are always drawn: they are the map, not an overlay.">Base map</div>
+          <div class="mrow" data-set="map" title="A full second render of the city, not an overlay: it draws at full strength and the base art dims under it. Turning it on turns Rat holes off, because two whole maps stacked is unreadable.">
             <span class="lb">Tunnels</span><button class="sw" data-mode="tunnels"><span class="knob"></span></button></div>
-          <div class="mrow" title="The other full render of the same city, same rule: one whole map at a time, with the base art dimmed under it.">
+          <div class="mrow" data-set="map" title="The other full render of the same city, same rule: one whole map at a time, with the base art dimmed under it.">
             <span class="lb">Rat holes</span><button class="sw" data-mode="rats"><span class="knob"></span></button></div>
-          <div class="grp">Map</div>
-          <div class="mrow" title="Nothing in the payload says which player you were &mdash; a player carries a slot, never a &quot;you&quot; &mdash; so this turn is manual. The art turns with the ink and the portraits stay upright; with the flip on, the calibration nudges move the opposite way on screen.">
+          <div class="grp" data-set="map">Map</div>
+          <div class="mrow" data-set="map" title="Nothing in the payload says which player you were &mdash; a player carries a slot, never a &quot;you&quot; &mdash; so this turn is manual. The art turns with the ink and the portraits stay upright; with the flip on, the calibration nudges move the opposite way on screen.">
             <span class="lb">Your team at the bottom</span><button class="sw" id="swFlip"><span class="knob"></span></button></div>
-          <div class="grp">Overlays</div>
-          <div class="mrow" title="Each player's path for the last Trail length seconds, faded from transparent at the tail to solid at the head. The head is always where the player is now, whatever the sample step.">
+          <div class="grp" data-set="map">Overlays</div>
+          <div class="mrow" data-set="map" title="Each player's path for the last Trail length seconds, faded from transparent at the tail to solid at the head. The head is always where the player is now, whatever the sample step.">
             <span class="lb">Player trails</span><button class="sw on" data-layer="trails"><span class="knob"></span></button></div>
-          <div class="mrow" title="A ring where a player died, fading over Death ping linger seconds. Amber for a Hidden King death, sapphire for an Archmother one.">
+          <div class="mrow" data-set="map" title="A ring where a player died, fading over Death ping linger seconds. Amber for a Hidden King death, sapphire for an Archmother one.">
             <span class="lb">Death pings</span><button class="sw on" data-layer="deaths"><span class="knob"></span></button></div>
-          <div class="mrow" title="The neutral camp slots /v1/assets/map publishes, drawn as they are published. A camp being cleared is a different layer, from the demo.">
+          <div class="mrow" data-set="map" title="The neutral camp slots /v1/assets/map publishes, drawn as they are published. A camp being cleared is a different layer, from the demo.">
             <span class="lb">Neutral camps</span><button class="sw" data-layer="camps"><span class="knob"></span></button></div>
-          <div class="mrow" title="Death density on a 20 x 20 grid over the map, from the match record only. It draws UNDER the trails and the markers: heat is a layer, never a mode that replaces them.">
+          <div class="mrow" data-set="map" title="Death density on a 20 x 20 grid over the map, from the match record only. It draws UNDER the trails and the markers: heat is a layer, never a mode that replaces them.">
             <span class="lb">Death heat</span><button class="sw" id="menuHeat"><span class="knob"></span></button></div>
-          <div class="grp">Trails</div>
-          <div class="mrow" title="How far back the tail reaches, in game seconds: 30 to 900. The head stays on the player at every setting.">
+          <div class="grp" data-set="map">Trails</div>
+          <div class="mrow" data-set="map" title="How far back the tail reaches, in game seconds: 30 to 900. The head stays on the player at every setting.">
             <span class="lb">Trail length</span><span class="step" data-num="TRAIL_LEN"><button data-d="-30">&minus;</button><b>300 s</b><button data-d="30">+</button></span></div>
-          <div class="mrow" title="How often a point is taken from the position stream: 1 to 60 s. It changes how many points describe the trail and never where it ends.">
+          <div class="mrow" data-set="map" title="How often a point is taken from the position stream: 1 to 60 s. It changes how many points describe the trail and never where it ends.">
             <span class="lb">Sample step</span><span class="step" data-num="TRAIL_STEP"><button data-d="-1">&minus;</button><b>1 s</b><button data-d="1">+</button></span></div>
-          <div class="mrow" title="The trail's stroke width in pixels: 1 to 5.">
+          <div class="mrow" data-set="map" title="The trail's stroke width in pixels: 1 to 5.">
             <span class="lb">Trail width</span><span class="step" data-num="TRAIL_W"><button data-d="-1">&minus;</button><b>2.4 px</b><button data-d="1">+</button></span></div>
-          <div class="mrow" title="How long a death ping lives, in game seconds: 5 to 60.">
+          <div class="mrow" data-set="map" title="How long a death ping lives, in game seconds: 5 to 60.">
             <span class="lb">Death ping linger</span><span class="step" data-num="DEATH_LINGER"><button data-d="-5">&minus;</button><b>30 s</b><button data-d="5">+</button></span></div>
-          <div class="grp" title="These four layers come out of the match's own demo file, so they need the local companion: api.deadlock-api.com has no route for them. Each is a per-bucket aggregate, not a body count.">Demo</div>
-          <div class="mrow" data-demo-row title="Where a team's troopers were on average in each 30 s bucket: a centroid per bucket, faded by age. It is not a body count and not a path.">
+          <div class="grp" data-set="map" title="These four layers come out of the match's own demo file, so they need the local companion: api.deadlock-api.com has no route for them. Each is a per-bucket aggregate, not a body count.">Demo</div>
+          <div class="mrow" data-set="map" data-demo-row title="Where a team's troopers were on average in each 30 s bucket: a centroid per bucket, faded by age. It is not a body count and not a path.">
             <span class="lb">Troopers</span><button class="sw" data-demo="creeps"><span class="knob"></span></button></div>
-          <div class="mrow" data-demo-row title="Lane-boss pushes, 30 s buckets: where each boss was, when it was there.">
+          <div class="mrow" data-set="map" data-demo-row title="Lane-boss pushes, 30 s buckets: where each boss was, when it was there.">
             <span class="lb">Lane bosses</span><button class="sw" data-demo="boss"><span class="knob"></span></button></div>
-          <div class="mrow" data-demo-row title="Neutral camps that were occupied, 60 s buckets. Empty is a real answer: the family returning no rows draws nothing rather than inventing a camp.">
+          <div class="mrow" data-set="map" data-demo-row title="Neutral camps that were occupied, 60 s buckets. Empty is a real answer: the family returning no rows draws nothing rather than inventing a camp.">
             <span class="lb">Neutral camps</span><button class="sw" data-demo="neutral"><span class="knob"></span></button></div>
-          <div class="mrow" data-demo-row title="Objective health over time, 60 s buckets, from the boss tables in the demo.">
+          <div class="mrow" data-set="map" data-demo-row title="Objective health over time, 60 s buckets, from the boss tables in the demo.">
             <span class="lb">Objective health</span><button class="sw" data-demo="hp"><span class="knob"></span></button></div>
-          <div class="mrow" id="demoFetchRow" style="display:none"><span class="lb">Fetch from provider</span>
+          <div class="mrow" data-set="map" id="demoFetchRow" style="display:none"><span class="lb">Fetch from provider</span>
             <button class="mini" id="btnDemoFetch">fetch demo</button></div>
-          <div class="mrow" id="demoCancelRow" style="display:none"><span class="lb">Provider job</span>
+          <div class="mrow" data-set="map" id="demoCancelRow" style="display:none"><span class="lb">Provider job</span>
             <button class="mini" id="btnDemoCancel">cancel</button></div>
-          <div class="mstat" id="demoJobNote" style="display:none"></div>
-          <div class="mstat" id="demoNote"></div>
-          <div class="grp" title="Map, heroes and items are read here first, then from this browser's store, then from the copy shipped beside this page, and only then from api.deadlock-api.com. Refresh is the deliberate escape hatch: it asks the provider for all three, once each, for the day a patch changes them.">Assets</div>
-          <div class="mrow"><span class="lb">Refresh assets</span>
+          <div class="mstat" data-set="map" id="demoJobNote" style="display:none"></div>
+          <div class="mstat" data-set="map" id="demoNote"></div>
+          <div class="grp" data-set="data" title="Map, heroes and items are read here first, then from this browser's store, then from the copy shipped beside this page, and only then from api.deadlock-api.com. Refresh is the deliberate escape hatch: it asks the provider for all three, once each, for the day a patch changes them.">Assets</div>
+          <div class="mrow" data-set="data"><span class="lb">Refresh assets</span>
             <button class="mini" id="btnRefresh">refresh</button></div>
-          <div class="mstat" id="assetNote"></div>
-          <div class="grp" title="Optional, and yours: the key is stored in this browser, sent as X-API-KEY to api.deadlock-api.com and to nothing else, and never put in a URL or a log. It buys a larger share of the provider's queue, nothing more.">API key</div>
-          <div class="mrow"><span class="lb">Your key</span>
+          <div class="mstat" data-set="data" id="assetNote"></div>
+          <div class="grp" data-set="data" title="Optional, and yours: the key is stored in this browser, sent as X-API-KEY to api.deadlock-api.com and to nothing else, and never put in a URL or a log. It buys a larger share of the provider's queue, nothing more.">API key</div>
+          <div class="mrow" data-set="data"><span class="lb">Your key</span>
             <input class="keyin" id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="none">
             <button class="mini" id="keySave">save</button>
             <button class="mini" id="keyClear">clear</button></div>
-          <div class="mstat" id="keyNote"></div>
-          <div class="grp" title="An account id, not a name: the record carries account ids per player and nothing marks which one is you, so this is the only way the page can open on your own match. It is not a secret - it is in every public match record - and clearing it stops the page claiming anyone is you.">You</div>
-          <div class="mrow"><span class="lb">Your account id</span>
+          <div class="mstat" data-set="data" id="keyNote"></div>
+          <div class="grp" data-set="data" title="An account id, not a name: the record carries account ids per player and nothing marks which one is you, so this is the only way the page can open on your own match. It is not a secret - it is in every public match record - and clearing it stops the page claiming anyone is you.">You</div>
+          <div class="mrow" data-set="data"><span class="lb">Your account id</span>
             <input class="keyin" id="youInput" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="none">
             <button class="mini" id="youSave">save</button>
             <button class="mini" id="youClear">clear</button></div>
-          <div class="mstat" id="youNote"></div>
-          <div class="grp" title="The art and the grid disagree, so these rows nudge what the page DRAWS and never the art it draws on. The structures already ship with their own offset (+54 right, +50 down) applied before these rows are read, so 0 / 0 here means as shipped, not no correction. Arrow keys move the selected row; shift steps 5.">Calibrate</div>
-          <div class="mrow calrow" data-cal="s" title="Nudge the structures only. Arrow keys move the selected row; shift steps 5.">
+          <div class="mstat" data-set="data" id="youNote"></div>
+          <div class="grp" data-set="map" title="The art and the grid disagree, so these rows nudge what the page DRAWS and never the art it draws on. The structures already ship with their own offset (+54 right, +50 down) applied before these rows are read, so 0 / 0 here means as shipped, not no correction. Arrow keys move the selected row; shift steps 5.">Calibrate</div>
+          <div class="mrow calrow" data-set="map" data-cal="s" title="Nudge the structures only. Arrow keys move the selected row; shift steps 5.">
             <span class="lb">Structures</span>
             <span class="step cal" data-k="dx"><button data-d="-1">&minus;</button><b>dx 0</b><button data-d="1">+</button></span>
             <span class="sep">&middot;</span>
             <span class="step cal" data-k="dy"><button data-d="-1">&minus;</button><b>dy 0</b><button data-d="1">+</button></span>
           </div>
-          <div class="mrow calrow" data-cal="a" title="Nudge everything the page draws. Arrow keys move the selected row; shift steps 5.">
+          <div class="mrow calrow" data-set="map" data-cal="a" title="Nudge everything the page draws. Arrow keys move the selected row; shift steps 5.">
             <span class="lb">All ink</span>
             <span class="step cal" data-k="dx"><button data-d="-1">&minus;</button><b>dx 0</b><button data-d="1">+</button></span>
             <span class="sep">&middot;</span>
             <span class="step cal" data-k="dy"><button data-d="-1">&minus;</button><b>dy 0</b><button data-d="1">+</button></span>
           </div>
-          <div class="mrow"><span class="lb">Brighten art</span><button class="sw" id="swBright"><span class="knob"></span></button></div>
-          <div class="mstat" id="calNote" title="The art and the grid disagree, so these rows nudge what the page DRAWS and never the art it draws on. The structures already ship with the owner's own offset (+54 right, +50 down), applied before these rows are read: 0 / 0 here means as shipped, not no correction. Everything these rows say is extra on top of that. Clean preset and Everything on zero the two nudges and leave the shipped offset alone; Clean preset also drops the brightening.">structures dx 0 dy 0 &middot; all ink dx 0 dy 0</div>
+          <div class="mrow" data-set="map"><span class="lb">Brighten art</span><button class="sw" id="swBright"><span class="knob"></span></button></div>
+          <div class="mstat" data-set="map" id="calNote" title="The art and the grid disagree, so these rows nudge what the page DRAWS and never the art it draws on. The structures already ship with the owner's own offset (+54 right, +50 down), applied before these rows are read: 0 / 0 here means as shipped, not no correction. Everything these rows say is extra on top of that. Clean preset and Everything on zero the two nudges and leave the shipped offset alone; Clean preset also drops the brightening.">structures dx 0 dy 0 &middot; all ink dx 0 dy 0</div>
           <div class="foot">
+            <button id="menuScope" title="Settings are grouped by the tab they belong to. This shows every group, whichever tab is open.">Show all</button>
             <button id="menuClean">Clean preset</button>
             <button id="menuAll">Everything on</button>
           </div>
@@ -1189,6 +1210,25 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       <div class="dcard"><h4>Damage by source <em id="pvDmgCap"></em></h4><div id="pvDmg"></div></div>
       <div class="dcard" style="grid-column:1/-1"><h4>Build <em id="pvKitCap"></em></h4><div id="pvKit"></div></div>
       <div class="dcard" style="grid-column:1/-1"><h4>Season <em id="pvSeasonCap"></em></h4><div id="pvSeason"></div></div>
+    </div>
+  </section>
+
+  <!-- ============ SEASON, from what this browser has kept ============
+       The same ink as the rest: hairline cards, micro-labels in Pulp, Reaver for the one figure that matters, the
+       patron colours only where a side is meant. ============ -->
+  <section class="panev" id="pvSeason">
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
+      <h3>Season</h3>
+      <span class="cap" id="seasonNote">recorded on this machine &middot; every match opened here is added once</span>
+      <span style="flex:1"></span>
+      <button class="mini" id="seasonForget" title="Drop the recorded list on this machine">forget</button>
+    </div>
+    <div id="sxSummary"></div>
+    <div class="dgrid">
+      <div class="dcard"><h4>Most played <em id="sxAgentCap"></em></h4><div id="sxAgents"></div></div>
+      <div class="dcard"><h4>Best agent <em>by win rate, three games or more</em></h4><div id="sxBest"></div></div>
+      <div class="dcard" style="grid-column:1/-1"><h4>Teammates <em id="sxMateCap"></em></h4><div id="sxMates"></div></div>
+      <div class="dcard" style="grid-column:1/-1"><h4>Recent form <em>newest first</em></h4><div id="sxForm"></div></div>
     </div>
   </section>
 
@@ -2585,6 +2625,8 @@ window.onerror = function(msg, src, line, col, err){
         var whom = document.getElementById("dockWho");
         if (whom && !whom.textContent) whom.textContent = players[YOU].name;
       }
+      // the Settings row was written before the roster existed, so it must be re-read once there is one
+      if (typeof youEcho === "function") youEcho();
 
       // Kills: a death's killer names the player who got it, so this is the record's own pairing.
       var byPlayerSlot = {};
@@ -4444,6 +4486,16 @@ window.onerror = function(msg, src, line, col, err){
           (p.icon ? '<img src="' + esc(p.icon) + '" alt="">' : initials(p.hero)) + '<em class="d"></em></span>';
       }).join("");
       BLOCK[team].dots = host.querySelectorAll(".av");
+      // A portrait in the band is a player, so it behaves like every other place one is drawn: a click focuses him
+      // everywhere - the map rings him, the feed keeps his rows, and the band draws his duel instead of the team lead.
+      Array.prototype.forEach.call(BLOCK[team].dots, function(dot, idx){
+        dot.style.cursor = "pointer";
+        dot.addEventListener("click", function(ev){
+          ev.stopPropagation();
+          var pl = list[idx];
+          if (pl) focusToggle(pl.i);
+        });
+      });
     });
   }
 
@@ -4805,6 +4857,39 @@ window.onerror = function(msg, src, line, col, err){
   }
 
   function signed(n){ return (n > 0 ? "+" : "") + n; }
+  /* ---------------- the menu, scoped to the tab ----------------
+     Twenty rows in one list is a wall, and most of them belong to one pane: the art, the overlays, the trail widths and
+     the four demo layers are the map's business and read as noise while you are looking at a scoreboard. A group
+     declares its scope with data-set, and the menu shows the groups that belong to the open tab plus the ones that
+     belong to every tab. "Show all" is the way back to the whole list, and it is remembered. */
+  var SCOPE_KEY = CACHE_PREFIX + "scopeset";
+  function menuScopeAll(){ return qRead(SCOPE_KEY) === "all"; }
+  function paintMenuScope(){
+    var all = menuScopeAll(), m = document.getElementById("menu");
+    if (!m) return;
+    var scope = VIEW === "map" ? "map" : "data";
+    Array.prototype.forEach.call(m.querySelectorAll("[data-set]"), function(el){
+      var set = el.getAttribute("data-set");
+      // "data" settings are every tab's business; everything else is its own tab's
+      var show = all || set === "data" || set === scope || (VIEW !== "map" && set === "map" && false);
+      el.style.display = show ? "" : "none";
+    });
+    var b = document.getElementById("menuScope");
+    if (b){
+      b.textContent = all ? "Fit to tab" : "Show all";
+      b.title = all ? "Show only the settings that belong to the open tab" :
+        "Settings are grouped by the tab they belong to. This shows every group, whichever tab is open.";
+    }
+  }
+  (function(){
+    var b = document.getElementById("menuScope");
+    if (b) b.addEventListener("click", function(ev){
+      ev.stopPropagation();
+      qStore(SCOPE_KEY, menuScopeAll() ? "tab" : "all");
+      paintMenuScope();
+    });
+  })();
+
   function renderCal(){
     Array.prototype.forEach.call(document.querySelectorAll(".calrow"), function(row){
       var which = row.getAttribute("data-cal"), o = CAL[which];
@@ -5880,7 +5965,7 @@ window.onerror = function(msg, src, line, col, err){
   var VIEW_STORE = CACHE_PREFIX + "view";
   var VIEW = "map";
 
-  var VIEWS = { map: 1, board: 1, table: 1, player: 1, vs: 1 };
+  var VIEWS = { map: 1, board: 1, table: 1, player: 1, vs: 1, season: 1 };
   /* True when at least one player carries a position stream: that, and not the record's presence, is what a map
      needs. A metadata document alone is twelve rows of numbers with nowhere to put them. */
   function mapReady(){
@@ -5925,6 +6010,7 @@ window.onerror = function(msg, src, line, col, err){
       paintTimeline();
       paintAll();
     }
+    paintMenuScope();          // the menu follows the tab: its own groups, plus the ones every tab needs
     if (remember !== false) cachePut(VIEW_STORE, VIEW);
   }
 
@@ -6001,7 +6087,8 @@ window.onerror = function(msg, src, line, col, err){
     return t1[0] || players[0] || null;
   }
   function renderActiveView(){
-    if (VIEW === "board") renderBoard();
+    if (VIEW === "season") renderSeason();
+    else if (VIEW === "board") renderBoard();
     else if (VIEW === "table") renderTable();
     else if (VIEW === "player") renderDossier();
     else if (VIEW === "vs") renderVS();
@@ -6170,7 +6257,13 @@ window.onerror = function(msg, src, line, col, err){
       gpm: Math.round((worth || 0) / (t / 60)),
       dmg: Number(smp.player_damage) || 0, taken: Number(smp.player_damage_taken) || 0,
       heal: Number(smp.player_healing) || 0, lh: Number(smp.creep_kills) || 0, dn: Number(smp.denies) || 0,
-      at: Date.now()
+      at: Date.now(),
+      // the teammates are kept as well, because "who do I win with" cannot be answered from my own line alone
+      mates: players.filter(function(q){ return q.team === me.team && q.i !== me.i; }).map(function(q){
+        var kd = kdaAt(q, t), nm = "";
+        try { nm = nameOf(q) || ""; } catch (e) { nm = ""; }
+        return { a: q.account || "", nm: nm, h: q.hero, k: kd.k, d: kd.d, a: kd.a === null ? 0 : kd.a };
+      })
     };
     var list = seasonLoad().filter(function(x){ return x && x.id !== rec.id; });
     list.push(rec);
@@ -6212,6 +6305,133 @@ window.onerror = function(msg, src, line, col, err){
       }).join("") + "</div>";
     if (cap) cap.textContent = n + " match" + (n === 1 ? "" : "es") + " \u00b7 kept in this browser";
   }
+
+  /* ---------------- the season, as a page ----------------
+     The same grammar as every other panel: hairline cards, a micro-label in Pulp, one figure in Reaver. The bars are a
+     share of the busiest agent, not of a score, so they answer "who do I actually play" at a glance. */
+  function seasonGroup(list, pick){
+    var out = {};
+    list.forEach(function(x){
+      var key = pick(x);
+      if (!key) return;
+      out[key] = out[key] || { n: 0, w: 0, k: 0, d: 0, a: 0, souls: 0, secs: 0 };
+      var g = out[key];
+      g.n++; g.w += x.win ? 1 : 0; g.k += x.k || 0; g.d += x.d || 0; g.a += x.a || 0;
+      g.souls += x.souls || 0; g.secs += x.t || 0;
+    });
+    return out;
+  }
+  function seasonBars(groups, what, note){
+    var keys = Object.keys(groups).sort(function(x, y){ return groups[y].n - groups[x].n; }).slice(0, 8);
+    if (!keys.length) return '<div class="dempty">nothing recorded yet</div>';
+    var max = groups[keys[0]].n;
+    return keys.map(function(k){
+      var g = groups[k], pct = max ? Math.round((g.n / max) * 100) : 0;
+      var rate = g.n ? Math.round((g.w / g.n) * 100) : 0;
+      return '<div class="sxrow"><span class="h">' + esc(k) + "</span>" +
+        '<span class="b"><i style="width:' + pct + '%"></i></span>' +
+        '<span class="n">' + g.n + "</span>" +
+        '<span class="r" title="' + esc(g.w + " of " + g.n + " won") + '">' + rate + "%</span>" +
+        '<span class="k" title="kills / deaths / assists across these games">' + g.k + "/" + g.d + "/" + g.a + "</span></div>";
+    }).join("") + (note ? '<div class="dempty" style="margin-top:6px">' + esc(note) + "</div>" : "");
+  }
+  function renderSeason(){
+    var list = seasonLoad().filter(function(x){ return x && x.id; });
+    var sum = document.getElementById("sxSummary");
+    if (!sum) return;
+    if (!list.length){
+      sum.innerHTML = '<div class="dcard"><div class="dempty">nothing recorded yet \u00b7 open a match on the Player ' +
+        'tab and it is added here, once</div></div>';
+      ["sxAgents", "sxBest", "sxMates", "sxForm"].forEach(function(id){
+        var el = document.getElementById(id); if (el) el.innerHTML = "";
+      });
+      return;
+    }
+    var n = list.length, w = 0, k = 0, d = 0, a = 0, souls = 0, secs = 0;
+    list.forEach(function(x){
+      w += x.win ? 1 : 0; k += x.k || 0; d += x.d || 0; a += x.a || 0; souls += x.souls || 0; secs += x.t || 0;
+    });
+    var best = list.slice().sort(function(x, y){
+      return (y.souls / Math.max(1, y.t)) - (x.souls / Math.max(1, x.t));
+    })[0];
+    sum.innerHTML = '<div class="tiles">' +
+      [["matches", n, "recorded"],
+       ["won", w + " / " + n, n ? Math.round((w / n) * 100) + "% of them" : ""],
+       ["k / d / a", k + " / " + d + " / " + a, "totals"],
+       ["souls", thousands(souls), secs ? thousands(Math.round(souls / (secs / 60))) + " per minute" : ""],
+       ["played", secs >= 5400 ? (Math.round(secs / 360)) / 10 + " h" : Math.round(secs / 60) + " min", "match time"],
+       ["best game", best ? thousands(best.souls) + " souls" : "\u2014", best ? esc(best.hero) : ""]
+      ].map(function(x){
+        return '<div class="tile"><span>' + x[0] + "</span><b>" + esc(String(x[1])) + "</b><i>" + esc(x[2]) + "</i></div>";
+      }).join("") + "</div>";
+
+    var agents = seasonGroup(list, function(x){ return x.hero; });
+    var el;
+    if ((el = document.getElementById("sxAgents"))) el.innerHTML = seasonBars(agents, "played");
+    var cap = document.getElementById("sxAgentCap");
+    if (cap) cap.textContent = Object.keys(agents).length + " agents";
+
+    if ((el = document.getElementById("sxBest"))){
+      var ranked = Object.keys(agents).filter(function(x){ return agents[x].n >= 3; })
+        .sort(function(x, y){
+          var rx = agents[x].w / agents[x].n, ry = agents[y].w / agents[y].n;
+          return (ry - rx) || (agents[y].n - agents[x].n);
+        });
+      var pick = ranked[0] || Object.keys(agents).sort(function(x, y){ return agents[y].n - agents[x].n; })[0];
+      if (!pick){ el.innerHTML = '<div class="dempty">nothing recorded yet</div>'; }
+      else {
+        var g = agents[pick];
+        el.innerHTML = '<div style="display:flex;align-items:baseline;gap:9px">' +
+          '<b style="font-family:var(--f-sans);font-size:17px;color:var(--ink);font-weight:400">' + esc(pick) + "</b>" +
+          '<span class="cap">' + g.n + " games</span></div>" +
+          '<div class="tiles" style="margin-top:7px"><div class="tile"><span>win rate</span><b>' +
+          Math.round((g.w / g.n) * 100) + "%</b><i>" + g.w + " of " + g.n + "</i></div>" +
+          '<div class="tile"><span>k / d / a</span><b>' + g.k + "/" + g.d + "/" + g.a + "</b><i>across them</i></div></div>" +
+          (ranked.length ? "" : '<div class="dempty" style="margin-top:6px">no agent has three games yet \u00b7 ' +
+            'showing the most played instead</div>');
+      }
+    }
+
+    /* TEAMMATES ARE ACCOUNT IDS, NOT HEROES. Grouping by hero merged two different people who happened to play the
+       same one; the record carries each player's account id, so that is the key and the resolved Steam name is the
+       label (with the hero as the fallback while a name has not been resolved yet). */
+    var mates = {}, mateNames = {};
+    list.forEach(function(x){
+      (x.mates || []).forEach(function(m){
+        if (!m) return;
+        var key = m.a || (m.h ? "hero:" + m.h : "");
+        if (!key) return;
+        mates[key] = mates[key] || { n: 0, w: 0, k: 0, d: 0, a: 0 };
+        var g2 = mates[key];
+        g2.n++; g2.w += x.win ? 1 : 0; g2.k += m.k || 0; g2.d += m.d || 0; g2.a += m.a || 0;
+        if (m.nm) mateNames[key] = m.nm;
+        else if (!mateNames[key]) mateNames[key] = m.h || key;
+      });
+    });
+    var byName = {};
+    Object.keys(mates).forEach(function(k){ byName[mateNames[k] || k] = mates[k]; });
+    if ((el = document.getElementById("sxMates"))) el.innerHTML = seasonBars(byName, "together",
+      "the same Steam account across matches; a name that has not been resolved yet shows the hero instead");
+    var mcap = document.getElementById("sxMateCap");
+    if (mcap) mcap.textContent = Object.keys(mates).length + " " +
+      (Object.keys(mates).length === 1 ? "player" : "players") + " \u00b7 by account";
+
+    if ((el = document.getElementById("sxForm"))){
+      el.innerHTML = list.slice().sort(function(x, y){ return (y.at || 0) - (x.at || 0); }).slice(0, 24)
+        .map(function(x){
+          return '<span class="sxres ' + (x.win ? "w" : "l") + '" title="' + esc((x.hero || "?") + " \u00b7 " +
+            (x.win ? "won" : "lost") + " \u00b7 " + Math.round((x.t || 0) / 60) + " min \u00b7 " +
+            (x.k || 0) + "/" + (x.d || 0) + "/" + (x.a || 0)) + '">' + (x.win ? "W" : "L") + "</span>";
+        }).join("") || '<div class="dempty">nothing recorded yet</div>';
+    }
+  }
+  (function(){
+    var b = document.getElementById("seasonForget");
+    if (b) b.addEventListener("click", function(){
+      try { localStorage.removeItem(SEASON_KEY); } catch (e) { /* no store */ }
+      renderSeason();
+    });
+  })();
 
   /* ---------------- the player's own page ---------------- */
   function dRow(t, who, extra, seekTo2){
