@@ -30,25 +30,28 @@ patched.
 
 ## Install
 
+### Download
+
+[`dmm/files/2dpoststats.zip`](dmm/files/2dpoststats.zip) — 17 KB: the pak plus a `README.txt` with the same steps.
+Or just the pak on its own: [`dmm/files/2dpoststats.vpk`](dmm/files/2dpoststats.vpk).
+
+1. Copy `2D-POSTSTATS_v156.vpk` into `<Deadlock>/game/citadel/addons/`, renamed to **`pak01_dir.vpk`**.
+2. Relaunch. Paks are read at startup.
+3. Open a match from the Career tab, or finish one, and press the map button on the post-game screen.
+
+**The pak number is the whole trick.** Only one pak can own the post-game page and the **lowest number wins**, so a
+spectator HUD or a hand-made `pak01` will take that page from us. Running QOLLOCK? Its page and ours are the same
+Valve file — ours at a lower number means this page and no QOLLOCK board; a higher number means QOLLOCK's board and no
+map button.
+
 ### Deadlock Mod Manager
 
-The manager installs the pak; nothing else is needed for the mod to work. Use the **Mods Store** in Deadlock Mod
-Manager (or [deadlockmods.com](https://deadlockmods.com)) and install this mod from there.
+When this mod is in the manager's Mods Store, that is the one-click route. It is not listed yet; the download above is
+what works today.
 
-> **Heads-up about one-click links.** This repo also publishes a *native mod source* at
-> [`dmm/dmm-source.json`](dmm/dmm-source.json) — a descriptor the manager can read directly, with release history and
-> verifiable hashes. The protocol it uses is documented by the manager's own docs but **not shipped in any released
-> build yet** (2.3.0 is current and cannot read it). So until that ships, the Store route above is the one that works.
-> The source is ready and valid for the day it does; [`dmm/links.json`](dmm/links.json) holds the two links.
-
-### Manually
-
-Download [`dmm/files/2dpoststats.vpk`](dmm/files/2dpoststats.vpk) and copy it into
-`<Deadlock>/game/citadel/addons/` as `pak01_dir.vpk`. The number matters: **the lowest `pakNN` that ships the
-post-game page wins**, and a pak from another mod that owns that page (a spectator HUD, for instance, or a hand-crafted
-`pak01`) will take it from us.
-
-Open a match from the Career tab, or finish one, and press the map button on the post-game screen.
+The repo also publishes a manager *source* at [`dmm/dmm-source.json`](dmm/dmm-source.json), with every pak pinned by
+size and SHA-256. **No released manager build can read that format yet** (2.3.0 is current), so its one-click links in
+[`dmm/links.json`](dmm/links.json) do nothing for now. It is kept valid for the day one can.
 
 ### The optional helper
 
