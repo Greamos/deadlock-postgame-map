@@ -4488,6 +4488,14 @@
   var AUTO_SOURCES = { hud: 1, state: 1, announced: 1, click: 1 };
   function recentFromPerson(source){ return !!AUTO_SOURCES[String(source || "")]; }
   var AUTO = { tried: false, closed: false, id: "", why: "" };
+  /* WHEN THIS DOCUMENT OPENED, in epoch seconds. A claim timestamped before this belongs to the match that was already
+     on screen when the panel opened; one timestamped after it can only come from something the person did since, and
+     that is the only kind this watcher acts on. It is how "click A, go back, click B" works while the panel is still
+     open: the game will not name B (it is throttled), so the only evidence that B was chosen is the claim itself. */
+  var OPENED_AT = Math.floor(Date.now() / 1000);
+  var CLAIM_EVERY = 4000;          // one loopback request every four seconds, and only while this panel exists
+  // Which claim this document has already obeyed, so a re-read of the same one cannot reload the same match twice.
+  var CLAIM_SEEN = 0;
   var AUTO_WORD_HUD = "opened automatically from the HUD note, the game is not answering match details";
   var AUTO_WORD_STATE = "opened automatically from the live match state, the game is not answering match details";
   var AUTO_WORD_CLICK = "opened because you picked it in match history";
@@ -4539,6 +4547,38 @@
       : AUTO_WORD_HUD;
     openMatch(id, false);                        // the ordinary path: loadInto decides how it is drawn
     return true;
+  }
+
+  /* A SWITCH THAT DOES NOT RELOAD THE PANEL. The pak navigates when the game names a new match, but a throttled page
+     never names one — that is the whole reason this exists. So the document that is already open watches the one claim
+     that can mean "a different match was chosen": /recent saying `note_source: "click"` with a timestamp from after
+     this document opened. It then loads that match in place, exactly as a picker row does, and remembers which claim
+     it obeyed so the same one is never loaded twice.
+     Deliberately narrow: only a click (a HUD note is a guess about the match in front of you, not a request), only a
+     newer timestamp than this document, only while nothing else is loading, and never after the person closed the
+     card. A loopback read every four seconds is the cheapest thing on this page; the game's own request is the one
+     that is rationed. */
+  function watchClaims(){
+    if (!LOCAL.ok) return;                     // no companion: there is nothing to ask, and nothing to switch to
+    fetch(LOCAL_BASE + "/recent", { mode: "cors", cache: "no-store" }).then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(doc){
+      var id = doc && matchId(doc.id);
+      var at = doc && Number(doc.at);
+      if (!id || !isFinite(at)) return;
+      if (String(doc.note_source || "") !== "click") return;
+      if (at < OPENED_AT) return;               // a claim from before this document: not something done since
+      if (at <= CLAIM_SEEN) return;             // the claim this document already obeyed
+      if (AUTO.closed) return;                  // they closed the card; their answer stands
+      if (id === (MATCH && MATCH.id)) { CLAIM_SEEN = at; return; }   // that is the match already on screen
+      if (CURRENT && CURRENT !== id) return;    // a load is already in flight for something else
+      CLAIM_SEEN = at;
+      AUTO.id = id;
+      AUTO.why = AUTO_WORD_CLICK;
+      openMatch(id, false);
+    }).catch(function(){}).then(function(){
+      setTimeout(watchClaims, CLAIM_EVERY);
+    });
   }
 
   // The count behind the disclosure's label: the ids only, no statuses, one request, and only while the card is up.
@@ -7604,6 +7644,40 @@
         (sold ? " (sold " + fmt(Number(it.sold_time_s)) + ")" : "");
     }).join(" \u00b7 ");
   }
+  /* A FAILED MASK IS SILENT. The item art is not an <img>: it is a CSS mask on an <i>, so the fetch belongs to the
+     style engine, fires no error event on the element, and a 404 leaves exactly the box an item with no art leaves.
+     So each URL is probed once as an Image; a URL that comes back bad is drawn as the item's first letter in the
+     row's own placeholder box, which a slot that is merely empty never shows. The probe starts on first use, the
+     answer is remembered for the page, and the rows are repainted in place when it arrives. */
+  var ICON_FAILED = {}, ICON_ASKED = {};
+  function iconFailed(url){
+    if (!url) return false;
+    if (ICON_FAILED[url] === true) return true;
+    if (ICON_ASKED[url]) return false;      // still in flight: draw the mask, repaint if it comes back bad
+    ICON_ASKED[url] = true;
+    var probe = new Image();
+    probe.onerror = function(){ ICON_FAILED[url] = true; repaintKits(); };
+    probe.src = url;
+    return false;
+  }
+  /* Same class and the same box as the no-art slot, so no new styling is needed for it: the letter is the only
+     difference, and it is what makes a server that stopped serving art look different from a purchase not made yet. */
+  function kitPh(sold, title, letter){
+    return '<span class="ph' + (sold ? " sold" : "") + '" title="' + esc(title) + '" style="display:flex;' +
+      "align-items:center;justify-content:center;font-family:var(--f-block);font-size:8px;line-height:1;color:var(--ink44)\">" +
+      esc(letter) + "</span>";
+  }
+  /* Only the cards' item rows are rebuilt, never the board: a repaint that redrew the board would reset the panels'
+     scroll position for an icon that failed somewhere off screen. */
+  function repaintKits(){
+    if (VIEW !== "board" || BVIEW !== "items") return;
+    players.forEach(function(p){
+      var el = p._el;
+      if (!el || !el.kit) return;
+      el.sig = buildSig(p, clockT);
+      el.kit.innerHTML = kitHtml(p, clockT);
+    });
+  }
   /* One row AS OWNED at clockT: something bought later is not on the card yet, and something sold by then stays on it,
      dimmed, because it was part of the build and the record says when it left. At the end of the clock this is the
      final row the card has always shown. */
@@ -7618,21 +7692,31 @@
       var known = ITEM_BY_ID[it.item_id] || null;
       var title = (known ? known.name : "item " + it.item_id) + " \u00b7 bought " + fmt(bought) +
         (soldAt > 0 ? " \u00b7 sold " + fmt(soldAt) : "");
-      out.push(known && known.icon
-        ? '<i class="it' + (sold ? " sold" : "") + '" title="' + esc(title) + '" style="background:' +
+      if (known && known.icon && !iconFailed(known.icon)){
+        out.push('<i class="it' + (sold ? " sold" : "") + '" title="' + esc(title) + '" style="background:' +
           esc(known.tint || "rgba(255,239,215,.72)") + ";-webkit-mask-image:url(" + esc(known.icon) +
-          ");mask-image:url(" + esc(known.icon) + ')"></i>'
-        : '<span class="ph' + (sold ? " sold" : "") + '" title="' + esc(title) + '"></span>');
+          ");mask-image:url(" + esc(known.icon) + ')"></i>');
+      } else if (known && known.icon){
+        // the table knows this item and the file did not arrive: the slot keeps its size and carries the item's
+        // first letter, so it cannot be read as a purchase that has not happened yet
+        out.push(kitPh(sold, title, String(known.name || "?").charAt(0).toUpperCase()));
+      } else {
+        out.push('<span class="ph' + (sold ? " sold" : "") + '" title="' + esc(title) + '"></span>');
+      }
     }
     return out.join("");
   }
   /* The row is drawn even when it is empty: a card with one purchase would otherwise be two lines shorter than its
-     neighbours, and the icon rows would step up and down the panel instead of lining up across it. */
+     neighbours, and the icon rows would step up and down the panel instead of lining up across it. What it says when
+     it is empty is the whole point of the row: at a playhead before the first purchase there are no slots to draw, and
+     a run of empty boxes for that reads as art that failed to load. One muted label in the row's own place says which
+     of the two it is, and it says it per row, because the build row and the ability row fill at different clocks. */
   function kitRow(p, t, kind, label){
     var icons = kitIcons(p, t, kind);
     return '<span class="krow ' + kind + '"><b>' + label + "</b>" +
       '<span class="bk" title="' + esc(kitTitle(p, kind) || "nothing bought") + '">' +
-      (icons || '<span class="none">&mdash;</span>') + "</span></span>";
+      (icons || '<span class="none">' + (kind === "ab" ? "no abilities yet" : "no purchases yet") + "</span>") +
+      "</span></span>";
   }
   function kitHtml(p, t){
     return kitRow(p, t, "b", "build") + kitRow(p, t, "ab", "abilities");
@@ -8021,8 +8105,11 @@
   function cardHtml(p){
     var t = clockT, s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
     var bits = sampleBits(s), kit = kitHtml(p, t), nm = nameOf(p);
+    /* The portrait is the one real <img> on the card, so it can report its own failure: it becomes the same empty
+       face box a player with no portrait already gets, which is a visible placeholder rather than a blank column. */
     var face = p.icon
-      ? '<img class="face" src="' + esc(p.icon) + '" alt="">'
+      ? '<img class="face" src="' + esc(p.icon) + '" alt="" onerror="this.className=&#39;face ph&#39;;' +
+        'this.removeAttribute(&#39;src&#39;)">'
       : '<span class="face ph"></span>';
     return '<button class="pc" data-i="' + p.i + '" title="' + esc(cardTitle(p, t)) + ' \u00b7 opens this player on the map">' +
       face +
@@ -8260,6 +8347,7 @@
          byte-identical to the one that shipped. */
       showPicker();
       autoRecent();
+      watchClaims();
       return;
     }
     /* the header says which match is being fetched from the first frame: a page that is loading and a page with no
@@ -8267,6 +8355,9 @@
     var line = document.getElementById("matchLine");
     if (line){ line.textContent = "match " + id + " \u00b7 loading"; line.title = "opened from #m=" + id; }
     openMatch(id, false);
+    // Started here as well as in the no-id path: a document that opened straight onto a match must still notice a
+    // later click on another one, because the pak cannot navigate a throttled page to it.
+    watchClaims();
   }
   function loadInto(id){
     var mine = ++LOAD_GEN;
