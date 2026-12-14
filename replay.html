@@ -2517,8 +2517,8 @@ window.onerror = function(msg, src, line, col, err){
       /* WHOSE SIDE IS THE BOTTOM. The two cores sit at opposite ends of the map, so the turn is decided by the record
          and not by taste: the local player's own core goes to the bottom edge. Nothing in the payload says which
          player is local, so the pak names him (#you=<slot>); with no such name the manual switch rules. */
-      if (HASH.you !== undefined || HASH.p !== undefined){
-        YOU_ID = String(HASH.you !== undefined ? HASH.you : HASH.p);
+      if (HASH.you !== undefined){
+        YOU_ID = String(HASH.you);
         try { localStorage.setItem("ps2d:you", YOU_ID); } catch (e) { /* no store: the hash still works */ }
       }
       if (YOU_ID){
@@ -3892,9 +3892,19 @@ window.onerror = function(msg, src, line, col, err){
     for (var i = 0; i < list.length; i++) if (list[i].slot === p.slot) return list[i];
     return list[0] || null;
   }
+  /* WHOSE COLOUR IS ON TOP. On the team plot, amber above and sapphire below are the two patrons and the reading is
+     fixed. On the player and VS plots the plot is a duel between two PEOPLE, so the colour has to follow the people:
+     above the line is "the one on the left of the label is ahead", painted in HIS team's colour, and below is the
+     other one ahead in his. Without this a winning Archmother was drawn in the Hidden King's amber.
+     `teamHex` is the same two colours the map and the blocks use; SVG attributes need a literal, not a var(). */
+  var TEAM_HEX = { 1: "#E8920C", 2: "#4D7FE0" };
+  function teamHex(team){ return TEAM_HEX[Number(team) === 2 ? 2 : 1]; }
   function bandMode(){
     if (VIEW === "vs" && VS.a !== null && VS.b !== null && players[VS.a] && players[VS.b]) return "vs";
     if (sel !== null && players[sel]) return "player";
+    /* On the Player tab the subject is already chosen - you, or whoever #p= / a click put there - so the plot is his
+       duel rather than the team lead he did not ask to see. */
+    if (VIEW === "player" && players.length) return "player";
     return "team";
   }
   function worthSeries(p){
@@ -3912,12 +3922,14 @@ window.onerror = function(msg, src, line, col, err){
   function bandSeries(){
     var mode = bandMode(), vals, meta = { mode: mode };
     if (mode === "player"){
-      var p = players[sel], q = oppositeOf(p), a = worthSeries(p), b = q ? worthSeries(q) : null;
+      var p = (sel !== null ? players[sel] : null) || defaultPlayer();
+      var q = oppositeOf(p), a = worthSeries(p), b = q ? worthSeries(q) : null;
       vals = COL_T.map(function(t, i){
         if (a[i] === null) return null;
         return (b && b[i] !== null) ? a[i] - b[i] : a[i];
       });
       meta.p = p; meta.q = q;
+      meta.upHex = teamHex(p.team); meta.dnHex = teamHex(q ? q.team : (p.team === 1 ? 2 : 1));
       meta.up = q ? p.name + " ahead of " + q.name : p.name + " net worth";
       meta.dn = q ? q.name + " ahead of " + p.name : "no opposite player in this record";
       meta.lab = (q ? p.name + " \u2212 " + q.name : p.name) + " \u00b7 souls";
@@ -3928,10 +3940,12 @@ window.onerror = function(msg, src, line, col, err){
         return va[i] - vb[i];
       });
       meta.p = pa; meta.q = pb;
+      meta.upHex = teamHex(pa.team); meta.dnHex = teamHex(pb.team);
       meta.up = pa.name + " ahead"; meta.dn = pb.name + " ahead";
       meta.lab = pa.name + " \u2212 " + pb.name + " \u00b7 souls";
     } else {
       vals = SERIES.lead.slice();
+      meta.upHex = teamHex(1); meta.dnHex = teamHex(2);
       meta.up = teamLabel(1) + " ahead"; meta.dn = teamLabel(2) + " ahead";
       meta.lab = "soul lead";
     }
@@ -3962,6 +3976,17 @@ window.onerror = function(msg, src, line, col, err){
       dn.push(x + "," + Math.max(mid, y).toFixed(1));
     }
     var d = "M" + line.join(" L");
+    var cu = meta.upHex || TEAM_HEX[1], cd2 = meta.dnHex || TEAM_HEX[2];
+    function tint(hex, a){
+      var n = parseInt(hex.slice(1), 16);
+      return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+    }
+    var upPath = document.getElementById("leadUp"), dnPath = document.getElementById("leadDn");
+    if (upPath) upPath.setAttribute("stroke", cu);
+    if (dnPath) dnPath.setAttribute("stroke", cd2);
+    var upFill = document.getElementById("fillUp"), dnFill = document.getElementById("fillDn");
+    if (upFill) upFill.setAttribute("fill", tint(cu, 0.2));
+    if (dnFill) dnFill.setAttribute("fill", tint(cd2, 0.2));
     document.getElementById("leadUp").setAttribute("d", d);
     document.getElementById("leadDn").setAttribute("d", d);
     document.getElementById("fillUp").setAttribute("d",
@@ -4095,7 +4120,8 @@ window.onerror = function(msg, src, line, col, err){
       var el = svgEl("path", { "class": "bmk", "data-t": String((Number(d.t) || 0).toFixed(1)),
         d: "M" + x.toFixed(1) + " " + y1.toFixed(1) + " L" + (x - 3.4).toFixed(1) + " " +
         y0.toFixed(1) + " L" + (x + 3.4).toFixed(1) + " " + y0.toFixed(1) + " Z",
-        fill: up ? "#E8920C" : "#4D7FE0", opacity: ".95" });
+        fill: up ? (BANDSER && BANDSER.upHex ? BANDSER.upHex : "#E8920C")
+                 : (BANDSER && BANDSER.dnHex ? BANDSER.dnHex : "#4D7FE0"), opacity: ".95" });
       el.appendChild(svgEl("title", {})).textContent = d.kName + " killed " + d.vName + " at " + fmt(d.t);
       kg.appendChild(el);
     });
@@ -5931,6 +5957,11 @@ window.onerror = function(msg, src, line, col, err){
        carries and what the ingest ledger records - 417558716 on this machine, at slot 5, 7, 9 or 11 depending on the
        match. A bare slot is still accepted. With neither, the richest player of team 1 stands in, and the head says
        nothing about being "you" because it is not. */
+    // an explicit "show me this one" wins over the default identity: #p= is a request, #you= is who you are
+    if (HASH.p !== undefined){
+      var asked = players.filter(function(q){ return String(q.slot) === String(HASH.p); })[0];
+      if (asked) return asked;
+    }
     if (YOU !== null && playerAt(YOU)) return playerAt(YOU);
     if (YOU_ID){
       var byId = players.filter(function(q){ return String(q.account || "") === String(YOU_ID); })[0] ||
