@@ -387,9 +387,15 @@
   var ART_DEBUG = /[?&]art=1/.test(String(location.search || ""));
   var ART_LINES = [];
   function artLog(text){
+    /* SILENT UNLESS ASKED. This diagnostic exists to be read with `&art=1`; the title channel it reports
+       through is a shared one — the host logs every title a page sets — and reporting on every ordinary load
+       buried the log in fourteen "art:" lines per open. The answer it was built for is recorded (a portrait
+       loads through the helper at 184x184 and the same URL direct from Steam's CDN at 184x184, so the bytes
+       arrive and paint), so it now speaks only when the flag asks it to. */
+    if (!ART_DEBUG) return;
     ART_LINES.push(String(text));
     if (ART_LINES.length > 14) ART_LINES.shift();
-    if (ART_DEBUG){
+    {
       var box = document.getElementById("artLog");
       if (!box){
         box = document.createElement("pre");
