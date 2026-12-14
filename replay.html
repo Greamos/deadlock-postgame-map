@@ -303,6 +303,14 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .ev .ttk{font-family:var(--f-block);font-size:8px;letter-spacing:.6px;color:var(--ink27);flex:0 0 auto}
 .ev .tx{flex:1;line-height:1.35}
 .ev .tx b{color:var(--ink);font-weight:400}
+/* a feed row is two sides and one event: portrait + name, the event's own glyph, portrait + name. The sentence it
+   used to print is the row's title, so nothing is lost and nothing is said twice. */
+.ev .pl{display:flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto}
+.ev .pl b{font-family:var(--f-block);font-size:8.5px;letter-spacing:.7px;text-transform:uppercase;color:var(--ink67);
+  font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:80px}
+.ev .pl b:hover{color:var(--ink)}
+.ev .ob{font-family:var(--f-block);font-size:9px;letter-spacing:.8px;text-transform:uppercase;color:var(--gold);
+  flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ev.amber .t{color:var(--t1)}
 .ev.sapphire .t{color:var(--t2)}
 
@@ -400,7 +408,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    block scrolls — six 20px hero icons and the three readouts fit inside 210px. The blocks are exactly as tall as
    the graph (--band-h), so their last row — the hero icons — ends on the graph's own bottom edge instead of
    printing over the axis labels underneath it. */
-.band{--band-h:92px;display:grid;grid-template-columns:210px minmax(0,1fr) 210px;gap:8px;align-items:start;
+.band{--band-h:124px;display:grid;grid-template-columns:210px minmax(0,1fr) 210px;gap:8px;align-items:start;
   padding:8px 10px 10px;border-bottom:1px solid var(--ink06)}
 .band .mid{min-width:0;display:flex;flex-direction:column;justify-content:flex-start}
 .tb{display:flex;flex-direction:column;gap:2px;justify-content:space-between;height:var(--band-h);min-width:0}
@@ -431,7 +439,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tb .heroes .av.dim{opacity:.22}
 /* 92px, not 70: each half needs room for a real lead and a real deficit to end visibly inside the plate instead of
    lying on its border. The height comes out of the plot, which fitPlot() measures and re-fits. */
-.graph{position:relative;height:var(--band-h,92px);margin:0;border-bottom:1px solid var(--ink06);overflow:hidden}
+.graph{position:relative;height:var(--band-h,124px);margin:0;border-bottom:1px solid var(--ink06);overflow:hidden}
 .graph .leadlab{position:absolute;left:4px;top:50%;transform:translateY(-50%);font-family:var(--f-block);
   font-size:7.5px;letter-spacing:1.4px;color:var(--ink44);pointer-events:none;z-index:4}
 .graph svg{position:absolute;inset:0;width:100%;height:100%}
@@ -461,6 +469,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 
 .legend{display:flex;gap:14px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--ink06);
   font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27)}
+.legend .off{display:none}
 .legend i{display:inline-block;width:8px;height:8px;margin-right:4px;vertical-align:middle}
 .legend .ramp{display:inline-flex}
 .legend .ramp b{width:9px;height:8px}
@@ -474,9 +483,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .views button:hover{color:var(--ink)}
 .views button.on{color:var(--ink);border-color:var(--ink27);background:var(--ink11)}
 
-.board{display:none;flex:1 1 auto;min-height:0;flex-direction:column;gap:8px}
-.wrap.boardview .stage{display:none}
-.wrap.boardview .board{display:flex}
+.board{display:none;flex:1 1 auto;min-width:0;min-height:0;flex-direction:column;gap:8px}
 
 /* The board's own bar: one grouped control for what a player row shows, and one line saying where those numbers come
    from. Grouped buttons — a single hairline round the set, the lit one filled — because seven separately bordered
@@ -554,7 +561,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam .rows::-webkit-scrollbar{width:5px}
 .bteam .rows::-webkit-scrollbar-thumb{background:var(--ink11)}
 .pc{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;gap:2px 9px;
-  align-content:center;align-items:center;width:100%;flex:1 1 auto;min-height:52px;text-align:left;padding:6px 10px;border:0;
+  align-content:center;align-items:center;width:100%;flex:0 0 auto;min-height:52px;text-align:left;padding:6px 10px;border:0;
   border-bottom:1px solid var(--ink03);background:transparent;color:var(--ink67);cursor:pointer;font-family:var(--f-sans)}
 .pc:hover{background:var(--ink03);color:var(--ink)}
 .pc .face{grid-row:1 / span 2;width:28px;height:28px;border-radius:50%;display:block;object-fit:cover;
@@ -639,6 +646,189 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 code{font-family:ui-monospace,monospace;font-size:11.5px;color:var(--gold);background:var(--ink03);border:1px solid var(--ink06);padding:0 4px}
 a{color:var(--brand);text-decoration:none;border-bottom:1px solid rgba(95,230,158,.25)}
 footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-family:var(--f-block);font-size:9px;letter-spacing:1.6px;text-transform:uppercase;color:var(--ink20)}
+/* ---------------- one map, four panels ----------------
+   The map is never unmounted. A view change only resizes the same .plot, and fitPlot() keeps that box SQUARE, which
+   is the whole reason the shrunk map and the full-size one are the same picture: the art, the ink groups, the HTML
+   markers and the pings all compute from a 1000 x 1000 user space or from a percentage of that square, so nothing
+   re-projects when the box changes and nothing can drift out of alignment with anything else. */
+.viewwrap{flex:1 1 auto;min-height:0;min-width:0;display:flex;gap:9px}
+.viewwrap > .stage{flex:1 1 auto;min-width:0}
+.wrap[data-view="board"] .board,
+.wrap[data-view="player"] #pvPlayer,
+.wrap[data-view="table"] #pvTable,
+.wrap[data-view="vs"] #pvVS{display:flex}
+.wrap:not([data-view="map"]) .viewwrap > .stage{flex:0 0 306px;display:flex;flex-direction:column;gap:8px}
+/* The dock is a COLUMN, not a picture: the minimap on top, and the same seven side panes the map view has on its
+   right, underneath. Nothing is moved out of the document and nothing is a second copy - the events feed, the
+   objectives, the creeps, the damage, the kills, the stats and the net graph are the ones the map already draws, so
+   they keep reading the same playhead on every tab. */
+.wrap:not([data-view="map"]) .side{display:flex;flex:1 1 auto;min-height:0;border-top:0}
+.wrap:not([data-view="map"]) .mapbox{flex:0 0 auto;justify-content:flex-start}
+.wrap:not([data-view="map"]) .plotWrap{flex:0 0 auto}
+/* the docked map says what it is and stays out of the way: one hairline, no plate */
+.wrap:not([data-view="map"]) .mapbox .dockcap{display:block}
+.dockcap{display:none;padding:6px 2px 0;font-family:var(--f-block);font-size:8px;letter-spacing:1.5px;
+  text-transform:uppercase;color:var(--ink20)}
+.dockcap b{font-weight:400;color:var(--ink44)}
+
+.panev{display:none;flex:1 1 auto;min-width:0;min-height:0;flex-direction:column;gap:9px;overflow-y:auto;
+  border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#070806);padding:11px 13px}
+.panev::-webkit-scrollbar{width:6px}
+.panev::-webkit-scrollbar-thumb{background:var(--ink11)}
+.panev .cap{font-family:var(--f-block);font-size:8px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
+.panev h3{font-family:var(--f-block);font-size:11px;letter-spacing:1.6px;text-transform:uppercase;margin:0;
+  color:var(--ink67);font-weight:400}
+
+/* ---- the scoreboard: one grid, twelve rows, every cell read at the playhead ---- */
+.sbwrap{flex:1 1 auto;min-height:0;overflow:auto}
+.sbt{width:100%;border-collapse:collapse;font-family:var(--f-block);font-size:9.5px;letter-spacing:.7px}
+.sbt thead th{position:sticky;top:0;z-index:2;background:#0b0d09;border-bottom:1px solid var(--ink20);
+  text-align:right;padding:6px 7px;font-weight:400;font-size:8px;letter-spacing:1.3px;text-transform:uppercase;
+  color:var(--ink27);cursor:pointer;white-space:nowrap;user-select:none}
+.sbt thead th:hover{color:var(--ink67)}
+.sbt thead th.on{color:var(--ink)}
+.sbt thead th.on::after{content:"\\25be";margin-left:3px;color:var(--brand)}
+.sbt thead th.up.on::after{content:"\\25b4"}
+.sbt th.l,.sbt td.l{text-align:left}
+.sbt td{padding:5px 7px;text-align:right;color:var(--ink67);border-bottom:1px solid var(--ink03);white-space:nowrap}
+.sbt tbody tr{cursor:pointer}
+.sbt tbody tr:hover td{background:rgba(255,239,215,.045)}
+.sbt tbody tr.foc td{background:rgba(255,239,215,.08);color:var(--ink)}
+.sbt tbody tr.t1 td.bar{box-shadow:inset 2px 0 0 var(--amber)}
+.sbt tbody tr.t2 td.bar{box-shadow:inset 2px 0 0 var(--sapphire)}
+.sbt .wid{display:inline-flex;align-items:center;gap:7px}
+.sbt .wid .av{width:19px;height:19px;flex:0 0 19px;font-size:7px}
+.sbt .hname{font-family:var(--f-sans);font-size:11.5px;color:var(--ink);letter-spacing:0}
+.sbt .acct{display:block;font-family:var(--f-sans);font-size:9.5px;color:var(--ink27);letter-spacing:0}
+.sbt td.kda{color:var(--ink);font-size:10px}
+.sbt td.gold{color:var(--gold)}
+.sbt .seek{font-family:var(--f-block);font-size:7px;color:var(--ink27);border:1px solid var(--ink11);
+  background:transparent;padding:1px 5px;cursor:pointer;letter-spacing:1px;line-height:1}
+.sbt .seek:hover{color:var(--ink);border-color:var(--ink27)}
+
+/* ---- the player dossier ---- */
+.dhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--ink06);padding-bottom:9px}
+.dhead .av{width:46px;height:46px;flex:0 0 46px;font-size:13px}
+.dhead .id{min-width:0}
+.dhead .id b{display:block;font-family:var(--f-sans);font-size:17px;color:var(--ink);font-weight:400;line-height:1.15}
+.dhead .id span{display:block;font-family:var(--f-block);font-size:8.5px;letter-spacing:1.4px;text-transform:uppercase;
+  color:var(--ink44)}
+.dhead .id i{font-style:normal;color:var(--ink27)}
+.dhead .lvl{margin-left:auto;text-align:right;font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;
+  text-transform:uppercase;color:var(--ink27)}
+.dhead .lvl b{display:block;font-family:var(--f-display);font-size:20px;letter-spacing:.5px;color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:7px}
+.tile{border:1px solid var(--ink06);background:rgba(255,239,215,.02);padding:7px 9px}
+.tile span{display:block;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.4px;text-transform:uppercase;
+  color:var(--ink27)}
+.tile b{display:block;font-family:var(--f-display);font-size:17px;letter-spacing:.4px;color:var(--ink);margin-top:2px}
+.tile i{display:block;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.1px;font-style:normal;color:var(--ink20);
+  text-transform:uppercase;margin-top:1px}
+.dgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
+@media (max-width:1180px){.dgrid{grid-template-columns:minmax(0,1fr)}}
+.dcard{border:1px solid var(--ink06);padding:8px 10px;min-width:0}
+.dcard h4{margin:0 0 6px;font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase;
+  color:var(--ink27);font-weight:400;display:flex;gap:8px;align-items:center}
+.dcard h4 em{margin-left:auto;font-style:normal;color:var(--ink20);letter-spacing:1.1px}
+.drow{display:flex;align-items:center;gap:7px;padding:3px 0;border-bottom:1px solid var(--ink03);cursor:pointer;
+  font-family:var(--f-block);font-size:9px;letter-spacing:.8px;color:var(--ink53)}
+.drow:last-child{border-bottom:0}
+.drow:hover{background:rgba(255,239,215,.05);color:var(--ink)}
+.drow .t{color:var(--ink27);flex:0 0 34px}
+.drow .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink67)}
+.drow .ttk{color:var(--ink20);flex:0 0 auto}
+.drow .icw{width:16px;height:16px;flex:0 0 16px}
+.drow .icw img{width:15px;height:15px;display:block;object-fit:contain}
+.dempty{font-family:var(--f-block);font-size:9px;letter-spacing:1.1px;color:var(--ink20);padding:4px 0}
+.dkit{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+.dkit .it{width:22px;height:22px;display:block;flex:0 0 22px;
+  -webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;
+  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
+.dkit .it.sold{opacity:.3}
+.dpicks{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;min-width:0}
+/* A picker chip is a portrait and a name, and the name has to fit: the old 64px cap turned "Nurse Harrow" into
+   "NURSE HA..." and every short name into "...". The chip grows with its column and the ring stays a square, so a
+   row of six lines up instead of stepping. */
+.dpicks button,.vschips button{display:flex;align-items:center;gap:6px;background:transparent;
+  border:1px solid var(--ink11);padding:3px 7px 3px 3px;cursor:pointer;min-width:0;flex:0 1 auto;max-width:100%;
+  font:inherit;color:inherit}
+.dpicks button:hover,.vschips button:hover{border-color:var(--ink27)}
+.dpicks button.on,.vschips button.on{border-color:var(--ink44);background:rgba(255,239,215,.06)}
+.dpicks .av{width:20px;height:20px;flex:0 0 20px;font-size:7.5px}
+.dpicks b,.vschips b{font-family:var(--f-block);font-size:8px;letter-spacing:1.1px;text-transform:uppercase;
+  color:var(--ink44);font-weight:400;max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  min-width:0}
+.dpicks button:hover b,.dpicks button.on b{color:var(--ink)}
+.vschips button:hover b,.vschips button.on b{color:var(--ink)}
+.dpicks button:hover b,.dpicks button.on b{color:var(--ink)}
+
+/* ---- player vs player ----
+   The board's own grammar, turned sideways: a fixed 96px label column down the middle, and each side packs against
+   it - numbers adjacent to the label so they line up row to row, the bar running outward to its own edge, amber on
+   the left and sapphire on the right. The two header cards mirror each other the same way the team panels do. */
+.vscards{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;width:100%;max-width:760px;
+  margin:0 auto 5px}
+/* THE TWELVE ON ONE LINE, tight under the two cards, each side packed against the seam: the amber six end at the
+   hairline and the sapphire six start from it, so the row is a smaller echo of the cards above it. */
+.vschips{display:flex;flex-wrap:nowrap;justify-content:center;align-items:center;gap:3px;width:100%;
+  max-width:1180px;margin:0 auto}
+.vschips .grp{display:flex;flex-wrap:nowrap;gap:3px;min-width:0;flex:1 1 0}
+.vschips .grp.t1{justify-content:flex-end}
+.vschips .grp.t2{justify-content:flex-start}
+.vschips .vsdiv{width:1px;height:20px;background:var(--ink11);margin:0 4px;flex:0 0 1px}
+.vschips button{padding:2px 5px 2px 2px;gap:4px;flex:0 1 auto}
+.vschips .av{width:14px;height:14px;flex:0 0 14px;font-size:6px}
+.vschips b{font-size:7px;letter-spacing:.8px;max-width:66px}
+.vsbody{max-width:1180px;margin:0 auto;width:100%}
+.dpicks{margin-top:0}
+.vsside{display:flex;align-items:center;gap:10px;border:1px solid var(--ink06);padding:8px 11px;cursor:pointer;
+  min-width:0;background:rgba(255,239,215,.015)}
+.vsside:hover{border-color:var(--ink20)}
+.vsside.on{border-color:var(--ink27);background:rgba(255,239,215,.04)}
+.vsside.b{flex-direction:row-reverse;text-align:right}
+.vsside .av{width:36px;height:36px;flex:0 0 36px;font-size:11px}
+.vsside .who{min-width:0;flex:1 1 auto}
+.vsside .who b{display:block;font-family:var(--f-sans);font-size:14px;color:var(--ink);font-weight:400;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vsside .who span{display:block;font-family:var(--f-block);font-size:8px;letter-spacing:1.3px;text-transform:uppercase;
+  color:var(--ink27);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vsside .souls{font-family:var(--f-display);font-size:18px;letter-spacing:.4px;color:var(--ink44);
+  white-space:nowrap;flex:0 0 auto}
+.vsside .souls.win{color:var(--ink)}
+.vsbody{margin-top:2px;border:1px solid var(--ink06);padding:6px 10px}
+.vsrow{display:grid;grid-template-columns:46px minmax(0,1fr) 96px minmax(0,1fr) 46px;gap:9px;align-items:center;
+  padding:4px 0;border-bottom:1px solid var(--ink03)}
+.vsrow:last-child{border-bottom:0}
+.vsrow .lbl{grid-column:2;text-align:center;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.4px;
+  text-transform:uppercase;color:var(--ink27);white-space:nowrap}
+.vsrow .bar{grid-row:1}
+.vsrow .n{font-family:var(--f-block);font-size:10px;letter-spacing:.5px;color:var(--ink44);white-space:nowrap}
+.vsrow .n.a{grid-column:1;text-align:right}
+.vsrow .n.b{grid-column:5;text-align:left}
+.vsrow .bar.a{grid-column:2;justify-content:flex-end}
+.vsrow .bar.b{grid-column:4;justify-content:flex-start}
+/* a row with nothing to compare shows no bar at all: two half bars on a row of dashes read as a dead heat */
+.vsrow.nodata .bar{background:transparent}
+.vsrow.nodata .n{color:var(--ink20)}
+.vsrow .bar{height:7px;background:var(--ink03);display:flex;min-width:0;width:100%;align-self:center}
+.vsrow .bar i{display:block;height:7px;width:0;background:var(--amber);opacity:.6}
+.vsrow .bar.b i{background:var(--sapphire)}
+.vsrow .bar.win i{opacity:1}
+.vsrow .win{color:var(--ink)}
+.vsrow .n.win{color:var(--ink);font-size:11px}
+.vsrow.lead .lbl{color:var(--ink44)}
+.vssum{display:grid;grid-template-columns:minmax(0,1fr) 96px minmax(0,1fr);gap:10px;align-items:center;
+  padding-top:7px;margin-top:4px;border-top:1px solid var(--ink11)}
+.vssum b{font-family:var(--f-display);font-size:15px;color:var(--ink);letter-spacing:.4px}
+.vssum .a{text-align:right}
+.vssum .lbl{grid-column:2;text-align:center;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.4px;
+  text-transform:uppercase;color:var(--ink27)}
+.vssum .b{text-align:left}
+
+/* ---- focus, everywhere the same player appears ---- */
+.ev.foc{background:rgba(255,239,215,.05)}
+.ev.foc .tx b{color:var(--ink)}
+.ev.off{opacity:.42}
 </style>
 </head>
 <body>
@@ -661,9 +851,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     <button data-t="1" title="The Hidden King">Hidden King</button>
     <button data-t="2" title="The Archmother">Archmother</button>
   </span>
-  <span class="views" id="views" title="The map, or the post-game board the pak replaced">
+  <span class="views" id="views" title="The map, the board the pak replaced, a scoreboard, one player's dossier, or two players against each other">
     <button data-v="map" class="on">Map</button>
     <button data-v="board">Board</button>
+    <button data-v="table" title="A scoreboard: twelve rows, every cell read at the playhead">Table</button>
+    <button data-v="player" title="The focused player's own match: kills, deaths, purchases, farm and damage by source">Player</button>
+    <button data-v="vs" title="Two players, the same numbers, one row each">VS</button>
   </span>
   <span class="menuWrap">
     <button class="btn" id="btnMenu">Settings</button>
@@ -751,7 +944,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   <button class="btn" id="btnBack" title="Back to the post-game page">Close</button>
 </header>
 
-<div class="stage">
+<div class="viewwrap" id="viewwrap">
+  <div class="stage" data-v="map">
   <div class="mapbox">
     <div class="plotWrap">
     <div class="plot" id="plot">
@@ -827,6 +1021,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       <div id="pings"></div>
     </div>
     </div>
+    <!-- the docked map's own line: on the map view the picture speaks for itself, on the other four this is what
+         stops a small square in the corner from being mistaken for a legend -->
+    <div class="dockcap" id="dockCap">minimap <b id="dockWho"></b></div>
 
     <!-- The two cards live on the MAP BOX, not inside #plot: #plot takes its size from fitPlot(), which only runs
          once a match has loaded, so a card inside it has no box at all on the picker path — and on a failed load,
@@ -880,7 +1077,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       <span><i style="background:var(--sapphire)"></i>Archmother</span>
       <span><i style="background:var(--bad)"></i>Death</span>
       <span><i style="background:var(--gold)"></i>Objective</span>
-      <span>Heat ramp <span class="ramp">
+      <span id="legendHeat" class="off">Heat ramp <span class="ramp">
         <b style="background:rgba(232,146,12,.25)"></b><b style="background:rgba(232,146,12,.5)"></b>
         <b style="background:rgba(232,146,12,.8)"></b><b style="background:rgba(226,96,63,.9)"></b>
       </span> low &rarr; high</span>
@@ -927,7 +1124,47 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   <div class="bcols" id="bcols"></div>
 
 </div>
-  <!-- ============ TIMELINE
+
+  <!-- ============ THE SCOREBOARD
+       One grid, twelve rows, every cell read at the playhead. It is not a second source of truth: it reads the same
+       kdaAt / worthAt / sampleAt the board reads, so the two views cannot disagree about a match. A row is a focus:
+       clicking one puts that player on the map, in the feed and on the timeline's own curve. ============ -->
+  <section class="panev" id="pvTable">
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
+      <h3>Scoreboard</h3>
+      <span class="cap" id="sbNote">read at the playhead &middot; click a row to put that player on the map</span>
+      <span style="flex:1"></span>
+      <span class="cap" id="sbSort"></span>
+    </div>
+    <div class="sbwrap" id="sbWrap"></div>
+  </section>
+
+  <!-- ============ THE PLAYER, one dossier
+       Everything the record carries about one player, laid out for reading rather than comparing: the figures the
+       scoreboard has, plus what it cannot hold - the death list with its time-to-kill and its damage source, the
+       purchases with their times, and both compositions (souls by source, damage by source). ============ -->
+  <section class="panev" id="pvPlayer">
+    <div id="pvHead"></div>
+    <div class="dpicks" id="pvPick"></div>
+    <div class="tiles" id="pvTiles"></div>
+    <div class="dgrid">
+      <div class="dcard"><h4>Deaths <em id="pvDeathCap"></em></h4><div id="pvDeaths"></div></div>
+      <div class="dcard"><h4>Kills <em id="pvKillCap"></em></h4><div id="pvKills"></div></div>
+      <div class="dcard"><h4>Souls by source <em id="pvFarmCap"></em></h4><div id="pvFarm"></div></div>
+      <div class="dcard"><h4>Damage by source <em id="pvDmgCap"></em></h4><div id="pvDmg"></div></div>
+      <div class="dcard" style="grid-column:1/-1"><h4>Build <em id="pvKitCap"></em></h4><div id="pvKit"></div></div>
+    </div>
+  </section>
+
+  <!-- ============ VS, two players on one set of rows ============ -->
+  <section class="panev" id="pvVS">
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
+      <h3>Player vs player</h3>
+      <span class="cap" id="vsNote">pick one on each side &middot; the timeline under this panel draws the gap between them</span>
+    </div>
+    <div class="vspick" id="vsPick"></div>
+    <div id="vsRows"></div>
+  </section>
 </div>
   <!-- ============ TIMELINE ============ -->
   <div class="tl nomatch" id="tl">
@@ -1069,8 +1306,40 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 </div>
 
 <script>
+/* A FAULT REPORT THAT SURVIVES A BROKEN SCRIPT. This runs before the page's own code, so a syntax error in the block
+   below - the one failure a handler inside that block can never see - still reaches the title, and the title is the
+   channel the game's panel reads. It writes nothing else and changes nothing that worked. */
+window.addEventListener("unhandledrejection", function(ev){
+  var r = ev && ev.reason, text = "2DPS-REJECT: " + ((r && (r.message || r)) || "unknown");
+  document.title = text;
+  try {
+    var el = document.getElementById("matchLine");
+    if (el){ el.textContent = "page error: " + ((r && r.message) || r); el.title = text; }
+  } catch (e) { /* nothing left to write to */ }
+});
+window.onerror = function(msg, src, line, col, err){
+  var text = "2DPS-ERROR: " + msg + " @" + line + ":" + col;
+  document.title = text;
+  try {
+    var el = document.getElementById("matchLine");
+    if (el){ el.textContent = "page error: " + msg; el.title = text + "\n" + ((err && err.stack) || ""); }
+  } catch (e) { /* the document itself may be the casualty */ }
+  return false;
+};
+</script>
+<script>
 (function(){
   "use strict";
+
+  /* NOTHING MAY FAIL SILENTLY. A script-level error used to leave a page that looked half-built: the header's own
+     defaults, an empty map, no card saying why. This puts the fault in the header instead, in the page's own voice,
+     and keeps the rest of the document readable - a reader can then reload, and we can see what broke. */
+  window.addEventListener("error", function(e){
+    var el = document.getElementById("matchLine");
+    if (!el) return;
+    el.textContent = "page error: " + ((e && (e.message || e.error)) || "unknown");
+    el.title = (e && e.filename ? e.filename + ":" + e.lineno : "") + "\n" + ((e && e.error && e.error.stack) || "");
+  });
 
   /* ONE delegated click for both views, on the document, and it looks its targets up AT CLICK TIME.
      That is deliberate: a listener bound straight onto `#views button` only exists if the statement that binds it is
@@ -1095,6 +1364,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
   var DURATION = 2700, COLUMNS = 40, HEAT_COLS = 20;
   var clockT = 0, playing = true, speed = 1, heatOn = false, teamFilter = 0, sel = null;
+  // the two players a VS panel compares. Indices into players[], like sel, so a match switch resets all three
+  // together and nothing keeps pointing into the last match's roster.
+  var VS = { a: null, b: null };
   var hoverCol = -1, last = 0;
 
   /* presentation numbers the menu exposes */
@@ -2138,6 +2410,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       });
       DURATION = Number(info.duration_s) || 0;
       MATCH = { id: String(id), loaded: true, why: "" };
+      /* A restored view is set BEFORE the match arrives (setView runs at boot, the record lands later), so whatever
+         panel was open has to be built once the players exist. Without this, reloading on the Table, Player or VS tab
+         came back to an empty panel over a loaded match: the map had all twelve portraits and the panel said "two
+         players are needed". */
+      renderActiveView();
       MI = info;
 
       // Art. mid_tunnels and rat_tunnels are two more full renders of the same city, so they start at 0: they are
@@ -2794,8 +3071,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return clean.slice(0, 2).toUpperCase();
   }
   function avatar(p){
-    // p.icon is the hero's own minimap image, already fetched for the markers; the initials are the fallback
-    var inner = p.icon ? '<img src="' + esc(p.icon) + '" alt="">' : initials(p.hero);
+    /* A portrait OR the initials. Laying the initials under the portrait to survive a failed image request put white
+       letters in the transparent corners of every hero icon, which reads as two avatars stacked: the initials are the
+       fallback, not a second layer. A refused image says so in its own title instead. */
+    var inner = p.icon
+      ? '<img src="' + esc(p.icon) + '" alt="" title="' + esc(p.hero || p.name) + '">'
+      : initials(p.hero);
     return '<span class="av' + (p.team === 2 ? " t2" : "") + '" title="' + esc(p.name) + '">' + inner + '</span>';
   }
 
@@ -2949,8 +3230,16 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var d = deaths[i];
       if (d.t > clockT || clockT - d.t > DEATH_LINGER) continue;
       var age = (clockT - d.t) / DEATH_LINGER;
-      gDeaths.appendChild(svgEl("circle", { cx:d.u*1000, cy:d.v*1000, r:7 + age*13, fill:"none",
-        stroke: d.team === 1 ? "rgba(232,146,12,"+(1-age)+")" : "rgba(77,127,224,"+(1-age)+")", "stroke-width":2 }));
+      // the ring is the first thing a reader asks about, so it answers on hover: who died, when, by whose hand
+      var ring = svgEl("circle", { cx:d.u*1000, cy:d.v*1000, r:7 + age*13, fill:"none",
+        stroke: d.team === 1 ? "rgba(232,146,12,"+(1-age)+")" : "rgba(77,127,224,"+(1-age)+")", "stroke-width":2 });
+      var dt = svgEl("title", {});
+      dt.textContent = (d.vName || "a hero") + " died at " + fmt(d.t) +
+        (d.kName ? " \u00b7 killed by " + d.kName : "") +
+        (d.ttk > 0 ? " \u00b7 " + Math.abs(d.ttk).toFixed(1) + "s from first hit to death" : "") +
+        " \u00b7 the ring fades over " + DEATH_LINGER + "s of match time";
+      ring.appendChild(dt);
+      gDeaths.appendChild(ring);
       gDeaths.appendChild(svgEl("rect", { x:d.u*1000-4, y:d.v*1000-4, width:8, height:8,
         transform:"rotate(45 "+(d.u*1000)+" "+(d.v*1000)+")", fill:"rgba(226,96,63,"+(1-age*.7)+")" }));
     }
@@ -2967,7 +3256,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         ? '<img class="face" src="' + esc(p.icon) + '" alt="' + esc(initials(p.hero)) + '" title="' + esc(whoTitle(p)) + '">'
         : '<div class="dot" title="' + esc(whoTitle(p)) + '"></div>';
       el.innerHTML = '<div class="ring"></div><div class="nose"></div>' + face + '<div class="hp">100</div>';
-      el.addEventListener("click", function(ev){ ev.stopPropagation(); sel = (sel === p.i) ? null : p.i; paintAll(); });
+      el.addEventListener("click", function(ev){ ev.stopPropagation(); focusToggle(p.i); });
       markersHost.appendChild(el);
       p.el = el;
     });
@@ -3100,14 +3389,19 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     var shown = EVENTS.filter(function(e){ return e.t <= clockT; }).slice(-40).reverse();
     if (!shown.length){ host.innerHTML = '<div class="ev"><span class="t">&mdash;</span><span class="tx">nothing yet</span></div>'; return; }
     host.innerHTML = shown.map(function(e){
-      var people = e.who ? (e.whom ? '<span class="av pair">' + avatar(e.who) + avatar(e.whom) + '</span>' : avatar(e.who)) : '';
+      /* LOGO + NAME, then the kill's own icon, then logo + name: the two portraits alone said nothing about who was
+         who, and the sentence under them repeated both names a third time. The whole sentence is still in the title. */
       var icon = e.kind === "kill" ? killIcon(e) : (ICONS[e.kind] || ICONS.objective);
+      var left = e.who ? '<span class="pl">' + avatar(e.who) + '<b>' + esc(e.who.name) + "</b></span>" : "";
+      var right = e.whom ? '<span class="pl">' + avatar(e.whom) + '<b>' + esc(e.whom.name) + "</b></span>"
+        : (e.obj ? '<b class="ob">' + esc(e.obj.label) + "</b>" : "");
       // time_to_kill_s is exact in death_details, so it is shown as a muted suffix rather than folded into the text
       var ttk = (e.ttk && e.ttk > 0) ? '<span class="ttk">\u00b7 ' + e.ttk.toFixed(1) + 's</span>' : "";
-      return '<div class="ev ' + (e.team === 1 ? "amber" : "sapphire") + '" data-t="' + e.t +
+      var foc = sel !== null && ((e.who && e.who.i === sel) || (e.whom && e.whom.i === sel));
+      return '<div class="ev ' + (e.team === 1 ? "amber" : "sapphire") + (foc ? " foc" : (sel !== null ? " off" : "")) +
+        '" data-t="' + e.t +
         '" data-i="' + shown.indexOf(e) + '" title="' + esc(rowTitle(e)) + '">' +
-        '<span class="t">' + fmt(e.t) + '</span>' +
-        people + icon + '<span class="tx">' + e.text + '</span>' + ttk + '</div>';
+        '<span class="t">' + fmt(e.t) + '</span>' + left + icon + right + ttk + '</div>';
     }).join("");
     // a row is a seek: the clock lands on the event and the play stops, so the frame means what was clicked
     Array.prototype.forEach.call(host.querySelectorAll(".ev[data-t]"), function(row){
@@ -3426,15 +3720,32 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      2), a gold diamond for each objective that fell, drawn toward the side of the team that LOST it, and a hollow
      gold circle for the mid boss, which belongs to neither team. */
   var LEAD_MAX = 1, LEAD_P90 = 0;
-  /* A linear band is honest and useless: this match ends 34 288 souls apart, so a 1 000-soul lead — which is what
-     the first twenty minutes look like — is a 2px sliver against the centre line. The scale is therefore square
-     root, which keeps the sign, the ordering and the zero point and only compresses the top. The exact soul
-     numbers are in the two blocks, the chip and the titles; the band is the shape of the match, not its ledger. */
-  /* 42 of the 50 units, so even a clamped value keeps 8% of the band's height between itself and the plate's border —
-     at 92px that is 7px of air, which is the difference between "a big swing, clipped" and "a bottom rule". */
+  /* THE SCALE FITS THE DATA, NOT A SYMMETRIC GUESS.
+     It used to be one symmetric range, +/- the 90th percentile of |lead|, so a match that one team led from minute
+     two spent the whole lower half of the plot on a range that never happened — the curve was squeezed into 46 of
+     92 px and the empty half read as a bug. Each side is now scaled on ITS OWN 90th percentile, the zero line sits
+     where the two ranges meet, and a side that never led gets no height at all: the other side gets the plot.
+     Both numbers are printed on the plot (LEAD_UP / LEAD_DN), because two scales on one picture must say so. */
+  var BAND = { up: 0, dn: 0, zeroY: 0.5, mode: "team" };
+  // the series the current build of the band is drawn from: {mode, vals, p, q, up, dn, lab}. Kept because the
+  // marks and the title are built after the curve and must read the same numbers the curve was drawn from.
+  var BANDSER = null;
+  function bandZeroFrac(){
+    /* ALWAYS THE MIDDLE. Each patron owns one half of the band - amber above, sapphire below - and that symmetry is
+       how the plot is read at a glance, so the line does not move when one side happens to never lead. A side with
+       nothing in it stays a full-size half with its own scale starting at zero; the axis label prints both scales. */
+    return 0.5;
+  }
+  /* 0..100 of the box height, with the box's own zero line: a square root keeps the sign and the ordering and only
+     compresses the top, which is what makes a 200-soul lead visible next to a 30 000-soul one. */
   function bandY(v){
-    var f = LEAD_MAX > 0 ? Math.min(1, Math.abs(v) / LEAD_MAX) : 0;
-    return 50 - (v < 0 ? -1 : 1) * Math.sqrt(f) * 42;
+    var frac = BAND.zeroY;
+    if (v >= 0){
+      var f = BAND.up > 0 ? Math.min(1, v / BAND.up) : 0;
+      return (frac - Math.sqrt(f) * frac * 0.94) * 100;
+    }
+    var g = BAND.dn > 0 ? Math.min(1, -v / BAND.dn) : 0;
+    return (frac + Math.sqrt(g) * (1 - frac) * 0.94) * 100;
   }
 
   /* The chart is drawn in the box's own PIXELS. It used to be a 1000x100 space stretched to fit, which scaled every
@@ -3447,7 +3758,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     return { w: Math.max(40, Math.round(w)), h: Math.max(20, Math.round(h)) };
   }
   function buildBandFrame(){
-    var box = graphPx(), svg = document.querySelector("#graph svg"), mid = box.h / 2;
+    var box = graphPx(), svg = document.querySelector("#graph svg");
+    BAND.zeroY = bandZeroFrac();
+    var mid = BAND.zeroY * box.h;
     if (svg) svg.setAttribute("viewBox", "0 0 " + box.w + " " + box.h);
     var line = document.getElementById("bandMid");
     if (line){
@@ -3457,11 +3770,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     var cu = document.querySelector("#clipUp rect"), cd = document.querySelector("#clipDn rect");
     if (cu){
       cu.setAttribute("x", "0"); cu.setAttribute("y", "0");
-      cu.setAttribute("width", box.w); cu.setAttribute("height", mid.toFixed(1));
+      cu.setAttribute("width", box.w); cu.setAttribute("height", Math.max(0, mid).toFixed(1));
     }
     if (cd){
       cd.setAttribute("x", "0"); cd.setAttribute("y", mid.toFixed(1));
-      cd.setAttribute("width", box.w); cd.setAttribute("height", (box.h - mid).toFixed(1));
+      cd.setAttribute("width", box.w); cd.setAttribute("height", Math.max(0, box.h - mid).toFixed(1));
     }
     return box;
   }
@@ -3475,13 +3788,82 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     var vals = SERIES.lead.map(function(v){ return Math.abs(v); }).sort(function(a, b){ return a - b; });
     return vals[Math.ceil(vals.length * 0.9) - 1] || 0;
   }
+  /* ONE SIGNED NUMBER PER COLUMN, AND THREE WAYS TO PICK IT.
+     The band is a transport before it is a chart, so it has three doors and they all land on the same drawing code:
+     the team's soul lead (default), the focused player's net worth against the player in the same slot on the other
+     team (a click on a marker, a card, a row), and in VS the gap between the two picked players. Because one function
+     draws all three, the curve, the axis label, the marks and the chip cannot disagree about what the plot is. */
+  function oppositeOf(p){
+    if (!p) return null;
+    var list = players.filter(function(q){ return q.team !== p.team; });
+    for (var i = 0; i < list.length; i++) if (list[i].slot === p.slot) return list[i];
+    return list[0] || null;
+  }
+  function bandMode(){
+    if (VIEW === "vs" && VS.a !== null && VS.b !== null && players[VS.a] && players[VS.b]) return "vs";
+    if (sel !== null && players[sel]) return "player";
+    return "team";
+  }
+  function worthSeries(p){
+    return COL_T.map(function(t){ return p ? worthAt(p, t) : 0; });
+  }
+  /* A column with no stats[] row at or before it is not a zero: it is a hole. It is filled from the last column that
+     had a number (or 0 before the first one), which is the same rule worthAt applies inside a sample pair. */
+  function fillGaps(vals){
+    var last = 0, seen = false;
+    return vals.map(function(v){
+      if (v === null || v === undefined || !isFinite(v)) return seen ? last : 0;
+      last = v; seen = true; return v;
+    });
+  }
+  function bandSeries(){
+    var mode = bandMode(), vals, meta = { mode: mode };
+    if (mode === "player"){
+      var p = players[sel], q = oppositeOf(p), a = worthSeries(p), b = q ? worthSeries(q) : null;
+      vals = COL_T.map(function(t, i){
+        if (a[i] === null) return null;
+        return (b && b[i] !== null) ? a[i] - b[i] : a[i];
+      });
+      meta.p = p; meta.q = q;
+      meta.up = q ? p.name + " ahead of " + q.name : p.name + " net worth";
+      meta.dn = q ? q.name + " ahead of " + p.name : "no opposite player in this record";
+      meta.lab = (q ? p.name + " \u2212 " + q.name : p.name) + " \u00b7 souls";
+    } else if (mode === "vs"){
+      var pa = players[VS.a], pb = players[VS.b], va = worthSeries(pa), vb = worthSeries(pb);
+      vals = COL_T.map(function(t, i){
+        if (va[i] === null || vb[i] === null) return null;
+        return va[i] - vb[i];
+      });
+      meta.p = pa; meta.q = pb;
+      meta.up = pa.name + " ahead"; meta.dn = pb.name + " ahead";
+      meta.lab = pa.name + " \u2212 " + pb.name + " \u00b7 souls";
+    } else {
+      vals = SERIES.lead.slice();
+      meta.up = teamLabel(1) + " ahead"; meta.dn = teamLabel(2) + " ahead";
+      meta.lab = "soul lead";
+    }
+    meta.vals = fillGaps(vals);
+    return meta;
+  }
+  /* A 90th percentile per side, not the maximum: one late rout otherwise owns the whole plot and the first twenty
+     minutes read as a flat line. A side that is never ahead gets no height at all. */
+  function scaleSeries(vals){
+    var ups = [], dns = [];
+    vals.forEach(function(v){ if (v > 0) ups.push(v); else if (v < 0) dns.push(-v); });
+    function p90(a){ if (!a.length) return 0; a.sort(function(x, y){ return x - y; }); return a[Math.ceil(a.length * 0.9) - 1]; }
+    BAND.up = p90(ups); BAND.dn = p90(dns);
+    BAND.zeroY = bandZeroFrac();
+  }
   function buildBandCurve(){
-    LEAD_P90 = leadPercentile();
+    var meta = bandSeries();
+    BANDSER = meta; BAND.mode = meta.mode;
+    scaleSeries(meta.vals);
+    LEAD_P90 = Math.max(BAND.up, BAND.dn);
     LEAD_MAX = LEAD_P90 > 0 ? LEAD_P90 : 1;
-    var box = buildBandFrame(), mid = box.h / 2, line = [], up = [], dn = [], c;
+    var box = buildBandFrame(), mid = BAND.zeroY * box.h, line = [], up = [], dn = [], c;
     for (c = 0; c < COLUMNS; c++){
       var x = ((c / (COLUMNS - 1)) * box.w).toFixed(1);
-      var y = (bandY(SERIES.lead[c]) / 100) * box.h;
+      var y = (bandY(meta.vals[c]) / 100) * box.h;
       line.push(x + "," + y.toFixed(1));
       up.push(x + "," + Math.min(mid, y).toFixed(1));
       dn.push(x + "," + Math.max(mid, y).toFixed(1));
@@ -3496,31 +3878,43 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     buildBandTitle();
   }
 
-  /* One sentence about what the two halves actually contain, because a half that stays empty all match looks like
-     a broken chart until you are told the team never led. */
+  /* One sentence about what the plot actually contains, because a half that is empty all match looks like a broken
+     chart until you are told nobody was ever ahead on that side - and because two different scales on one picture
+     have to say so out loud. */
   function buildBandTitle(){
+    var meta = BANDSER || { mode: "team", vals: SERIES.lead, up: "", dn: "", lab: "" };
+    var vals = meta.vals || [];
     var hi = 0, lo = 0, i;
-    for (i = 0; i < SERIES.lead.length; i++){
-      if (SERIES.lead[i] > SERIES.lead[hi]) hi = i;
-      if (SERIES.lead[i] < SERIES.lead[lo]) lo = i;
+    for (i = 0; i < vals.length; i++){
+      if (vals[i] > vals[hi]) hi = i;
+      if (vals[i] < vals[lo]) lo = i;
     }
-    var best = SERIES.lead[hi] || 0, worst = SERIES.lead[lo] || 0;
-    var scale = LEAD_P90 > 0
-      ? "The vertical scale is square root on the 90th percentile of the lead (" + thousands(LEAD_P90) + "), so the " +
-        "middle of the match fills the band and the two biggest swings clip."
-      : "There is no lead to scale: every column of this match is level, so the band is a straight line.";
-    var out = "Soul lead from stats[].net_worth, sampled every ~3 minutes. Amber fills above the centre line for " +
-      teamLabel(1) + ", sapphire below it for " + teamLabel(2) + ". Largest lead " + teamLabel(1) + " +" +
-      thousands(best > 0 ? best : 0) + " at " + fmt(COL_T[hi] || 0) + ", " + teamLabel(2) + " \u2212" +
-      thousands(worst < 0 ? -worst : 0) + " at " + fmt(COL_T[lo] || 0) + ". " +
-      scale;
-    if (!(worst < 0)) out += " " + teamLabel(2) + " never led in this match, so the half below the centre is empty by fact, not by a bug.";
-    if (!(best > 0)) out += " " + teamLabel(1) + " never led in this match, so the half above the centre is empty.";
+    var best = vals[hi] || 0, worst = vals[lo] || 0;
+    var scale = (BAND.up > 0 || BAND.dn > 0)
+      ? "Each side is scaled on its own 90th percentile and drawn square root: up " + thousands(Math.round(BAND.up)) +
+        ", down " + thousands(Math.round(BAND.dn)) + ", zero line moved to fit both. Both numbers are on the plot."
+      : "Every column of this plot is level, so the band is a straight line on its zero.";
+    var out;
+    if (meta.mode === "team"){
+      out = "Soul lead from stats[].net_worth, sampled every ~3 minutes. Amber fills above the zero line for " +
+        teamLabel(1) + ", sapphire below it for " + teamLabel(2) + ". Largest lead " + teamLabel(1) + " +" +
+        thousands(best > 0 ? best : 0) + " at " + fmt(COL_T[hi] || 0) + ", " + teamLabel(2) + " \u2212" +
+        thousands(worst < 0 ? -worst : 0) + " at " + fmt(COL_T[lo] || 0) + ". " + scale;
+      if (!(worst < 0)) out += " " + teamLabel(2) + " never led, so the zero line sits on the bottom edge and the whole plot is the other side's.";
+      if (!(best > 0)) out += " " + teamLabel(1) + " never led, so the zero line sits on the top edge.";
+    } else {
+      out = "Net worth difference, sampled from stats[]. Bigger on the left " + (meta.up || "") +
+        ", bigger on the right " + (meta.dn || "") + ". Peak " + thousands(best) + " at " + fmt(COL_T[hi] || 0) +
+        ", trough " + thousands(worst) + " at " + fmt(COL_T[lo] || 0) + ". " + scale;
+    }
     document.getElementById("graph").setAttribute("title", out);
-    // the scale, on the plot: a half that stays flat is the match, not a squeeze, and the number says how big a lead
-    // would have to be to fill it
+    // both scales on the plot itself: a reader must never have to hover to learn that up and down are different
     var lab = document.querySelector("#graph .leadlab");
-    if (lab) lab.textContent = LEAD_P90 > 0 ? "lead \u00b1" + thousands(LEAD_P90) : "lead";
+    if (lab){
+      lab.textContent = (meta.mode === "team" ? "lead" : meta.lab) + "  \u25b2" +
+        (BAND.up > 0 ? thousands(Math.round(BAND.up)) : "\u2014") + "  \u25bc" +
+        (BAND.dn > 0 ? "\u2212" + thousands(Math.round(BAND.dn)) : "\u2014");
+    }
     paintLeadNotes();
   }
 
@@ -3528,6 +3922,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
      led says so in words, with its closest approach and when, computed from the same 40 columns the curve is drawn from
      so the sentence and the shape cannot disagree. A side that did lead gets no extra line. */
   function paintLeadNotes(){
+    /* The note under each block is about a team that never led, which is a fact about the team plot only: on the
+       player and VS plots the same slot says which of the two was ahead, and that is in the axis label instead. */
+    if (BAND.mode !== "team"){
+      var n1 = document.getElementById("tb1Never"), n2 = document.getElementById("tb2Never");
+      if (n1){ n1.textContent = ""; n1.title = ""; }
+      if (n2){ n2.textContent = ""; n2.title = ""; }
+      return;
+    }
     /* Column 0 is kickoff, where both teams are level by construction (souls start at zero), so it is excluded: left
        in, every "best" would be 0 at 00:00, which is noise rather than a fact about the match. */
     var hi = 1, lo = 1, i;
@@ -3573,13 +3975,30 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function buildBandMarks(){
     var kg = document.getElementById("bandKills"), og = document.getElementById("bandObjs");
     kg.innerHTML = ""; og.innerHTML = "";
-    var box = buildBandFrame(), mid = box.h / 2;
+    var box = buildBandFrame(), mid = BAND.zeroY * box.h;
+    /* WHICH SIDE OF THE LINE A KILL SITS ON. On the team plot it is the team that got it. With one player focused it
+       is his own kills above and the ones he gave away below, and every other kill of the match is left off the band
+       rather than cluttering the shape he is reading. In VS the two picked players take a side each. */
+    var bp = BANDSER && BANDSER.p, bq = BANDSER && BANDSER.q;
     deaths.forEach(function(d){
-      if (d.kTeam !== 1 && d.kTeam !== 2) return;
-      var x = (d.t / DURATION) * box.w, up = d.kTeam === 1;
-      // a 6.8px-wide triangle standing on the centre line: the same shape at every window width, because these are
+      var up;
+      if (BAND.mode === "player"){
+        if (!bp) return;
+        if (d.killer === bp.slot) up = true;
+        else if (d.slot === bp.slot) up = false;
+        else return;
+      } else if (BAND.mode === "vs"){
+        if (bp && d.killer === bp.slot) up = true;
+        else if (bq && d.killer === bq.slot) up = false;
+        else return;
+      } else {
+        if (d.kTeam !== 1 && d.kTeam !== 2) return;
+        up = d.kTeam === 1;
+      }
+      var x = (d.t / DURATION) * box.w;
+      // a 6.8px-wide triangle standing on the zero line: the same shape at every window width, because these are
       // pixels now and not stretched plot units
-      var y0 = mid + (up ? -0.015 : 0.015) * box.h, y1 = mid + (up ? -0.08 : 0.08) * box.h;
+      var y0 = mid + (up ? -0.015 : 0.015) * box.h, y1 = mid + (up ? -0.09 : 0.09) * box.h;
       var el = svgEl("path", { "class": "bmk", "data-t": String((Number(d.t) || 0).toFixed(1)),
         d: "M" + x.toFixed(1) + " " + y1.toFixed(1) + " L" + (x - 3.4).toFixed(1) + " " +
         y0.toFixed(1) + " L" + (x + 3.4).toFixed(1) + " " + y0.toFixed(1) + " Z",
@@ -3791,10 +4210,13 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     for (var i = 0; i < rows.length; i++){
       var r = rows[i];
       if (r.b > nowB || !(r.n > 0)) continue;
-      // the lane is assigned by the cell, so every bucket of one cell lands in the same lane; the position is the row's
-      // own centroid, which is what the weighted average below is made of
-      var px = isFinite(r.cx) ? r.cx * DEMO_CELL_COARSE : r.x;
-      var py = isFinite(r.cy) ? r.cy * DEMO_CELL_COARSE : r.y;
+      // A row whose team was never replicated has NO side: teamSql maps it to 2, and painting those as the amber
+      // team is what put phantom trooper fronts in the wrong half of the map. They are dropped, not coloured.
+      if (r.team !== 1 && r.team !== 0) continue;
+      // the lane comes from the cell's own centroid: snapping to the cell's grid point first can move the point a
+      // kilometre, which is enough to hand it to the neighbouring lane near a junction
+      var px = isFinite(r.x) ? r.x : (isFinite(r.cx) ? r.cx * DEMO_CELL_COARSE : NaN);
+      var py = isFinite(r.y) ? r.y : (isFinite(r.cy) ? r.cy * DEMO_CELL_COARSE : NaN);
       if (!isFinite(px) || !isFinite(py)) continue;
       var lane = nearestLane(lanes, uOf(px), vOf(py));
       if (!lane) continue;
@@ -3824,7 +4246,13 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
       var f = fronts[i], op = demoFade(f.b * s);
       var x = plotX(f.sx / f.w), y = plotY(f.sy / f.w);
       var colour = f.team === 1 ? "rgba(77,127,224,.9)" : "rgba(232,146,12,.9)";
-      host.appendChild(svgEl("circle", { cx: x, cy: y, r: 2.5, fill: colour, opacity: op.toFixed(3) }));
+      var dot = svgEl("circle", { cx: x, cy: y, r: 2.5, fill: colour, opacity: op.toFixed(3) });
+      var ttl2 = svgEl("title", {});
+      ttl2.textContent = teamLabel(f.team) + " troopers \u00b7 a front on one lane, averaged over the " +
+        (DEMO_S.creepCells || 30) + "s bucket at " + fmt(f.b * s) + " \u00b7 " + f.w + " bodies in it. " +
+        "The dot is the count-weighted centroid of the cells that side held, not a body count and not a path.";
+      dot.appendChild(ttl2);
+      host.appendChild(dot);
       if (f.b === newest[f.team + "|" + f.lane])
         host.appendChild(svgEl("circle", { cx: x, cy: y, r: 5.5, fill: "none", stroke: colour,
           "stroke-width": "1.1", opacity: Math.max(0.35, op).toFixed(3) }));
@@ -4011,6 +4439,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function paintAll(){
     paintHeat(); paintTrails(); paintDeaths(); paintStructures(); paintDemo(); paintMarkers();
     paintEvents(); paintNet(); paintObjectives(); paintCreeps(); paintDamage(); paintKills();
+    paintActiveView();          // the scoreboard / dossier / VS numbers, in the same frame as the map
   }
 
   /* ---------------- clock ---------------- */
@@ -4102,6 +4531,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function setHeat(on){
     heatOn = on;
     document.getElementById("menuHeat").classList.toggle("on", on);
+    // the key goes with the layer: a ramp printed under the map while nothing on the map is shaded is a legend for
+    // a layer that is not on, and it was on every tab because the dock keeps the legend
+    var key = document.getElementById("legendHeat");
+    if (key) key.classList.toggle("off", !on);
     heatSig = ""; paintHeat();
   }
   document.getElementById("menuHeat").addEventListener("click", function(){ setHeat(!heatOn); });
@@ -4589,7 +5022,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     var wrapEl = document.querySelector(".plotWrap");
     var plot = document.getElementById("plot");
     if (!wrapEl || !plot) return;
-    var size = Math.max(140, Math.min(wrapEl.clientWidth, wrapEl.clientHeight) - 2);
+    // 226 px is the floor: below that the lanes stop reading. On the map view the box is as big as both
+    // dimensions allow; on the four panels the minimap is docked and the side panes take the rest of the column.
+    var floor = VIEW === "map" ? 140 : 226;
+    var size = Math.max(floor, Math.min(wrapEl.clientWidth, wrapEl.clientHeight) - 2);
     plot.style.width = size + "px";
     plot.style.height = size + "px";
   }
@@ -5218,17 +5654,529 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   var VIEW_STORE = CACHE_PREFIX + "view";
   var VIEW = "map";
 
+  var VIEWS = { map: 1, board: 1, table: 1, player: 1, vs: 1 };
   function setView(view, remember){
-    VIEW = view === "board" ? "board" : "map";
+    VIEW = VIEWS[view] ? view : "map";
     var wrap = document.querySelector(".wrap");
-    if (wrap) wrap.classList.toggle("boardview", VIEW === "board");
+    if (wrap) wrap.setAttribute("data-view", VIEW);
     Array.prototype.forEach.call(document.querySelectorAll("#views button"), function(b){
       b.classList.toggle("on", b.getAttribute("data-v") === VIEW);
     });
-    if (VIEW === "board") renderBoard();
-    else if (MATCH.loaded){ fitPlot(); paintTimeline(); paintAll(); }
+    var who = document.getElementById("dockWho");
+    var fp = playerAt(sel);
+    if (who) who.textContent = fp ? fp.name : "";
+    renderActiveView();
+    // the map is resized by CSS on a view change and the band lives in pixels, so both are re-measured here rather
+    // than waiting for a window resize that will never come
+    fitPlot();
+    if (MATCH.loaded){
+      buildTimeline();
+      markStrip(activeCol());
+      paintTimeline();
+      paintAll();
+    }
     if (remember !== false) cachePut(VIEW_STORE, VIEW);
   }
+
+  /* ================= ONE SELECTION, FOUR PANELS =================
+     A row in the scoreboard, a card in the board, a marker on the map, a portrait in the band and a line in the feed
+     are all the same player, and they all call focusSet()/focusToggle(). Nothing keeps its own idea of who is
+     focused, so the timeline, the map, the feed and the panels cannot drift apart: they are one state read five ways.
+     The timeline follows it too - with a player focused the band stops drawing the team lead and draws THAT player's
+     net worth against the player in the same slot on the other team, with his kills above the line and his deaths
+     below. Clicking him again clears the focus and the lead comes back. */
+  function playerAt(i){ return (i === null || i === undefined) ? null : (players[Number(i)] || null); }
+  function focusSet(i){
+    var n = Number(i);
+    sel = (i === null || i === undefined || !isFinite(n) || !playerAt(n)) ? null : n;
+    afterFocus();
+  }
+  function focusToggle(i){
+    var n = Number(i);
+    sel = (sel === n) ? null : (playerAt(n) ? n : null);
+    afterFocus();
+  }
+  function afterFocus(){
+    var p = playerAt(sel), who = document.getElementById("dockWho");
+    if (who) who.textContent = p ? p.name : "";
+    if (VIEW === "vs" && p && VS.a === null) VS.a = p.i;
+    if (VIEW === "player") renderDossier();
+    else if (VIEW === "table") markTableFocus();
+    else if (VIEW === "vs") renderVS();
+    if (DURATION) buildTimeline();
+    paintAll();
+  }
+  /* The player the PLAYER panel opens on: the focused one; else the one the page was told to show (#p=<slot>); else
+     the richest player on team 1, which is the side the map draws at the bottom. Never a guess presented as a fact -
+     the head says which of the three it used. */
+  function defaultPlayer(){
+    var p = playerAt(sel);
+    if (p) return p;
+    if (HASH.p !== undefined){
+      var bySlot = players.filter(function(q){ return String(q.slot) === String(HASH.p); })[0];
+      if (bySlot) return bySlot;
+    }
+    var t1 = players.filter(function(q){ return q.team === 1; });
+    t1.sort(function(a, b){ return (worthAt(b, clockT) || 0) - (worthAt(a, clockT) || 0); });
+    return t1[0] || players[0] || null;
+  }
+  function renderActiveView(){
+    if (VIEW === "board") renderBoard();
+    else if (VIEW === "table") renderTable();
+    else if (VIEW === "player") renderDossier();
+    else if (VIEW === "vs") renderVS();
+  }
+  /* The panels are built from the roster, and the roster arrives after the view is restored. One signature decides
+     whether the open panel still matches what it was built from - the view, the match, how many players, who is
+     focused - so a loaded match rebuilds the panel it found empty, and a normal paint only writes numbers. */
+  var VIEWBUILT = "";
+  function paintActiveView(){
+    if (VIEW === "map" || VIEW === "board") return;
+    var sig = VIEW + "|" + (MATCH.id || "") + "|" + players.length + "|" + (sel === null ? "-" : sel) +
+      "|" + (VIEW === "vs" ? (VS.a + ":" + VS.b) : "");
+    if (sig !== VIEWBUILT){
+      VIEWBUILT = sig;
+      renderActiveView();
+      return;
+    }
+    if (VIEW === "table") paintTableClock();
+    else if (VIEW === "player") paintDossierClock();
+    else if (VIEW === "vs") paintVSClock();
+  }
+
+  /* ---------------- the scoreboard ----------------
+     Twelve rows, one grid, every cell read at the playhead by the same readers the board uses (kdaAt, worthAt,
+     sampleAt), so the two views cannot disagree about a match. A column header sorts; a row focuses; the seek button
+     in the last cell walks that player's deaths, which is the timeline link a scoreboard needs. */
+  var SB_COLS = [
+    { k: "hero", l: "player", cls: "l" },
+    { k: "lvl", l: "lv" },
+    { k: "kda", l: "k / d / a" },
+    { k: "net", l: "souls" },
+    { k: "spm", l: "souls / min" },
+    { k: "lh", l: "last hits" },
+    { k: "dn", l: "denies" },
+    { k: "dmg", l: "dmg" },
+    { k: "heal", l: "heal" },
+    { k: "taken", l: "taken" }
+  ];
+  var SB = { key: "net", dir: -1 };
+  function sbNum(p, key, t){
+    var s = sampleAt(p, t), kda = kdaAt(p, t), w = worthAt(p, t);
+    if (key === "lvl") return levelAt(p, t) || 0;
+    if (key === "kda") return kda.k * 1000000 + kda.d * 1000 + (kda.a === null ? 0 : kda.a);
+    if (key === "net") return w === null ? -1 : w;
+    if (key === "spm") return (w === null || !(t > 60)) ? -1 : w / (t / 60);
+    if (!s) return -1;
+    if (key === "lh") return Number(s.creep_kills) || 0;
+    if (key === "dn") return Number(s.denies) || 0;
+    if (key === "dmg") return Number(s.player_damage) || 0;
+    if (key === "heal") return Number(s.player_healing) || 0;
+    if (key === "taken") return Number(s.player_damage_taken) || 0;
+    return 0;
+  }
+  function sbCell(p, key, t){
+    if (key === "kda") return kdaText(kdaAt(p, t));
+    var v = sbNum(p, key, t);
+    if (key === "lvl") return v ? String(v) : "\u2014";
+    if (v < 0) return "\u2014";
+    return thousands(Math.round(v));
+  }
+  function sbHead(){
+    var note = document.getElementById("sbSort");
+    if (!note) return;
+    var c = SB_COLS.filter(function(x){ return x.k === SB.key; })[0];
+    note.textContent = SB.key === "hero" ? "in team order"
+      : "sorted by " + (c ? c.l : SB.key) + (SB.dir > 0 ? ", ascending" : ", descending");
+  }
+  function markTableFocus(){
+    var host = document.getElementById("sbWrap");
+    if (!host) return;
+    Array.prototype.forEach.call(host.querySelectorAll("tbody tr"), function(tr){
+      tr.classList.toggle("foc", sel !== null && Number(tr.getAttribute("data-i")) === sel);
+    });
+  }
+  function renderTable(){
+    var host = document.getElementById("sbWrap");
+    if (!host) return;
+    sbHead();
+    if (!MATCH.loaded || !players.length){
+      host.innerHTML = '<div class="dempty">no match loaded</div>';
+      return;
+    }
+    var t = clockT, list = players.slice();
+    if (SB.key === "hero"){
+      list.sort(function(a, b){ return (a.team - b.team) || ((a.slot || 0) - (b.slot || 0)); });
+    } else {
+      list.sort(function(a, b){
+        var d = sbNum(a, SB.key, t) - sbNum(b, SB.key, t);
+        return d === 0 ? (a.team - b.team) : SB.dir * d;
+      });
+    }
+    var rows = list.map(function(p){
+      return '<tr data-i="' + p.i + '" class="t' + p.team + (sel === p.i ? " foc" : "") + '">' +
+        SB_COLS.map(function(c){
+          if (c.k === "hero"){
+            return '<td class="l bar"><span class="wid">' + avatar(p) + '<span><span class="hname">' +
+              esc(p.name) + "</span>" + (nameOf(p) ? '<span class="acct">' + esc(nameOf(p)) + "</span>" : "") +
+              "</span></span></td>";
+          }
+          return '<td data-k="' + c.k + '"' + (c.k === "net" ? ' class="gold"' : c.k === "kda" ? ' class="kda"' : "") +
+            ">" + esc(sbCell(p, c.k, t)) + "</td>";
+        }).join("") +
+        // the triangle is the transport's own glyph: Pulp has no single guillemet, so it drew an empty box
+        '<td class="l"><button class="seek" data-seek="' + p.i + '" title="seek to ' + esc(p.name) +
+          "\u2019s next death\">&#9654;</button></td></tr>";
+    }).join("");
+    host.innerHTML = '<table class="sbt"><thead><tr>' + SB_COLS.map(function(c){
+      return '<th class="' + (c.cls || "") + (SB.key === c.k ? " on" : "") + (SB.dir > 0 ? " up" : "") +
+        '" data-sk="' + c.k + '">' + c.l + "</th>";
+    }).join("") + '<th class="l">&nbsp;</th></tr></thead><tbody>' + rows + "</tbody></table>";
+  }
+  function paintTableClock(){
+    var host = document.getElementById("sbWrap");
+    if (!host || !MATCH.loaded) return;
+    var t = clockT;
+    Array.prototype.forEach.call(host.querySelectorAll("tbody tr"), function(tr){
+      var p = playerAt(tr.getAttribute("data-i"));
+      if (!p) return;
+      Array.prototype.forEach.call(tr.querySelectorAll("td[data-k]"), function(td){
+        var v = sbCell(p, td.getAttribute("data-k"), t);
+        if (td.textContent !== v) td.textContent = v;
+      });
+      tr.classList.toggle("foc", sel !== null && p.i === sel);
+    });
+  }
+  /* Seek to a player's next death, or back to the last one once the clock is past them all. The ping is the map's
+     own: the death position the record carries, not an interpolated marker. */
+  function seekNextDeath(i){
+    var p = playerAt(i);
+    if (!p) return;
+    var mine = deaths.filter(function(d){ return d.slot === p.slot; });
+    if (!mine.length) return;
+    var next = null;
+    for (var k = 0; k < mine.length; k++){ if (mine[k].t > clockT + 1){ next = mine[k]; break; } }
+    var d = next || mine[mine.length - 1];
+    seekTo(d.t);
+    pingAt(d.u, d.v, p.team === 2 ? "var(--sapphire)" : "var(--amber)");
+    focusSet(p.i);
+  }
+
+  /* ---------------- the player's own page ---------------- */
+  function dRow(t, who, extra, seekTo2){
+    return '<div class="drow" data-t="' + (Number(t) || 0) + '"' +
+      (seekTo2 ? ' data-tx="' + esc(String(seekTo2)) + '"' : "") +
+      '><span class="t">' + fmt(t) + "</span><span class=\"tx\">" + who + "</span>" +
+      (extra ? '<span class="ttk">' + extra + "</span>" : "") + "</div>";
+  }
+  function renderDossier(){
+    var p = defaultPlayer();
+    var head = document.getElementById("pvHead");
+    if (!head) return;
+    if (!p){
+      head.innerHTML = '<div class="dempty">no match loaded</div>';
+      ["pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "pvPick"].forEach(function(id){
+        var el = document.getElementById(id); if (el) el.innerHTML = "";
+      });
+      return;
+    }
+    var t = clockT, kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t), nm = nameOf(p);
+    head.innerHTML = '<div class="dhead">' + avatar(p) +
+      '<div class="id"><b>' + esc(p.name) + "</b><span>" + esc(teamLabel(p.team)) +
+      (nm ? " \u00b7 <i>" + esc(nm) + "</i>" : "") + "</span>" +
+      '<span title="' + esc(cardTitle(p, t)) + '">slot ' + esc(String(p.slot)) + " \u00b7 " + esc(kdaText(kda)) +
+      " \u00b7 " + (worth === null ? "\u2014" : thousands(worth)) + " souls</span></div>" +
+      '<div class="lvl">level<b>' + (lvl || "\u2014") + "</b></div>" + marksOf(p) + "</div>";
+    // the picker: twelve portraits, so the page can be read for any player without going back to the map
+    var pick = document.getElementById("pvPick");
+    if (pick){
+      pick.innerHTML = players.slice().sort(function(a, b){ return (a.team - b.team) || (a.slot - b.slot); })
+        .map(function(q){
+          return '<button data-i="' + q.i + '" class="' + (q.i === p.i ? "on" : "") + '" title="' +
+            esc(q.name + (nameOf(q) ? " \u00b7 " + nameOf(q) : "")) + '">' + avatar(q) + "<b>" + esc(q.name) + "</b></button>";
+        }).join("");
+    }
+    var s = sampleAt(p, t), farm = farmAt(p, t), ds = damageSplit(p, t);
+    var tiles = [
+      ["souls", worth === null ? "\u2014" : thousands(worth), "net worth at the clock"],
+      ["souls / min", (worth === null || !(t > 60)) ? "\u2014" : thousands(Math.round(worth / (t / 60))), "souls per minute"],
+      ["kills", kda.k, "kills by " + fmt(t)],
+      ["deaths", kda.d, "deaths by " + fmt(t)],
+      ["assists", kda.a === null ? "\u2014" : kda.a, "from the nearest stats row, not per second"],
+      ["lvl", lvl || "\u2014", "level"],
+      ["lh", s ? thousands(Number(s.creep_kills) || 0) : "\u2014", "lane creep kills"],
+      ["dn", s ? thousands(Number(s.denies) || 0) : "\u2014", "denies"],
+      ["dmg", s ? thousands(Number(s.player_damage) || 0) : "\u2014", "player damage"],
+      ["taken", s ? thousands(Number(s.player_damage_taken) || 0) : "\u2014", "damage taken"],
+      ["heal", s ? thousands(Number(s.player_healing) || 0) : "\u2014", "player healing"],
+      ["mit", s ? thousands(Number(s.damage_mitigated) || 0) : "\u2014", "damage mitigated"]
+    ];
+    var host = document.getElementById("pvTiles");
+    if (host){
+      host.innerHTML = tiles.map(function(x){
+        return '<div class="tile" data-k="' + x[0] + '"><span>' + x[0] + "</span><b>" + esc(String(x[1])) +
+          "</b><i>" + esc(x[2]) + "</i></div>";
+      }).join("");
+    }
+    // deaths and kills, each row a seek; a death also says how long it took and who got it
+    var mineD = deaths.filter(function(d){ return d.slot === p.slot; });
+    var mineK = deaths.filter(function(d){ return d.killer === p.slot; });
+    var dh = document.getElementById("pvDeaths");
+    if (dh){
+      dh.innerHTML = mineD.length ? mineD.map(function(d){
+        return dRow(d.t, "killed by <b>" + esc(d.kName || "unknown") + "</b>",
+          (Math.abs(d.ttk) > 0 ? Math.abs(d.ttk).toFixed(1) + "s" : "") , d.t);
+      }).join("") : '<div class="dempty">no deaths in this record</div>';
+      Array.prototype.forEach.call(dh.querySelectorAll(".drow"), function(row){
+        row.addEventListener("click", function(){
+          var d = mineD.filter(function(x){ return x.t === Number(row.getAttribute("data-t")); })[0];
+          seekTo(Number(row.getAttribute("data-t")));
+          if (d) pingAt(d.u, d.v, "var(--bad)");
+        });
+      });
+    }
+    var kh = document.getElementById("pvKills");
+    if (kh){
+      kh.innerHTML = mineK.length ? mineK.map(function(d){
+        return dRow(d.t, "killed <b>" + esc(d.vName || "unknown") + "</b>",
+          Math.abs(d.ttk) > 0 ? Math.abs(d.ttk).toFixed(1) + "s" : "", d.t);
+      }).join("") : '<div class="dempty">no kills in this record</div>';
+      Array.prototype.forEach.call(kh.querySelectorAll(".drow"), function(row){
+        row.addEventListener("click", function(){
+          var d = mineK.filter(function(x){ return x.t === Number(row.getAttribute("data-t")); })[0];
+          seekTo(Number(row.getAttribute("data-t")));
+          if (d) pingAt(d.u, d.v, "var(--amber)");
+        });
+      });
+    }
+    var fh = document.getElementById("pvFarm");
+    if (fh){
+      fh.innerHTML = farm && farm.parts.length
+        ? stackBar(farm.parts, "souls") + '<div style="margin-top:7px">' + farm.parts.map(function(x){
+            return '<div class="drow"><span class="tx">' + esc(x.label) + '</span><span class="ttk">' +
+              thousands(x.v) + "</span></div>";
+          }).join("") + "</div>"
+        : '<div class="dempty">no stats row at or before ' + fmt(t) + "</div>";
+      var cap = document.getElementById("pvFarmCap");
+      if (cap) cap.textContent = farm ? "at " + fmt(t) + " \u00b7 named counters " + thousands(farm.sum) +
+        " of " + (farm.net === null ? "\u2014" : thousands(farm.net)) : "";
+    }
+    var gh = document.getElementById("pvDmg");
+    if (gh){
+      if (ds){
+        var parts = [
+          { label: "bullet", v: ds.bullet, colour: "#E8920C" },
+          { label: "headshot", v: ds.headshot, colour: "#FFED79" },
+          { label: "melee", v: ds.melee, colour: "#AEAA94" },
+          { label: "ability", v: ds.ability, colour: "#CE90FF" }
+        ].filter(function(x){ return x.v > 0; });
+        gh.innerHTML = stackBar(parts, "damage") + '<div style="margin-top:7px">' + parts.map(function(x){
+          return '<div class="drow"><span class="tx">' + x.label + '</span><span class="ttk">' +
+            thousands(Math.round(x.v)) + "</span></div>";
+        }).join("") + (ds.top && ds.top.length ? '<div class="drow"><span class="tx">biggest sources: ' +
+          ds.top.map(function(x){ return esc(x.name) + " " + thousands(Math.round(x.v)); }).join(", ") +
+          "</span></div>" : "") + "</div>";
+        var dcap = document.getElementById("pvDmgCap");
+        if (dcap) dcap.textContent = "sample at " + fmt(ds.sampleT);
+      } else {
+        gh.innerHTML = '<div class="dempty">no damage sample at or before ' + fmt(t) + "</div>";
+      }
+    }
+    var kit = document.getElementById("pvKit");
+    if (kit){
+      kit.innerHTML = '<div class="dkit">' + (kitIcons(p, DURATION, "b") || "") + "</div>" +
+        '<div class="dkit" style="opacity:.8">' + (kitIcons(p, DURATION, "ab") || "") + "</div>";
+      var kcap = document.getElementById("pvKitCap");
+      if (kcap) kcap.textContent = "final build \u00b7 " + kitTitle(p, "b").split(" \u00b7 ").length + " items";
+      paintDossierClock();
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("#pvPick button"), function(b){
+      b.classList.toggle("on", Number(b.getAttribute("data-i")) === p.i);
+    });
+  }
+  function paintDossierClock(){
+    var p = defaultPlayer();
+    if (!p) return;
+    var t = clockT, kda = kdaAt(p, t), worth = worthAt(p, t), s = sampleAt(p, t);
+    var vals = {
+      souls: worth === null ? "\u2014" : thousands(worth),
+      spm: (worth === null || !(t > 60)) ? "\u2014" : thousands(Math.round(worth / (t / 60))),
+      kills: String(kda.k), deaths: String(kda.d), assists: kda.a === null ? "\u2014" : String(kda.a),
+      lvl: String(levelAt(p, t) || "\u2014"),
+      lh: s ? thousands(Number(s.creep_kills) || 0) : "\u2014",
+      dn: s ? thousands(Number(s.denies) || 0) : "\u2014",
+      dmg: s ? thousands(Number(s.player_damage) || 0) : "\u2014",
+      taken: s ? thousands(Number(s.player_damage_taken) || 0) : "\u2014",
+      heal: s ? thousands(Number(s.player_healing) || 0) : "\u2014",
+      mit: s ? thousands(Number(s.damage_mitigated) || 0) : "\u2014"
+    };
+    Array.prototype.forEach.call(document.querySelectorAll("#pvTiles .tile"), function(el){
+      var b = el.querySelector("b"), k = el.getAttribute("data-k");
+      if (b && k in vals) setText(b, vals[k]);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#pvDeaths .drow, #pvKills .drow"), function(row){
+      row.classList.toggle("off", Number(row.getAttribute("data-t")) > t);
+      row.style.opacity = Number(row.getAttribute("data-t")) > t ? ".38" : "";
+    });
+  }
+
+  /* ---------------- player vs player ----------------
+     Two players, one row per stat, the longer bar wins, and the timeline under the panel draws the gap between the
+     two of them instead of the team lead. Everything is read at the playhead like the rest of the page. */
+  var VS_ROWS = [
+    { k: "net", l: "souls" }, { k: "spm", l: "souls / min" }, { k: "k", l: "kills" }, { k: "d", l: "deaths" },
+    { k: "a", l: "assists" }, { k: "lvl", l: "level" }, { k: "lh", l: "last hits" }, { k: "dn", l: "denies" },
+    { k: "dmg", l: "damage" }, { k: "taken", l: "taken" }, { k: "heal", l: "healing" }, { k: "mit", l: "mitigated" }
+  ];
+  function vsNum(p, k, t){
+    if (!p) return -1;
+    var s = sampleAt(p, t), kda = kdaAt(p, t), w = worthAt(p, t);
+    if (k === "net") return w === null ? -1 : w;
+    if (k === "spm") return (w === null || !(t > 60)) ? -1 : w / (t / 60);
+    if (k === "k") return kda.k;
+    if (k === "d") return kda.d;
+    if (k === "a") return kda.a === null ? -1 : kda.a;
+    if (k === "lvl") return levelAt(p, t) || -1;
+    if (!s) return -1;
+    if (k === "lh") return Number(s.creep_kills) || 0;
+    if (k === "dn") return Number(s.denies) || 0;
+    if (k === "dmg") return Number(s.player_damage) || 0;
+    if (k === "taken") return Number(s.player_damage_taken) || 0;
+    if (k === "heal") return Number(s.player_healing) || 0;
+    if (k === "mit") return Number(s.damage_mitigated) || 0;
+    return 0;
+  }
+  function vsPair(){
+    if (!players.length) return { a: null, b: null };
+    var a = playerAt(VS.a), b = playerAt(VS.b);
+    if (!a) a = playerAt(sel) || defaultPlayer();
+    if (!b || (a && b.i === a.i)) b = oppositeOf(a);
+    if (!b) b = players.filter(function(q){ return a && q.team !== a.team; })[0] || null;
+    if (a){ VS.a = a.i; }
+    VS.b = b ? b.i : null;
+    return { a: a, b: b };
+  }
+  function pickButtons(list, side, chosen){
+    return list.map(function(q){
+      return '<button data-side="' + side + '" data-i="' + q.i + '" class="' + (chosen === q.i ? "on" : "") +
+        '" title="' + esc(q.name + (nameOf(q) ? " \u00b7 " + nameOf(q) : "")) + '">' + avatar(q) + "<b>" +
+        esc(q.name) + "</b></button>";
+    }).join("");
+  }
+  function renderVS(){
+    var host = document.getElementById("vsPick");
+    if (!host) return;
+    var pair = vsPair(), a = pair.a, b = pair.b;
+    var wa = a ? (worthAt(a, clockT) || 0) : 0, wb = b ? (worthAt(b, clockT) || 0) : 0;
+    function sideBox(p, side, cls){
+      var ahead = side === "a" ? wa > wb : wb > wa;
+      if (!p) return '<div class="vsside" data-side="' + side + '"><div class="who"><b>pick a player</b>' +
+        '<span>' + cls + "</span></div></div>";
+      return '<div class="vsside ' + side + (sel === p.i ? " on" : "") + '" data-side="' + side +
+        '" data-i="' + p.i + '">' + avatar(p) + '<div class="who"><b>' + esc(p.name) + "</b><span>" +
+        esc(teamLabel(p.team)) + (nameOf(p) ? " \u00b7 " + esc(nameOf(p)) : "") + '</span></div>' +
+        '<div class="souls' + (ahead ? " win" : "") + '">' +
+        (worthAt(p, clockT) === null ? "\u2014" : thousands(worthAt(p, clockT))) + "</div></div>";
+    }
+    var t1 = players.filter(function(q){ return q.team === 1; }).sort(function(x, y){ return x.slot - y.slot; });
+    var t2 = players.filter(function(q){ return q.team === 2; }).sort(function(x, y){ return x.slot - y.slot; });
+    host.innerHTML = '<div class="vscards">' + sideBox(a, "a", "left") + sideBox(b, "b", "right") + "</div>" +
+      '<div class="vschips"><span class="grp dpicks t1">' + pickButtons(t1, "a", a ? a.i : null) + "</span>" +
+      '<i class="vsdiv"></i><span class="grp dpicks t2">' + pickButtons(t2, "b", b ? b.i : null) + "</span></div>";
+    var rows = document.getElementById("vsRows");
+    if (!rows) return;
+    if (!a || !b){
+      rows.innerHTML = '<div class="dempty">two players are needed for a comparison</div>';
+      return;
+    }
+    rows.innerHTML = '<div class="vsbody">' + VS_ROWS.map(function(r){
+        /* NUMBER, BAR, LABEL, BAR, NUMBER. The two fills start at the label and run outward, so what the eye compares
+           is a pair of bars sitting next to each other instead of two bars at opposite ends of the panel. */
+        return '<div class="vsrow" data-k="' + r.k + '">' +
+          '<span class="n a"></span><span class="bar a"><i></i></span>' +
+          '<span class="lbl">' + r.l + "</span>" +
+          '<span class="bar b"><i></i></span><span class="n b"></span></div>';
+      }).join("") +
+      '<div class="vssum"><span class="a"><b class="na"></b></span>' +
+      '<span class="lbl">rows led</span><span class="b"><b class="nb"></b></span></div></div>';
+    paintVSClock();
+  }
+  function paintVSClock(){
+    var rows = document.getElementById("vsRows");
+    if (!rows || !MATCH.loaded) return;
+    var pair = vsPair(), a = pair.a, b = pair.b;
+    if (!a || !b) return;
+    var t = clockT, won = { a: 0, b: 0 };
+    Array.prototype.forEach.call(rows.querySelectorAll(".vsrow"), function(row){
+      var k = row.getAttribute("data-k");
+      var va = vsNum(a, k, t), vb = vsNum(b, k, t);
+      var max = Math.max(va, vb);
+      var na = row.querySelector(".n.a"), nb = row.querySelector(".n.b");
+      var ba = row.querySelector(".bar.a i"), bb = row.querySelector(".bar.b i");
+      var fmtV = function(v){
+        if (v < 0) return "\u2014";
+        return k === "spm" ? thousands(Math.round(v)) : thousands(Math.round(v));
+      };
+      if (na) na.textContent = fmtV(va);
+      if (nb) nb.textContent = fmtV(vb);
+      if (na) na.classList.toggle("win", va > vb);
+      if (nb) nb.classList.toggle("win", vb > va);
+      var sa = row.querySelector(".bar.a"), sb = row.querySelector(".bar.b");
+      if (sa) sa.classList.toggle("win", va > vb);
+      if (sb) sb.classList.toggle("win", vb > va);
+      /* A TUG OF WAR, NOT TWO RACES. Scaled against the pair, the two bars always add up to the full width, so the
+         gap IS the comparison at every moment - at 363 against 439 the reader sees 45/55 instead of two bars that both
+         look full because the maximum early in a match is a few hundred souls. */
+      var sum = Math.max(0, va) + Math.max(0, vb), has = sum > 0;
+      if (ba) ba.style.width = has ? ((Math.max(0, va) / sum) * 100).toFixed(1) + "%" : "0%";
+      if (bb) bb.style.width = has ? ((Math.max(0, vb) / sum) * 100).toFixed(1) + "%" : "0%";
+      row.classList.toggle("nodata", !has);
+      if (va > vb) won.a++; else if (vb > va) won.b++;
+    });
+    /* THE CARDS READ THE SAME CLOCK AS THE ROWS. They used to be written only when the panel was rebuilt, so a match
+       that had moved on showed one pair of figures in the cards and another in the rows underneath them. */
+    var wA = worthAt(a, t), wB = worthAt(b, t);
+    Array.prototype.forEach.call(document.querySelectorAll("#vsPick .vsside"), function(card){
+      var p = playerAt(card.getAttribute("data-i"));
+      if (!p) return;
+      var el = card.querySelector(".souls"), w = worthAt(p, t);
+      var other = card.getAttribute("data-side") === "a" ? wB : wA;
+      if (el) setText(el, w === null ? "\u2014" : thousands(w));
+      if (el) el.classList.toggle("win", w !== null && other !== null && w > other);
+    });
+    var na2 = rows.querySelector(".vssum .na"), nb2 = rows.querySelector(".vssum .nb");
+    if (na2) na2.textContent = won.a + " / " + VS_ROWS.length;
+    if (nb2) nb2.textContent = won.b + " / " + VS_ROWS.length;
+  }
+
+  /* One delegated listener for everything the new panels draw, so a rebuilt panel never leaves a dead button behind:
+     the target is looked up at click time, exactly like the view switch. */
+  document.addEventListener("click", function(ev){
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var th = t.closest(".sbt thead th[data-sk]");
+    if (th){
+      var k = th.getAttribute("data-sk");
+      if (SB.key === k) SB.dir = -SB.dir;
+      else { SB.key = k; SB.dir = (k === "hero" || k === "dn" || k === "deaths") ? 1 : -1; }
+      renderTable();
+      return;
+    }
+    var seekBtn = t.closest(".sbt .seek");
+    if (seekBtn){ ev.stopPropagation(); seekNextDeath(Number(seekBtn.getAttribute("data-seek"))); return; }
+    var tr = t.closest(".sbt tbody tr");
+    if (tr){ focusSet(Number(tr.getAttribute("data-i"))); return; }
+    var pick = t.closest(".dpicks button");
+    if (pick){
+      var i = Number(pick.getAttribute("data-i")), side = pick.getAttribute("data-side");
+      if (side === "a") VS.a = i; else if (side === "b") VS.b = i;
+      if (side) renderVS();
+      focusSet(i);
+      return;
+    }
+    var vside = t.closest(".vsside[data-i]");
+    if (vside){ focusSet(Number(vside.getAttribute("data-i"))); return; }
+  });
 
   function winnerTeam(){
     var w = Number(MI && MI.winning_team);
@@ -5714,7 +6662,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     MATCH = { id: "", loaded: false, why: "" };
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     demoClusters = null; demoClustersId = "";
-    sel = null; hoverCol = -1; clockT = 0;
+    sel = null; hoverCol = -1; clockT = 0; VS = { a: null, b: null };
     ["rb", "bcols"].forEach(function(id){
       var el = document.getElementById(id);
       if (el) el.innerHTML = "";
@@ -5725,7 +6673,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     ["gHeat", "gTrails", "gDeaths", "gStructures", "gZiplines", "gCamps", "gObjectives", "gFrame",
      "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
      "markers", "pings", "tb1Heroes", "tb2Heroes", "pickList",
-     "pane-events", "pane-objectives", "pane-creeps", "pane-damage", "pane-kills", "pane-stats", "pane-net"
+     "pane-events", "pane-objectives", "pane-creeps", "pane-damage", "pane-kills", "pane-stats", "pane-net",
+     "sbWrap", "pvHead", "pvPick", "pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "vsPick", "vsRows"
     ].forEach(function(id){
       var el = document.getElementById(id);
       if (el) el.innerHTML = "";
@@ -5762,6 +6711,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   function boot(){
     var id = matchId(HASH.m);
     if (!id){ showPicker(); return; }
+    /* the header says which match is being fetched from the first frame: a page that is loading and a page with no
+       match used to look identical, which is the one state a reader cannot tell apart from a fault */
+    var line = document.getElementById("matchLine");
+    if (line){ line.textContent = "match " + id + " \u00b7 loading"; line.title = "opened from #m=" + id; }
     openMatch(id, false);
   }
   function loadInto(id){
@@ -5872,7 +6825,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   }
   if (pickOpenBtn) pickOpenBtn.addEventListener("click", function(){ openMatch(pickInput.value, true); });
 
-  setView(cacheGet(VIEW_STORE, Infinity) === "board" ? "board" : "map", false);
+  setView(cacheGet(VIEW_STORE, Infinity) || "map", false);
 
   boot();
 })();
