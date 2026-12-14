@@ -915,6 +915,20 @@ i.steam{font-style:normal;font-family:var(--f-block);font-size:6.5px;letter-spac
 button.mini{font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink44);
   background:transparent;border:1px solid var(--ink11);padding:2px 7px;cursor:pointer;line-height:1.5}
 button.mini:hover{color:var(--ink);border-color:var(--ink27)}
+/* ---- rank: badge, points, and the line they draw ---- */
+.rankrow{display:flex;align-items:flex-end;gap:18px;padding:2px 0 8px}
+.rankrow .badge b{display:block;font-family:var(--f-display);font-size:26px;line-height:1;color:var(--ink)}
+.rankrow .badge span{display:block;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.4px;text-transform:uppercase;
+  color:var(--ink27);margin-top:3px}
+.rankrow .rpts b,.rankrow .rtot b,.rankrow .rstreak b{display:block;font-family:var(--f-display);font-size:18px;
+  color:var(--ink67)}
+.rankrow .rpts span,.rankrow .rtot span,.rankrow .rstreak span{display:block;font-family:var(--f-block);font-size:7.5px;
+  letter-spacing:1.3px;text-transform:uppercase;color:var(--ink20);margin-top:3px}
+.rankrow .rtot.up b{color:var(--brand)}
+.rankrow .rtot.down b{color:var(--warn)}
+.spark{display:block;width:100%;height:64px;margin:2px 0 6px}
+.ttk.up{color:var(--brand)}
+.ttk.down{color:var(--warn)}
 </style>
 </head>
 <body>
@@ -1274,6 +1288,7 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
       <div class="dcard"><h4>Most played <em id="sxAgentCap"></em></h4><div id="sxAgents"></div></div>
       <div class="dcard"><h4>Best agent <em>by win rate, three games or more</em></h4><div id="sxBest"></div></div>
       <div class="dcard" style="grid-column:1/-1"><h4>Teammates <em id="sxMateCap"></em></h4><div id="sxMates"></div></div>
+      <div class="dcard" style="grid-column:1/-1"><h4>Rank <em id="sxRankCap"></em></h4><div id="sxRank"></div></div>
       <div class="dcard"><h4>Kept players <em id="sxKeepCap"></em></h4><div id="sxKeep"></div></div>
       <div class="dcard"><h4>Recent form <em>newest first</em></h4><div id="sxForm"></div></div>
     </div>
@@ -2656,7 +2671,9 @@ window.onerror = function(msg, src, line, col, err){
           path: [], hp: [], stats: p.stats || [],
           // the board's own fields, straight off the record; absent stays absent
           items: p.items || [], abilities: p.ability_stats || [], accolades: p.accolades || [],
-          mvp: p.mvp_rank || 0 };
+          mvp: p.mvp_rank || 0,
+          // a ranked match carries the badge and the points it moved; an unranked one carries nothing
+          rank: p.player_rank_data || null };
         if (path) { var s = samplesOf(path); entry.path = s.path; entry.hp = s.hp; entry.jump = s.jump; }
         players.push(entry);
         (p.death_details || []).forEach(function(dd){
@@ -6371,6 +6388,14 @@ window.onerror = function(msg, src, line, col, err){
       mvp: Number(me.mvp) || 0,                        // 1..3, exactly three players per match
       mode: Number((MI && MI.match_mode) !== undefined ? MI.match_mode : -1),
       at: Date.now(),
+      rank: me.rank ? {
+        d: Number(me.rank.initial_display_rank) || 0,
+        rp: Number(me.rank.final_flat_progress) || 0,
+        rp0: Number(me.rank.initial_flat_progress) || 0,
+        delta: Number(me.rank.desired_progress_change) || 0,
+        streak: Number(me.rank.initial_win_streak) || 0,
+        prot: !!me.rank.consumed_demotion_protection
+      } : null,
       // the teammates are kept as well, because "who do I win with" cannot be answered from my own line alone
       mates: players.filter(function(q){ return q.team === me.team && q.i !== me.i; }).map(function(q){
         var kd = kdaAt(q, t), nm = "";
@@ -6547,6 +6572,44 @@ window.onerror = function(msg, src, line, col, err){
     var mcap = document.getElementById("sxMateCap");
     if (mcap) mcap.textContent = Object.keys(mates).length + " " +
       (Object.keys(mates).length === 1 ? "player" : "players") + " \u00b7 by account";
+
+    /* rank: what the badge is, what the last ranked matches moved, and the line they draw */
+    if ((el = document.getElementById("sxRank"))){
+      ensureRanks();
+      var ranked = list.filter(function(x){ return x.rank && x.rank.rp; })
+        .sort(function(x, y){ return (x.at || 0) - (y.at || 0); });
+      if (!ranked.length){
+        el.innerHTML = '<div class="dempty">no ranked match recorded yet \u00b7 ranked results, gains and losses ' +
+          'appear here once one is opened</div>';
+      } else {
+        var last = ranked[ranked.length - 1], first = ranked[0];
+        var total = last.rank.rp - first.rank.rp0;
+        var ups = ranked.filter(function(x){ return (x.rank.delta || 0) > 0; }).length;
+        var downs = ranked.filter(function(x){ return (x.rank.delta || 0) < 0; }).length;
+        el.innerHTML = '<div class="rankrow">' +
+            '<div class="badge"><b>' + esc(String(last.rank.d || "\u2014")) + "</b><span>" +
+              esc(rankLabel(last.rank.d)) + "</span></div>" +
+            '<div class="rpts"><b>' + thousands(last.rank.rp) + "</b><span>rank points</span></div>" +
+            '<div class="rtot ' + (total >= 0 ? "up" : "down") + '"><b>' + (total >= 0 ? "+" : "") + thousands(total) +
+              "</b><span>across " + ranked.length + " ranked</span></div>" +
+            '<div class="rstreak"><b>' + ups + " / " + downs + "</b><span>gained / lost</span></div>" +
+          "</div>" +
+          sparkline(ranked.map(function(x){ return x.rank.rp; }), 900, 64,
+            total >= 0 ? "#5FE69E" : "#E8920C") +
+          '<div class="rlist">' + ranked.slice().reverse().slice(0, 8).map(function(x){
+            var d = x.rank.delta || 0;
+            return '<div class="drow"><span class="tx">' + esc(x.hero || "?") + " \u00b7 " +
+              (x.win ? "won" : "lost") + (x.rank.streak ? " \u00b7 streak " + x.rank.streak : "") + '</span>' +
+              '<span class="ttk ' + (d >= 0 ? "up" : "down") + '">' + (d >= 0 ? "+" : "") + thousands(d) +
+              " \u00b7 " + thousands(x.rank.rp) + "</span></div>";
+          }).join("") + "</div>";
+      }
+    }
+    var rcap = document.getElementById("sxRankCap");
+    if (rcap){
+      var rc = list.filter(function(x){ return x.rank && x.rank.rp; }).length;
+      rcap.textContent = rc ? rc + " ranked match" + (rc === 1 ? "" : "es") : "ranked only";
+    }
 
     /* kept players: who they are, and how often they have turned up in a match you opened */
     if ((el = document.getElementById("sxKeep"))){
@@ -7180,6 +7243,48 @@ window.onerror = function(msg, src, line, col, err){
      table, fetched once and kept with the other assets; until it lands the badge just says how many there are. */
   var ACC_NAME = {};
   var accAsked = false;
+  var RANK_NAME = {};
+  var rankAsked = false;
+  function ensureRanks(){
+    if (rankAsked) return;
+    rankAsked = true;
+    getJSON(API + "/assets/ranks", TTL_ASSET).then(function(list){
+      (Array.isArray(list) ? list : []).forEach(function(r){
+        if (!r) return;
+        var nm = r.name || r.rank_name || "";
+        if (!nm) return;
+        [r.id, r.tier, r.display_rank, r.rank].forEach(function(k){
+          if (k !== undefined && k !== null) RANK_NAME[String(k)] = nm;
+        });
+      });
+      if (MATCH.loaded) renderActiveView();
+    }).catch(function(){ /* the number still reads */ });
+  }
+  function rankLabel(n){
+    if (!n) return "unranked";
+    return RANK_NAME[String(n)] || ("rank " + n);
+  }
+  /* a small line in the page's own ink: one point per ranked match, area under it, a dot per result */
+  function sparkline(points, w, h, colour){
+    if (!points.length) return "";
+    var lo = Math.min.apply(null, points), hi = Math.max.apply(null, points);
+    var span = (hi - lo) || 1, pad = 3;
+    var step = points.length > 1 ? (w - pad * 2) / (points.length - 1) : 0;
+    var xy = points.map(function(v, i){
+      var y = h - pad - ((v - lo) / span) * (h - pad * 2);
+      return [pad + i * step, y];
+    });
+    var line = xy.map(function(q, i){ return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join(" ");
+    var area = "M" + xy[0][0].toFixed(1) + " " + (h - pad) + " L" +
+      xy.map(function(q){ return q[0].toFixed(1) + " " + q[1].toFixed(1); }).join(" L") +
+      " L" + xy[xy.length - 1][0].toFixed(1) + " " + (h - pad) + " Z";
+    return '<svg class="spark" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none">' +
+      '<path d="' + area + '" fill="' + colour + '" opacity=".14"/>' +
+      '<path d="' + line + '" fill="none" stroke="' + colour + '" stroke-width="1.6"/>' +
+      xy.map(function(q){
+        return '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="1.8" fill="' + colour + '"/>';
+      }).join("") + "</svg>";
+  }
   function ensureAccolades(){
     if (accAsked) return;
     accAsked = true;
