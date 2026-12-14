@@ -450,6 +450,22 @@
         }).catch(function(e){ note("art: helper fetch failed " + e); });
     }, 1500);
   }, 4000);
+
+  /* And the same question for the item slots, which are masks rather than pictures: how many the table resolved, how
+     many slots drew a mask and how many fell back to an empty placeholder, and what the first mask actually says. */
+  setTimeout(function(){
+    try {
+      var its = document.querySelectorAll(".bk .it"), phs = document.querySelectorAll(".bk .ph");
+      var keys = 0;
+      try { keys = Object.keys(ITEM_BY_ID).length; } catch (e) { keys = -1; }
+      document.title = "2DPS-ERROR: items: table=" + keys + " slots .it=" + its.length + " .ph=" + phs.length;
+      if (its.length){
+        var cs = getComputedStyle(its[0]);
+        var mask = String(cs.maskImage || cs.webkitMaskImage || "");
+        document.title = "2DPS-ERROR: items: first mask " + mask.slice(0, 120).replace(/\s+/g, " ");
+      }
+    } catch (e) { /* no document */ }
+  }, 7000);
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
   /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
      map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
