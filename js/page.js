@@ -419,11 +419,31 @@
       try { cs = getComputedStyle(first); } catch (e) { cs = null; }
       note("art: element complete=" + first.complete + " natural=" + first.naturalWidth + "x" + first.naturalHeight +
         (cs ? " css=" + cs.width + "x" + cs.height + " opacity=" + cs.opacity + " display=" + cs.display : ""));
-      // and the same URL in a fresh element, so "this element" and "this CEF" are told apart
-      var probe = new Image();
-      probe.onload = function(){ note("art: fresh load ok " + probe.naturalWidth + "x" + probe.naturalHeight); };
-      probe.onerror = function(){ note("art: fresh load FAILED for " + src.slice(0, 120)); };
-      probe.src = src;
+      // THREE PROBES, because three different faults look identical on screen and only one of them is the page's:
+      //   loopback  — the helper's own URL, which is what the page asks for
+      //   remote    — the same bytes straight from the provider's bucket, which is what a browser would use
+      //   data      — the same bytes inline, which no origin or content-type rule can refuse
+      // An image that decodes is `ok <w>x<h>`; one that does not is `FAILED`, and the pair says which rule is biting.
+      function probe(label, url){
+        try {
+          var im = new Image();
+          im.onload = function(){ note("art: " + label + " ok " + im.naturalWidth + "x" + im.naturalHeight); };
+          im.onerror = function(){ note("art: " + label + " FAILED " + String(url).slice(0, 90)); };
+          im.src = url;
+        } catch (e) { note("art: " + label + " threw " + e); }
+      }
+      probe("loopback", src);
+      var prefix = LOCAL_BASE + "/img?u=";
+      var remote = src.indexOf(prefix) === 0 ? decodeURIComponent(src.slice(prefix.length)) : "";
+      if (remote) probe("remote", remote);
+      else note("art: the portrait is not going through the helper at all");
+      if (remote) fetch(src, { mode: "cors", cache: "no-store" }).then(function(r){ return r.blob(); })
+        .then(function(b){
+          var fr = new FileReader();
+          fr.onload = function(){ probe("data", String(fr.result)); };
+          fr.onerror = function(){ note("art: data could not be read"); };
+          fr.readAsDataURL(b);
+        }).catch(function(e){ note("art: helper fetch failed " + e); });
     }, 1500);
   }, 4000);
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
