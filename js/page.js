@@ -482,9 +482,16 @@
     } catch (e) { return; }
     // THE LOAD ITSELF, REPORTED. If it resolves true and the table is still empty, absorbItems is the bug; if it
     // resolves false, the request is; and if the slots do not change, the repaint is.
-    Promise.resolve(ensureItems()).then(function(ok){
-      note("items: after ok=" + ok + " keys=" + Object.keys(ITEM_BY_ID).length + " masks/placeholders=" + slots());
-    }).catch(function(e){ note("items: threw " + e); });
+    // WHAT THE PAGE ACTUALLY RECEIVES, asked fresh (ttl 0 defeats the store), because "ok" only means the promise
+    // resolved — an object, a string or a stale copy all resolve too, and only the shape says which.
+    getJSON(API + "/assets/items", 0).then(function(list){
+      var shape = Array.isArray(list) ? "array[" + list.length + "]" : typeof list;
+      var head = (Array.isArray(list) && list[0]) ? Object.keys(list[0]).slice(0, 7).join(",") : "-";
+      var id0 = (Array.isArray(list) && list[0]) ? String(list[0].id) : "-";
+      note("items: shape=" + shape + " keys0=" + head + " id0=" + id0 + " table=" + Object.keys(ITEM_BY_ID).length);
+      absorbItems(list);
+      note("items: after absorb table=" + Object.keys(ITEM_BY_ID).length + " masks/placeholders=" + slots());
+    }).catch(function(e){ note("items: fetch threw " + e); });
   }, 8000);
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
   /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
