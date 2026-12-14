@@ -454,18 +454,17 @@
   /* And the same question for the item slots, which are masks rather than pictures: how many the table resolved, how
      many slots drew a mask and how many fell back to an empty placeholder, and what the first mask actually says. */
   setTimeout(function(){
+    function note(text){ try { document.title = "2DPS-ERROR: " + text; } catch (e) { /* no document */ } }
+    function slots(){ return document.querySelectorAll(".bk .it").length + "/" + document.querySelectorAll(".bk .ph").length; }
     try {
-      var its = document.querySelectorAll(".bk .it"), phs = document.querySelectorAll(".bk .ph");
-      var keys = 0;
-      try { keys = Object.keys(ITEM_BY_ID).length; } catch (e) { keys = -1; }
-      document.title = "2DPS-ERROR: items: table=" + keys + " slots .it=" + its.length + " .ph=" + phs.length;
-      if (its.length){
-        var cs = getComputedStyle(its[0]);
-        var mask = String(cs.maskImage || cs.webkitMaskImage || "");
-        document.title = "2DPS-ERROR: items: first mask " + mask.slice(0, 120).replace(/\s+/g, " ");
-      }
-    } catch (e) { /* no document */ }
-  }, 7000);
+      note("items: before keys=" + Object.keys(ITEM_BY_ID).length + " asked=" + (itemsAsked ? "yes" : "no") + " masks/placeholders=" + slots());
+    } catch (e) { return; }
+    // THE LOAD ITSELF, REPORTED. If it resolves true and the table is still empty, absorbItems is the bug; if it
+    // resolves false, the request is; and if the slots do not change, the repaint is.
+    Promise.resolve(ensureItems()).then(function(ok){
+      note("items: after ok=" + ok + " keys=" + Object.keys(ITEM_BY_ID).length + " masks/placeholders=" + slots());
+    }).catch(function(e){ note("items: threw " + e); });
+  }, 8000);
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
   /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
      map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
