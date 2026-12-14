@@ -395,6 +395,37 @@
       try { document.title = "2DPS-ERROR: image failed: " + src.slice(0, 180); } catch (x) { /* no document */ }
     }, true);
   } catch (e) { /* no document */ }
+
+  /* ONE-SHOT ART DIAGNOSTIC, because the panel is the only renderer that matters and it has no console.
+     Measured on the owner's screen twice (19:11 and 21:18): every figure, row and curve draws, every portrait and item
+     icon does not, while the helper serves all thirteen images with no failure reported. Those two facts together say
+     the bytes arrive and something between them and the pixel does not happen — an element that is never created, an
+     image that decodes to nothing in this CEF, or a box with no size. It reports one line about the element and one
+     about a fresh load of the same URL, 4 s and 5.5 s after a match is up, through the title channel the game logs.
+     Deleted once the answer is known. */
+  setTimeout(function(){
+    function note(text){ try { document.title = "2DPS-ERROR: " + text; } catch (e) { /* no document */ } }
+    var all = document.querySelectorAll("img"), portraits = document.querySelectorAll(".av img");
+    var first = portraits.length ? portraits[0] : null;
+    if (!first){
+      note("art: no .av img on the page at all (" + all.length + " <img> elements, " +
+        document.querySelectorAll(".av").length + " .av boxes)");
+      return;
+    }
+    var src = String(first.currentSrc || first.src || "");
+    note("art: element src " + src.slice(0, 140));
+    setTimeout(function(){
+      var cs = null;
+      try { cs = getComputedStyle(first); } catch (e) { cs = null; }
+      note("art: element complete=" + first.complete + " natural=" + first.naturalWidth + "x" + first.naturalHeight +
+        (cs ? " css=" + cs.width + "x" + cs.height + " opacity=" + cs.opacity + " display=" + cs.display : ""));
+      // and the same URL in a fresh element, so "this element" and "this CEF" are told apart
+      var probe = new Image();
+      probe.onload = function(){ note("art: fresh load ok " + probe.naturalWidth + "x" + probe.naturalHeight); };
+      probe.onerror = function(){ note("art: fresh load FAILED for " + src.slice(0, 120)); };
+      probe.src = src;
+    }, 1500);
+  }, 4000);
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
   /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
      map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
