@@ -1,0 +1,8184 @@
+(function(){
+  "use strict";
+
+  /* NOTHING MAY FAIL SILENTLY. A script-level error used to leave a page that looked half-built: the header's own
+     defaults, an empty map, no card saying why. This puts the fault in the header instead, in the page's own voice,
+     and keeps the rest of the document readable - a reader can then reload, and we can see what broke. */
+  window.addEventListener("error", function(e){
+    var el = document.getElementById("matchLine");
+    if (!el) return;
+    el.textContent = "page error: " + ((e && (e.message || e.error)) || "unknown");
+    el.title = (e && e.filename ? e.filename + ":" + e.lineno : "") + "\n" + ((e && e.error && e.error.stack) || "");
+  });
+
+  /* ONE delegated click for both views, on the document, and it looks its targets up AT CLICK TIME.
+     That is deliberate: a listener bound straight onto `#views button` only exists if the statement that binds it is
+     reached, and one uncaught error earlier in this block — or a page served from a half-written save, which is what a
+     header with these buttons and no script at all looks like — leaves a button that hovers (`:hover` is CSS) but never
+     moves `.on` (that needs this code). Delegation has nothing to attach to but the document, and nothing to miss. */
+  document.addEventListener("click", function(ev){
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var viewBtn = t.closest("#views button");
+    if (viewBtn){
+      setView(viewBtn.getAttribute("data-v"));
+      return;
+    }
+    var card = t.closest("#bcols .pc");
+    if (!card) return;
+    var i = Number(card.getAttribute("data-i"));
+    if (!isFinite(i)) return;
+    sel = i;
+    setView("map");
+  });
+
+  var DURATION = 2700, COLUMNS = 40, HEAT_COLS = 20;
+  var clockT = 0, playing = true, speed = 1, heatOn = false, teamFilter = 0, sel = null;
+  // the two players a VS panel compares. Indices into players[], like sel, so a match switch resets all three
+  // together and nothing keeps pointing into the last match's roster.
+  var VS = { a: null, b: null };
+  /* TEAM vs TEAM, on the same rows. Every number is computed by vsNum either way, so a team total is literally the six
+     players added up rather than a second implementation that could disagree with the first. Souls per minute adds up
+     too: six players' souls per minute is the team's. A stat one player does not have at this second (a -1) is left out
+     of the sum instead of dragging it down. */
+  var VSMODE_KEY = CACHE_PREFIX + "vsmode";
+  var VSMODE = (function(){
+    var v = "";
+    try { v = localStorage.getItem(VSMODE_KEY) || ""; } catch (e) { v = ""; }
+    return v === "team" ? "team" : "player";
+  })();
+  function vsSideVal(side, k, t){
+    var pair = vsPair(), p = side === "a" ? pair.a : pair.b;
+    if (VSMODE !== "team") return vsNum(p, k, t);
+    var team = p ? p.team : (side === "a" ? 1 : 2), sum = 0, any = false;
+    players.forEach(function(q){
+      if (!q || q.team !== team) return;
+      var v = vsNum(q, k, t);
+      if (v < 0) return;
+      any = true;
+      sum += v;
+    });
+    return any ? sum : -1;
+  }
+  function paintVsMode(){
+    var btn = document.getElementById("vsModeBtn"), menu = document.getElementById("vsModeMenu");
+    if (btn) btn.textContent = VSMODE === "team" ? "team vs team" : "two players";
+    if (menu) Array.prototype.forEach.call(menu.querySelectorAll("button"), function(b){
+      b.classList.toggle("on", b.getAttribute("data-vm") === VSMODE);
+    });
+    var note = document.getElementById("vsNote");
+    if (note) note.textContent = VSMODE === "team"
+      ? "each side is its team added up \u00b7 the same rows, computed by the same code"
+      : "pick one on each side \u00b7 the timeline under this panel draws the gap between them";
+  }
+  (function(){
+    var btn = document.getElementById("vsModeBtn"), menu = document.getElementById("vsModeMenu");
+    if (!btn || !menu) return;
+    btn.addEventListener("click", function(){
+      var open = menu.classList.toggle("on");
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    menu.addEventListener("click", function(ev){
+      var b = ev.target;
+      while (b && b !== menu && b.tagName !== "BUTTON") b = b.parentNode;
+      if (!b || b === menu) return;
+      VSMODE = b.getAttribute("data-vm") === "team" ? "team" : "player";
+      try { localStorage.setItem(VSMODE_KEY, VSMODE); } catch (e) { /* no store */ }
+      menu.classList.remove("on");
+      paintVsMode();
+      renderVS();
+    });
+    document.addEventListener("click", function(ev){
+      if (!menu.classList.contains("on")) return;
+      var wrap = document.getElementById("vsModeWrap");
+      if (wrap && wrap.contains(ev.target)) return;
+      menu.classList.remove("on");
+    });
+    paintVsMode();
+  })();
+  /* WHO "YOU" IS. Named by account id, which is what the record carries per match (slot 5, 7, 9 or 11 on this
+     account depending on the game). It arrives in the hash once - from the pak, or from a link, or from the Settings
+     row - and is then kept in this browser so every panel can open on you without being told again. -1 means
+     nobody was named, and then nothing claims to be "you". */
+  /* The seed is this machine's account id, and it is here because an account id is not a secret - it is carried in
+     every public match record, which is the only place the page can learn it from. A value stored in this browser wins
+     over the seed, and Settings can clear both: with nothing set, no player is marked as "you" and nothing pretends. */
+  var YOU_SEED = "417558716";
+  var YOU_ID = (function(){
+    try { var v = localStorage.getItem("ps2d:you"); if (v) return String(v); } catch (e) { /* no store */ }
+    return YOU_SEED;
+  })();
+  var YOU = null;
+  var hoverCol = -1, last = 0;
+
+  /* presentation numbers the menu exposes */
+  var TRAIL_LEN = 300, TRAIL_STEP = 1, TRAIL_W = 2.4, DEATH_LINGER = 30;
+  var NUM_VALUES = { TRAIL_LEN:300, TRAIL_STEP:1, TRAIL_W:2.4, DEATH_LINGER:30 };
+  /* ---------------- the map settings, which used to reset on every launch ----------------
+     The panel is recreated from nothing each time it opens, so anything the reader changed was gone by the next match:
+     the four layer switches, the heat layer, the art mode and the four trail numbers. Calibration already survived in
+     `ps2d:cal`, so this is one more key rather than a new idea: read once at boot, written after any click in the
+     settings menu (one delegated handler, so a row added later is persisted without remembering to wire it). */
+  var UIX_KEY = CACHE_PREFIX + "ui";
+  var UIX = (function(){
+    try { return JSON.parse(localStorage.getItem(UIX_KEY) || "null"); } catch (e) { return null; }
+  })();
+  function uixSnapshot(){
+    var layers = {};
+    Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
+      layers[sw.dataset.layer] = sw.classList.contains("on");
+    });
+    return { heat: !!heatOn, layers: layers, art: artMode || "",
+             nums: { TRAIL_LEN: TRAIL_LEN, TRAIL_STEP: TRAIL_STEP, TRAIL_W: TRAIL_W, DEATH_LINGER: DEATH_LINGER } };
+  }
+  function uixSave(){
+    try { localStorage.setItem(UIX_KEY, JSON.stringify(uixSnapshot())); } catch (e) { /* no store */ }
+  }
+  function uixApply(){
+    var u = UIX;
+    if (!u) return;
+    if (u.nums){
+      Object.keys(u.nums).forEach(function(k){
+        var v = Number(u.nums[k]);
+        if (!isFinite(v) || !NUM_SPEC[k]) return;
+        NUM_VALUES[k] = v;
+        NUM_SPEC[k].apply(v);
+        var out = document.querySelector('.step[data-num="' + k + '"] b');
+        if (out) out.textContent = NUM_SPEC[k].fmt(v);
+      });
+    }
+    if (u.art) setArtMode(u.art);
+    if (u.layers){
+      Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
+        var want = !!u.layers[sw.dataset.layer];
+        sw.classList.toggle("on", want);
+        var g = document.getElementById(LAYERS[sw.dataset.layer]);
+        if (g) g.style.display = want ? "" : "none";
+      });
+      if (u.layers.season) seasonEnsure();      // it was on last time, so build it again
+    }
+    if (typeof u.heat === "boolean"){
+      heatOn = u.heat;
+      var mh = document.getElementById("menuHeat");
+      if (mh) mh.classList.toggle("on", heatOn);
+      heatSig = "";
+      paintHeat();
+    }
+  }
+  var NUM_SPEC = {
+    TRAIL_LEN:    { min:30, max:900, step:1,   fmt:function(v){ return v + " s"; },          apply:function(v){ TRAIL_LEN = v; } },
+    TRAIL_STEP:   { min:1,  max:60,  step:1,   fmt:function(v){ return v + " s"; },          apply:function(v){ TRAIL_STEP = v; } },
+    TRAIL_W:      { min:1,  max:5,   step:0.2, fmt:function(v){ return v.toFixed(1) + " px"; }, apply:function(v){ TRAIL_W = v; } },
+    DEATH_LINGER: { min:5,  max:60,  step:1,   fmt:function(v){ return v + " s"; },          apply:function(v){ DEATH_LINGER = v; } }
+  };
+
+  /* ---------------- the real data: api.deadlock-api.com ----------------
+     Nothing below invents a number. The two endpoints answer with `access-control-allow-origin: *`, so the
+     page fetches them itself: no proxy, no base64, no title-channel chunking.
+
+     THE PROJECTION is the one proved against 911 published pairs in docs/FINDINGS.md §8: world ±10752 maps
+     onto the map image edge to edge, world Y is flipped against image rows. This page draws in a 0..1000
+     plot, so plotX/plotY are that projection scaled by 1000 — and no code here measures a box to work out
+     where the map is. `/v1/assets/map` also publishes `left_relative`/`top_relative` for objectives, camps
+     and entities, which is the same u,v; those are used directly where they exist.
+
+     DEAD SAMPLES ARE NOT PLACES. `match_paths` parks a dead player at its own quantisation box corner, so a
+     carrier-forward replaces them (the marker hides itself while health is 0) and deaths come from
+     `death_details[].death_pos`, which is full precision. */
+  var players = [], deaths = [], EVENTS = [], OBJECTIVES = [], HERO_NAME = {}, HERO_ICON = {};
+  // /v1/assets/items, keyed by the class_name the damage matrix uses: the damage sources that resolve to a real
+  // item or ability (125 of the 165 names in a real match do) get their own icon; the generic ones do not.
+  var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, DMG = null, MID_BOSS = [];
+
+  /* The item table, on first use. A kill row that resolves to a real ability needs it; nothing else does. It is one
+     request through the same cached path as the other assets (so the local companion serves it too, and it is held for
+     24 h), it is asked for once per page, and until it lands every kill row keeps the coarse type glyph it would fall
+     back to anyway. When it arrives the rows are repainted in place: no placeholder, no spinner, no layout shift. */
+  var itemsAsked = null;
+  /* The provider's item art is a GREYSCALE MASK, not a picture: every icon in /v1/assets/items is an 8-bit
+     luminance+alpha PNG (128 px, LA), and the game itself paints it in the colour of the item's shop category. So an
+     <img> of it is a white silhouette on nothing, which is what a build row has been showing. The fix is the game's
+     own: the mask becomes a CSS mask over a background of the slot's colour. The category is in the icon's own path
+     (upgrades/mods_weapon, mods_armor, mods_tech, mods_utility), which is the only place it survives — the table
+     publishes no slot field. */
+  var TINT_SLOT = { mods_weapon: "#E58A00", mods_armor: "#69E799", mods_tech: "#CE90FF", mods_utility: "#AEAA94" };
+  function iconTint(url, type){
+    var m = /\/images\/upgrades\/(mods_[a-z]+)\//.exec(String(url || ""));
+    if (m && TINT_SLOT[m[1]]) return TINT_SLOT[m[1]];
+    return type === "ability" ? "#FFEFD7" : "rgba(255,239,215,.72)";
+  }
+  function absorbItems(items){
+    ITEM_ICON = {}; ITEM_NAME = {}; ITEM_BY_ID = {};
+    /* TWO SHAPES, AND A STALE COPY IS THE LIKELY ONE. The table is a list today; a copy cached before that was an object
+       keyed by id, and forEach on an object throws — which is silent, because ensureItems catches, and then every build
+       row draws invisible placeholders and looks broken. Accept both, and if neither yields anything, drop the cache so
+       the next load asks again instead of serving the same nothing for a day. */
+    var list = items;
+    if (list && !Array.isArray(list) && typeof list === "object"){
+      list = Object.keys(list).map(function(k){
+        var v = list[k];
+        if (v && typeof v === "object"){ return v; }
+        return null;
+      }).filter(function(v){ return !!v; });
+    }
+    (Array.isArray(list) ? list : []).forEach(function(it){
+      if (!it) return;
+      if (it.class_name && it.image_webp) ITEM_ICON[it.class_name] = it.image_webp;
+      if (it.class_name && it.name) ITEM_NAME[it.class_name] = it.name;
+      // a match's builds and its ability_stats name items by NUMBER, not by class_name: this is the only way to put a
+      // name or an icon on one
+      if (it.id !== undefined && it.id !== null){
+        // the type comes along because a card splits its purchases: an "ability" is an ability upgrade bought at a
+        // time, an "upgrade" (and a "weapon", if a patch ever puts one in a build) is an item in the build
+        var icon = it.image || it.image_webp || "";
+        ITEM_BY_ID[it.id] = { name: it.name || "", icon: icon, type: it.type || "",
+          tint: iconTint(icon, it.type || "") };
+      }
+    });
+    if (!Object.keys(ITEM_BY_ID).length){
+      try { localStorage.removeItem(CACHE_PREFIX + API + "/assets/items"); } catch (e) { /* no store */ }
+      if (!itemsAsked2){ itemsAsked2 = true; setTimeout(function(){ itemsAsked = false; ensureItems(); }, 1200); }
+    }
+  }
+  var itemsAsked2 = false;
+  function ensureItems(){
+    if (itemsAsked) return itemsAsked;
+    // One macrotask later, so the frame that first asked is drawn with the glyphs it already had and the request never
+    // stands between the reader and the map. The order is what matters: three documents for a cold open, then this.
+    itemsAsked = new Promise(function(resolve){ setTimeout(resolve, 0); }).then(function(){
+      return getJSON(API + "/assets/items", TTL_ASSET);
+    }).then(function(list){
+      absorbItems(list);
+      paintEvents();                       // the rows that wanted an icon upgrade here, in place
+      /* EVERY PANEL THAT DRAWS AN ITEM, not just the board. The dossier, the scoreboard and VS were drawn before this
+         table landed and kept their placeholders for ever, which is what "the build items dont work" looked like on the
+         Player tab: twenty-two empty squares and no icon in sight. */
+      renderActiveView();
+      return true;
+    }).catch(function(){ return false; });
+    return itemsAsked;
+  }
+  // objectives the map asset has no position for: listed, never placed
+  var OBJ_OFFMAP = [], OBJ_BY_KEY = {}, STRUCT_KEYS = { 1: [], 2: [] };
+  // per-column series, filled in loadMatch from worthAt and the death list
+  var COL_T = [], SERIES = { w1:[], w2:[], lead:[], k1:[], k2:[], d1:[], d2:[] };
+  var MATCH = { id:"", loaded:false, why:"" }, ASSET = null, MI = null;
+
+
+  // THE PROVIDER IS NOT FREE. deadlock-api rate-limits per IP, and a page that refetches 1.3 MB of metadata plus a
+  // 1.2 MB hero table every time it is opened spends that budget on nothing. Assets barely change (a hero icon, the
+  // map art) and a match's metadata never does, so both are cached in localStorage with a TTL. A cache miss, a quota
+  // error or a corrupt entry falls through to the network: the cache can cost a request, never a picture.
+  var CACHE_PREFIX = "ps2d:";
+  function cacheGet(key, ttlMs){
+    try {
+      var raw = localStorage.getItem(key);
+      if (!raw) return null;
+      var hit = JSON.parse(raw);
+      if (!hit || typeof hit.t !== "number" || !hit.d) return null;
+      if (Date.now() - hit.t > ttlMs) return null;
+      return hit.d;
+    } catch (e) { return null; }
+  }
+  function cachePut(key, data){
+    try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) { /* quota: no cache */ }
+  }
+  /* ---------------- who these people are ----------------
+     The match record carries no player name, only an `account_id`: a hero name is all the record has to call somebody.
+     The local companion resolves ids in ONE batched call (/players?ids=…), caches them for a week and answers an
+     unknown id in `missing` rather than inventing one. What this page learns is persisted under its own key with the
+     same 7-day TTL, merged rather than replaced, so a browser without the companion keeps the names it has seen.
+     NO PROVIDER CALL IS MADE FOR A NAME, ever: spending a three-an-hour window on cosmetics before the map has drawn
+     is the wrong trade, so with no companion this asks nobody and the second line simply does not appear. */
+  var NAMES_STORE = CACHE_PREFIX + "names", NAMES_TTL = 7 * 24 * 3600 * 1000;
+  var NAMES = (function(){
+    var stored = cacheGet(NAMES_STORE, NAMES_TTL), out = {};
+    if (stored && typeof stored === "object"){
+      for (var k in stored){
+        if (!Object.prototype.hasOwnProperty.call(stored, k)) continue;
+        if (typeof stored[k] === "string" && stored[k]) out[k] = stored[k];
+      }
+    }
+    return out;
+  })();
+  function nameOf(p){
+    var k = (p && p.account !== undefined && p.account !== null) ? String(p.account) : "";
+    return k && Object.prototype.hasOwnProperty.call(NAMES, k) ? NAMES[k] : "";
+  }
+  /* hero first, the player's own name after it: the hero is what the game calls a player during a match, so it stays
+     the label and the account name only joins the line that has room for it. */
+  function whoTitle(p){
+    if (!p) return "?";
+    var n = nameOf(p);
+    return p.hero + (n ? " \u00b7 " + n : "");
+  }
+  function fetchNames(){
+    if (!LOCAL.ok || !players.length) return Promise.resolve(false);
+    var ids = [], seen = {};
+    players.forEach(function(p){
+      var a = p.account;
+      if (a === undefined || a === null || a === "") return;
+      var k = String(a);
+      if (seen[k]) return;
+      seen[k] = 1;
+      if (NAMES[k]) return;                     // already known here: do not spend the call on it
+      ids.push(encodeURIComponent(k));
+    });
+    if (!ids.length) return Promise.resolve(false);        // nothing to ask: not even a request
+    return fetchIn(LOCAL_BASE + "/players?ids=" + ids.join(","), { mode: "cors", cache: "no-store" }, 8000,
+      "the local companion").then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(doc){
+      var names = doc && doc.names, added = 0, k, v;
+      if (names && typeof names === "object"){
+        for (k in names){
+          if (!Object.prototype.hasOwnProperty.call(names, k)) continue;
+          v = names[k];
+          if (typeof v !== "string") continue;  // missing / null / a number is not a name
+          v = v.trim();
+          if (!v) continue;                    // an empty answer stays an absent line, never a blank one
+          if (NAMES[k] !== v){ NAMES[k] = v; added++; }
+        }
+      }
+      if (added){
+        cachePut(NAMES_STORE, NAMES);          // merged, so a name once learned is kept
+        namesArrived();
+      }
+      return added > 0;
+    }).catch(function(){ return false; });      // a name is decoration: its absence changes nothing on screen
+  }
+  /* Late names repaint only what shows them; nothing is rebuilt that does not carry one. */
+  function namesArrived(){
+    if (!players.length) return;
+    buildMarkers();
+    paintMarkers();
+    paintStats();
+    paintEvents();
+    if (VIEW === "board") renderBoard();
+  }
+
+  /* ---------------- the local companion ----------------
+     A helper on loopback that archives the provider's answers for each match, so a match you have opened once opens
+     with no network at all, and a match the provider has not ingested yet can still draw if the helper got it first.
+     It is entirely optional: every path below falls through to api.deadlock-api.com, which stays the only source
+     this page requires. The probe is one request with an immediate answer — a refused connection on 127.0.0.1
+     fails at once, it does not wait for a timeout — and it never blocks a render. */
+  var LOCAL_BASE = "http://127.0.0.1:47615";
+  var LOCAL = { ok: false, why: "not asked", root: "", until: 0 };
+  var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
+  /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
+     map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
+     no quota — and they are the third step of: local files first, then the provider. */
+  var VENDORED = { map: "assets/map.json", heroes: "assets/heroes.json", items: "assets/items.json" };
+  function bundledPath(url){
+    if (url.indexOf(API + "/assets/") !== 0) return "";
+    return VENDORED[url.slice((API + "/assets/").length)] || "";
+  }
+
+  /* THE KEY IS THE READER'S. It is stored in this browser under its own key, sent as X-API-KEY to api.deadlock-api.com
+     and to nothing else — never to the companion, never in a URL, never logged — and when it is empty nothing changes. */
+  var KEY_STORE = CACHE_PREFIX + "key";
+  function apiKey(){
+    try { return String(localStorage.getItem(KEY_STORE) || ""); } catch (e) { return ""; }
+  }
+  function providerKey(url){
+    var key = apiKey();
+    return key && url.indexOf(API) === 0 ? { "X-API-KEY": key } : null;
+  }
+  // for the two demo-query calls, which are provider URLs by construction
+  function withKey(headers){
+    var out = {}, k;
+    for (k in (headers || {})) if (Object.prototype.hasOwnProperty.call(headers, k)) out[k] = headers[k];
+    var key = apiKey();
+    if (key) out["X-API-KEY"] = key;
+    return out;
+  }
+  var localProbe = null;
+  function probeLocal(){
+    if (localProbe) return localProbe;
+    localProbe = fetchIn(LOCAL_BASE + "/health", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+      "the local companion").then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(h){
+      LOCAL.ok = !!(h && h.ok);
+      LOCAL.root = (h && h.cache && h.cache.root) || "";
+      LOCAL.why = LOCAL.ok ? "running" : "answered, but not healthy";
+      // the helper's own gate, if it has one: seconds or milliseconds, and absent until it learns to report it
+      LOCAL.until = 0;
+      var gate = h && h.quota;
+      if (gate && gate.until !== undefined && isFinite(+gate.until)){
+        var until = +gate.until;
+        if (until > 1e12) until = until / 1000;
+        if (until * 1000 > Date.now()) LOCAL.until = Math.round(until);
+      }
+      if (LOCAL.ok) pingLocal();
+      return LOCAL.ok;
+    }).catch(function(){
+      LOCAL.ok = false;
+      LOCAL.why = "not running";
+      return false;
+    });
+    return localProbe;
+  }
+  // Ask the helper to start fetching the match we are about to draw. Fire and forget: if it already has it, the answer
+  // is 204 and nothing happens; if it does not, the next open of this match is instant.
+  function pingLocal(){
+    var id = String(HASH.m || "").trim();
+    if (!LOCAL.ok || !id) return;
+    fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" }).catch(function(){});
+  }
+  // The provider's path -> the helper's path, or "" when the helper does not serve that document. Same document, same
+  // shape: the cache key stays the API url, so a match cached from either source reads back identically.
+  function localUrl(url){
+    if (!LOCAL.ok || url.indexOf(API + "/") !== 0) return "";
+    var rest = url.slice(API.length);
+    var m = /^\/matches\/(\d+)\/metadata$/.exec(rest);
+    if (m) return LOCAL_BASE + "/match/" + m[1] + "/metadata.json";
+    var a = /^\/assets\/(map|heroes|items)$/.exec(rest);
+    if (a) return LOCAL_BASE + "/assets/" + a[1] + ".json";
+    return "";
+  }
+  /* ---------------- the plan a provider-side job is submitted with ----------------
+     Lifted verbatim from the sibling page's demo route (index.html): its constants, its family table, the SQL builders
+     and demoRequest. The page does not invent a query — a second copy of a plan that drifted from the one that has been
+     read back against a real job would submit a shape nobody has ever decoded. This is only ever used when a reader
+     presses "fetch from provider"; with the companion there is nothing to ask. */
+  var DEMO_STAMP = "dm3";        // bump with the query set, the frame constants or the payload shape: it is the cache key's schema
+  var DEMO_FORMAT = "parquet";
+  var CELL = 512;                // measured: 512 * m_cellX + m_vecX is a map coordinate, not the raw float
+  var DEMO_ORIGIN = [-33843.394, -31692.812]; // measured: the translation from that grid into /v1/assets/map's frame
+  var DEMO_RADIUS = 10752;       // /v1/assets/map radius: left = 0.5 + x/21504, top = 0.5 - y/21504
+  var DEMO_CELL_COARSE = 2048;   // the creep cell: 21,504 / 2048 = 10.5 cells across the map, so a lane is a run of cells
+  var DEMO_CAMP_CELL = 256;      // a neutral camp's square: 21,504 / 256 = 84 squares across the map, finer than the gap between camps
+  var DEMO_MAX_ARTIFACT = 2 * 1024 * 1024;  // a runaway artifact is refused, not decoded into the panel
+  // Per family, a ceiling. MEASURED, not guessed: a real dm3 job for a 44-minute match returns 5,066 rows for
+  // creepCells (100,639 bytes) and 1,964 for neutrals, so 4,000 would have refused the one family this page most wants
+  // and quietly fallen back to the single centroid. 8,000 leaves room for a longer match and still does the ceiling's
+  // real job: a query that lost its GROUP BY returns six figures, not six thousand, and fails here rather than painting
+  // a title. Decoding 5,066 rows costs well under a frame.
+  var DEMO_MAX_ROWS = 8000;
+  var DEMO_TTL_MS = 30 * 24 * 3600 * 1000;  // rows are cached: a second open of the match costs no job
+  var DEMO_MISS_TTL_MS = 3600 * 1000;       // a match with no demo is not asked about again for an hour
+  var DEMO_WAIT_S = 20;          // what the client should wait before asking again while queued/running
+  var DEMO_MAX_WAIT_S = 600;
+  var DEMO_RESUBMITS = 2;        // a rejected plan names its query; drop that family and try again, at most twice
+
+  // One query per family, `s` seconds per bucket, so the SQL and the client agree on floor(tick / 64 / s).
+  //
+  // `groups` names the group columns that sit between the bucket and the count, in payload order. One descriptor
+  // describes both ends: the SQL aliases exactly these, and familyRows() reads the row as
+  // [bucket, ...groups, count, (x, y)]. The grammar the view codes against is written out over demoPayload().
+  //
+  // `coords` says whether the family carries a position at all. The positional families average
+  // cell * 512 + vec server-side; damage and kills carry none by design, and the flag is what guarantees it: a
+  // coordinate that should not exist is not dropped at the last layer, it is never read.
+  //
+  // `cell` is set on the one family that also groups by a coarse cell of that width: its cx and cy sit between the
+  // side and the count, which is why they are named in `groups` too — the descriptor the SQL is built from is the
+  // descriptor familyRows() decodes with.
+  //
+  // `est` is the row count measured on the match above — or, where the payload grammar changed after that recording,
+  // the ceiling the reshape can produce. damage and creepCells are the two that moved: damage now carries a side as
+  // well as a kind, so 2 sides x 3 kinds x 30 buckets = 180 rows instead of the 118 (bucket, citadel_type) rows that
+  // were measured; creepCells is a grid whose row count nobody has counted yet.
+  var DEMO_FAMILIES = [
+    { id: "creeps", s: 30, table: "CNPC_Trooper", groups: ["team"], coords: true, est: 43 },
+    { id: "creepsBoss", s: 30, table: "CNPC_TrooperBoss", groups: ["team"], coords: true, est: 22 },
+    // A neutral camp's group column is a camp id derived from where the camp stands, not the game's camp index: this
+    // table does not carry one (measured: camp was 0 for all 43 rows of match 153386736, so every row was the same
+    // camp). The id is x-only and one DEMO_CAMP_CELL wide, so a camp whose troopers straddle a band edge would appear
+    // twice in a bucket; camps do not move, and the row count of a real job is what settles it. The table exists in
+    // every schema this route has seen and is empty when the patch does not use it: 0 rows is the answer, not a failure.
+    { id: "neutrals", s: 60, table: "CNPC_TrooperNeutral", groups: ["camp"], coords: true, est: 0 },
+    // Four tables with the selfsame columns, one query: kind 0 walker, 1 guardian, 2 shrine, 3 boss.
+    { id: "objectives", s: 60, groups: ["team", "kind"], coords: true, est: 32, parts: [
+      { kind: 0, table: "CNPC_Boss_Tier2" },
+      { kind: 1, table: "CNPC_Boss_Tier3" },
+      { kind: 2, table: "CNPC_BarrackBoss" },
+      { kind: 3, table: "CNPC_MidBoss" }
+    ] },
+    { id: "players", s: 5, table: "CCitadelPlayerPawn", groups: ["team"], coords: true, est: 184 },
+    // Counts only, and the two families that carry no position at all: DamageEvent.origin and
+    // BossKilledEvent.entity_position are not in the map frame, so a coordinate from them would be a marker in the
+    // wrong place. `event` is the column the side comes from; `kinds` is the one table that maps a raw enum into the
+    // payload's three damage kinds, and it is measured, not assumed: citadel_type holds 0, 1, 2, 3 and 7 over the 449 s
+    // of the recorded match, where 1 (2,610 events) and 2 (2,256) are the two large buckets, 3 is small (458) and 0 is
+    // a flat 10 events in every 15 s bucket. So 1 -> bullet, 2 -> spirit, 3 -> melee; 0 and 7 are not one of the three
+    // and are filtered out. UNVERIFIED: which raw value means which kind — this table is the one place to correct it.
+    { id: "damage", s: 15, table: "DamageEvent", groups: ["team", "dtype"], coords: false, est: 180,
+      event: "attacker_team_number", kinds: { column: "citadel_type", map: { 1: 0, 2: 1, 3: 2 } } },
+    { id: "kills", s: 15, table: "HeroKilledEvent", groups: ["team"], coords: false, est: 12, event: "victim_team_number" },
+    // The same troopers the creeps family averages, kept instead of collapsed: one row per (bucket, side, coarse cell),
+    // so the cruder family's single front still exists for a cache written before this one and the cells are there for
+    // the lanes. A lane is derived from cells by the geometry the page already builds from the map asset, not by a band
+    // in SQL: this map's lanes run diagonally, so a vertical band would put one lane's troopers in another's front.
+    // est is a ceiling and not a count (a real job has not been read back): 30 buckets x 2 sides x the cells a match
+    // touches, against the page's 4,000-row limit per family.
+    { id: "creepCells", s: 30, table: "CNPC_Trooper", groups: ["team", "cx", "cy"], coords: true, est: 1500, cell: DEMO_CELL_COARSE }
+  ];
+  // A submission travels as ids, and a job's artifacts come back in that same order: the two helpers are how the row
+  // reader learns which grammar an artifact at index 3 was written with.
+  function familyIds(families) {
+    var out = [];
+    for (var i = 0; i < families.length; i++) out.push(families[i].id);
+    return out;
+  }
+  function familyById(id) {
+    for (var i = 0; i < DEMO_FAMILIES.length; i++) if (DEMO_FAMILIES[i].id === id) return DEMO_FAMILIES[i];
+    return null;
+  }
+
+  // The one place the tick bucket is defined. Integer division in the SQL truncates and these ticks are never
+  // negative, so truncate and floor are the same number: the offline test checks the two agree on the fixtures.
+  function bucketSeconds(tick, seconds) {
+    return Math.floor(tick / 64 / seconds);
+  }
+  // Every group expression is a BIGINT, and the cast is not decoration: a column is UInt64 and the 0 stands in for a
+  // null, so coalescing the two widens to DECIMAL - which Parquet writes as a fixed-length byte array, a type this
+  // page's decoder refuses on purpose.
+  function bigint(column) {
+    return "CAST(coalesce(\"" + column + "\", 0) AS BIGINT)";
+  }
+  // WHICH SIDE A TEAM NUMBER IS. Deadlock's replicated m_iTeamNum is 2 for one side and 3 for the other: the recorded
+  // creeps rows are teams 0, 2 and 3, where 0 is a trooper whose team was not replicated yet. The payload's domain is
+  // 0|1 for the two sides and 2 for neutral or unknown, so the mapping happens here, once, in the SQL — a payload that
+  // mixed the two scales would paint one team's creeps in the neutral colour. Anything that is not one of the two side
+  // ids becomes 2, which is also what a patch that renumbers the sides will show: a map with no sides, never a map with
+  // two wrong ones. NOT VERIFIED against a second match; see the doc's "what still needs a live run".
+  function teamSql(column) {
+    var raw = bigint(column);
+    return "CASE WHEN " + raw + " IN (2, 3) THEN " + raw + " - 2 ELSE 2 END";
+  }
+  // A raw enum column folded through one table of {raw value: payload value}. A value the table does not name maps to
+  // -1 and kindFilterSql drops that row, rather than folding it into a neighbour: a patch that renumbers the enum
+  // then loses the rows it cannot classify instead of recolouring them.
+  function mappedSql(column, map) {
+    var cases = [];
+    for (var key in map) if (Object.prototype.hasOwnProperty.call(map, key)) cases.push(" WHEN " + key + " THEN " + map[key]);
+    return "CASE " + bigint(column) + cases.join("") + " ELSE -1 END";
+  }
+  function kindFilterSql(column, map) {
+    var keys = [];
+    for (var key in map) if (Object.prototype.hasOwnProperty.call(map, key)) keys.push(key);
+    return bigint(column) + " IN (" + keys.join(", ") + ")";
+  }
+  function signedSql(value) {
+    return (value < 0 ? " - " : " + ") + Math.abs(value);
+  }
+  function bucketSql(seconds) {
+    return "floor(tick / 64 / " + seconds + ")";
+  }
+  // Positions go through cell * CELL + vec before they are averaged: averaging the cell and the sub-cell offset
+  // separately would be wrong for any bucket an entity crossed a cell boundary in. The origin is applied here, in
+  // the one place the frame is defined, so what travels is already the coordinate /v1/assets/map draws with.
+  function positionSql(axis) {
+    var column = axis === 0 ? "CBodyComponent__m_cellX" : "CBodyComponent__m_cellY";
+    var vec = axis === 0 ? "CBodyComponent__m_vecX" : "CBodyComponent__m_vecY";
+    return "avg(\"" + column + "\" * " + CELL + " + \"" + vec + "\")" + signedSql(DEMO_ORIGIN[axis]);
+  }
+  // The same position before anything is averaged, because a GROUP BY cannot hold an aggregate: a cell column has to be
+  // computed per row. The arithmetic is positionSql's, origin included and applied inside instead of outside — avg() is
+  // linear, so the two forms are the same number for the same rows.
+  function rowPositionSql(axis) {
+    var column = axis === 0 ? "CBodyComponent__m_cellX" : "CBodyComponent__m_cellY";
+    var vec = axis === 0 ? "CBodyComponent__m_vecX" : "CBodyComponent__m_vecY";
+    return "\"" + column + "\" * " + CELL + " + \"" + vec + "\"" + signedSql(DEMO_ORIGIN[axis]);
+  }
+  // A position folded to a square `span` units wide, in the frame's own units, so the id of a place is a property of
+  // where it is and not of how the rows arrived: the same cell on every run, and two runs are diffable.
+  function gridSql(span, axis) {
+    return "CAST(round((" + rowPositionSql(axis) + ") / " + span + ") AS BIGINT)";
+  }
+  // One entity table, thinned to [b, ...groups, n, x, y].
+  function entitySql(family, part) {
+    var bucket = bucketSql(family.s);
+    var side = teamSql("m_iTeamNum");
+    // The coarse-cell family: the cell is in the SELECT and in the GROUP BY both times, because it is an expression of
+    // the row and not a constant — dropping either one collapses every cell back into one centroid per side, which is
+    // the family this one exists to replace.
+    if (family.cell) {
+      var cx = gridSql(family.cell, 0);
+      var cy = gridSql(family.cell, 1);
+      return "SELECT " + bucket + " AS b, " + side + " AS team, " + cx + " AS cx, " + cy + " AS cy, count(*) AS n, "
+        + positionSql(0) + " AS x, " + positionSql(1) + " AS y FROM " + family.table
+        + " GROUP BY " + bucket + ", " + side + ", " + cx + ", " + cy;
+    }
+    // A neutral camp has no side: its group column is the camp's own square, derived from the row's position because the
+    // table carries no camp index. Being an expression, it has to be grouped by as well — a camp that held one id in the
+    // SELECT and another in the GROUP BY would be one row per camp per bucket and a second row per bucket that is the
+    // camp's own average. It is a derived position key, and not the game's camp numbering.
+    var neutral = family.groups[0] === "camp";
+    var select = neutral ? gridSql(DEMO_CAMP_CELL, 0) + " AS camp" : side + " AS team";
+    // The bucket comes first in every branch, union branches included: a UNION takes its column order from the first
+    // branch, so one inconsistent branch would reorder the family's rows and break ORDER BY.
+    var extra = part ? ", " + part.kind + " AS kind" : "";
+    var group = neutral ? bucket + ", " + gridSql(DEMO_CAMP_CELL, 0) : bucket + ", " + side;
+    return "SELECT " + bucket + " AS b, " + select + extra + ", count(*) AS n, "
+      + positionSql(0) + " AS x, " + positionSql(1) + " AS y FROM " + (part ? part.table : family.table)
+      + " GROUP BY " + group;
+  }
+  // A count-only family: [b, ...groups, n], and no x or y column at all — the payload has no coordinate to misplace.
+  // DamageEvent.origin is not in the map frame; neither is BossKilledEvent.entity_position.
+  function eventSql(family) {
+    var bucket = bucketSql(family.s);
+    var side = teamSql(family.event);
+    var kinds = family.kinds || null;
+    var kindColumn = kinds ? ", " + mappedSql(kinds.column, kinds.map) + " AS dtype" : "";
+    var kindGroup = kinds ? ", " + mappedSql(kinds.column, kinds.map) : "";
+    var kindFilter = kinds ? " AND " + kindFilterSql(kinds.column, kinds.map) : "";
+    // `side < 2` is the same expression that decides what a side is: a row whose team is neither side (0 or 1) has no
+    // side to be counted under, so it is dropped here rather than given one. This is the one family pair whose payload
+    // domain is 0|1 only, and the filter is what keeps it exact.
+    return "SELECT " + bucket + " AS b, " + side + " AS team" + kindColumn + ", count(*) AS n FROM " + family.table
+      + " WHERE " + side + " < 2" + kindFilter
+      + " GROUP BY " + bucket + ", " + side + kindGroup
+      + " ORDER BY " + orderList(family);
+  }
+  // One ORDER BY term per column the family groups by, plus the bucket: a family with two group columns and one with
+  // three would otherwise both end at "1, 2", the artifact's tail would be in hash order, and two runs of the same
+  // match would not be comparable files.
+  function orderList(family) {
+    var terms = [];
+    for (var i = 1; i <= family.groups.length + 1; i++) terms.push(i);
+    return terms.join(", ");
+  }
+  // The query for one family, as a string the API can plan. Objectives are four tables with the selfsame columns, so
+  // they are one query rather than four: same parse, one artifact, one family in the payload.
+  function querySql(family) {
+    if (family.event) return eventSql(family);
+    if (!family.parts) return entitySql(family, null) + " ORDER BY " + orderList(family);
+    var branches = [];
+    for (var p = 0; p < family.parts.length; p++) branches.push(entitySql(family, family.parts[p]));
+    return "SELECT * FROM (" + branches.join(" UNION ALL ") + ") t ORDER BY " + orderList(family);
+  }
+  function demoQueries(families) {
+    var list = families || DEMO_FAMILIES;
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      out.push({ id: list[i].id, s: list[i].s, est: list[i].est, sql: querySql(list[i]) });
+    }
+    return out;
+  }
+  function demoRequest(matchId, families) {
+    var queries = demoQueries(families);
+    var sql = [];
+    for (var i = 0; i < queries.length; i++) sql.push(queries[i].sql);
+    return { match_id: +matchId, format: DEMO_FORMAT, queries: sql };
+  }
+
+  /* ---------------- reading the companion's parquet artifacts ----------------
+     Lifted verbatim from the sibling page (index.html, the thrift/hybrid/snappy/plain/utf8/byteString/readColumn/
+     parquetRows group): it is the only decoder in this project that has been run against real artifacts, and a second
+     copy that drifts would decode the same file two different ways. Nothing in this page writes parquet; this only
+     reads what the companion already archived, and anything it does not understand throws rather than returning a
+     half-decoded row that would draw as a plausible-looking map. */
+  function thrift(bytes, start) {
+    var at = start || 0;
+    function varint() {
+      var x = 0, scale = 1, c;
+      do { c = bytes[at++]; x += (c & 127) * scale; scale *= 128; } while (c & 128);
+      return x;
+    }
+    function zigzag() { var u = varint(); return (u % 2) ? -(u + 1) / 2 : u / 2; }
+    function value(type) {
+      switch (type) {
+        case 1: return true;
+        case 2: return false;
+        case 3: return bytes[at++];
+        case 4: case 5: case 6: return zigzag();
+        case 7: { var d = new DataView(bytes.buffer, bytes.byteOffset + at); var v = d.getFloat64(0, true); at += 8; return v; }
+        case 8: { var n = varint(); var b = bytes.subarray(at, at + n); at += n; return b; }
+        case 9: case 10: {
+          var h = bytes[at++], count = h >> 4, et = h & 15, list = [];
+          if (count === 15) count = varint();
+          for (var i = 0; i < count; i++) list.push(value(et));
+          return list;
+        }
+        case 11: { // map: not written by parquet-rs for these files, but cheap to survive
+          var size = varint(), map = {};
+          if (!size) return map;
+          var kv = bytes[at++], kt = kv >> 4, vt = kv & 15;
+          for (var m = 0; m < size; m++) { var key = value(kt); map[key] = value(vt); }
+          return map;
+        }
+        case 12: return struct();
+        default: throw new Error("thrift " + type);
+      }
+    }
+    function struct() {
+      var out = {}, last = 0;
+      for (;;) {
+        var h = bytes[at++];
+        if (h === 0) return out;
+        var delta = h >> 4, type = h & 15;
+        var id = delta === 0 ? zigzag() : last + delta;
+        last = id;
+        out[id] = value(type);
+      }
+    }
+    return { struct: struct, pos: function () { return at; } };
+  }
+  // RLE / bit-packed hybrid: definition levels and dictionary indices, both written this way.
+  function hybrid(bytes, width, count) {
+    var out = [], at = 0, nbytes = Math.ceil(width / 8);
+    while (out.length < count && at < bytes.length) {
+      var header = 0, scale = 1, c;
+      do { c = bytes[at++]; header += (c & 127) * scale; scale *= 128; } while (c & 128);
+      if (header & 1) {
+        var groups = header >> 1, start = at;
+        for (var i = 0; i < groups * 8; i++) {
+          var v = 0;
+          for (var k = 0; k < width; k++) {
+            var bit = i * width + k;
+            v |= ((bytes[start + (bit >> 3)] >> (bit & 7)) & 1) << k;
+          }
+          out.push(v);
+        }
+        at = start + groups * width;
+      } else {
+        var run = header >> 1, rv = 0;
+        for (var r = 0; r < nbytes; r++) rv |= bytes[at + r] << (8 * r);
+        at += nbytes;
+        for (var q = 0; q < run; q++) out.push(rv);
+      }
+    }
+    return out.slice(0, count);
+  }
+  function snappy(bytes) {
+    var at = 0, len = 0, scale = 1, c;
+    do { c = bytes[at++]; len += (c & 127) * scale; scale *= 128; } while (c & 128);
+    var out = new Uint8Array(len), o = 0;
+    while (at < bytes.length) {
+      var tag = bytes[at++], kind = tag & 3, n, off, i;
+      if (kind === 0) {
+        n = tag >> 2;
+        if (n >= 60) { var nb = n - 59; n = 0; for (i = 0; i < nb; i++) n |= bytes[at + i] << (8 * i); at += nb; }
+        n += 1;
+        out.set(bytes.subarray(at, at + n), o); at += n; o += n;
+      } else {
+        if (kind === 1) { n = 4 + ((tag >> 2) & 7); off = ((tag >> 5) << 8) | bytes[at++]; }
+        else if (kind === 2) { n = (tag >> 2) + 1; off = bytes[at] | (bytes[at + 1] << 8); at += 2; }
+        else { n = (tag >> 2) + 1; off = bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24); at += 4; }
+        for (i = 0; i < n; i++) out[o + i] = out[o - off + i];
+        o += n;
+      }
+    }
+    return out;
+  }
+  function plain(bytes, type, count) {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var out = [], at = 0;
+    for (var i = 0; i < count; i++) {
+      if (type === 5) { out.push(view.getFloat64(at, true)); at += 8; }
+      else if (type === 4) { out.push(view.getFloat32(at, true)); at += 4; }
+      else if (type === 1) { out.push(view.getInt32(at, true)); at += 4; }
+      else if (type === 2) { // int64 as two halves: no BigInt in a Panorama CEF build we control, and these are counts
+        var lo = view.getUint32(at, true), hi = view.getInt32(at + 4, true);
+        out.push(hi * 4294967296 + lo); at += 8;
+      } else if (type === 6) { // a family label, in the pages the writer did not dictionary-encode
+        var len = view.getUint32(at, true);
+        out.push(utf8(bytes.subarray(at + 4, at + 4 + len)));
+        at += 4 + len;
+      } else throw new Error("plain " + type);
+    }
+    return out;
+  }
+  function utf8(bytes) {
+    var text = "";
+    for (var i = 0; i < bytes.length; i++) {
+      var b = bytes[i];
+      if (b < 0x80) text += String.fromCharCode(b);
+      else if (b > 0xbf) {
+        var n = b < 0xe0 ? 1 : b < 0xf0 ? 2 : 3;
+        var cp = b & (0x3f >> n);
+        while (n-- && i + 1 < bytes.length) cp = (cp << 6) | (bytes[++i] & 0x3f);
+        text += String.fromCharCode(cp);
+      }
+    }
+    return text;
+  }
+  // One flat parquet file -> [{column: value}]. Anything this does not understand throws: a half-decoded artifact
+  // must not become a plausible-looking map.
+  function parquetRows(bytes) {
+    if (bytes.length < 12 || bytes[0] !== 0x50 || bytes[1] !== 0x41 || bytes[2] !== 0x52 || bytes[3] !== 0x31) throw new Error("not parquet");
+    var tail = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 8);
+    var meta = thrift(bytes, bytes.length - 8 - tail.getUint32(0, true)).struct();
+    var leaves = [];
+    for (var s = 1; s < meta[2].length; s++) {
+      var element = meta[2][s];
+      leaves.push({ name: byteString(element[4]), type: element[1], optional: element[3] === 1 });
+    }
+    var rows = [];
+    for (var g = 0; g < meta[4].length; g++) {
+      var group = meta[4][g], columns = [];
+      for (var c = 0; c < group[1].length; c++) columns.push(readColumn(bytes, group[1][c][3], leaves[c]));
+      for (var r = 0; r < group[3]; r++) {
+        var row = {};
+        for (var k = 0; k < leaves.length; k++) row[leaves[k].name] = columns[k][r];
+        rows.push(row);
+      }
+    }
+    return rows;
+  }
+  function byteString(raw) {
+    if (!raw) return "";
+    var text = "";
+    for (var i = 0; i < raw.length; i++) text += String.fromCharCode(raw[i]);
+    return text;
+  }
+  function readColumn(bytes, meta, leaf) {
+    var out = [], dict = null, maxDef = leaf.optional ? 1 : 0;
+    var at = meta[11] !== undefined ? meta[11] : meta[9];
+    var codec = meta[4];
+    for (var guard = 0; out.length < meta[5] && guard < 1024; guard++) {
+      var head = thrift(bytes, at), page = head.struct(), body = head.pos();
+      var payload = bytes.subarray(body, body + page[3]);
+      at = body + page[3];
+      if (codec === 1) payload = snappy(payload);
+      else if (codec !== 0) throw new Error("codec " + codec);
+      if (page[1] === 2) { dict = plain(payload, meta[1], page[7][1]); continue; }
+      if (page[1] !== 0) throw new Error("page " + page[1]);
+      var header = page[5], at2 = 0, defs = null;
+      if (maxDef > 0) {
+        var len = payload[0] | (payload[1] << 8) | (payload[2] << 16) | (payload[3] << 24);
+        at2 = 4 + len;
+        defs = hybrid(payload.subarray(4, at2), 1, header[1]);
+      }
+      var values;
+      if (header[2] === 0) values = plain(payload.subarray(at2), meta[1], header[1]);
+      else if (header[2] === 8 || header[2] === 2) {
+        if (!dict) throw new Error("no dictionary");
+        var idx = hybrid(payload.subarray(at2 + 1), payload[at2], header[1]);
+        values = [];
+        for (var v = 0; v < header[1]; v++) values.push(dict[idx[v]]);
+      } else throw new Error("encoding " + header[2]);
+      var next = 0;
+      for (var n = 0; n < header[1]; n++) out.push(!defs || defs[n] === maxDef ? values[next++] : null);
+    }
+    return out.slice(0, meta[5]);
+  }
+
+  /* ---------------- a request that cannot hang ----------------
+     A 429 produces a rejection and a card; a request that simply never answers produces nothing at all, which is the one
+     failure mode that looks like a broken mod: no map, no reason, a header reading its defaults. So every request this
+     page makes for a document has a deadline and an AbortController. The controller is created per call, so a Retry is a
+     fresh request rather than a reused, already-aborted one. */
+  var PROVIDER_TIMEOUT_MS = 15000, LOCAL_TIMEOUT_MS = 2000;
+  function timeoutError(ms, what){
+    var e = new Error("No answer within " + Math.round(ms / 1000) + " seconds" +
+      (what ? " from " + what : "") + ". A throttled request can hang rather than fail, and Retry asks again.");
+    e.timedOut = true;
+    return e;
+  }
+  /* ---------------- what a 429 actually said ----------------
+     The provider's own numbers: the anonymous allowance is error.quota.limit per error.quota.period seconds from one
+     address, with requests/remaining and next_request_in alongside. A body that is not JSON, or is JSON without those
+     fields, yields null and the card keeps the sentence it always had — nothing here throws, and nothing prints a number
+     it did not read. `Retry-After` wins when it is present, and nothing claims more than one quota window. */
+  function quotaFrom(text, retryHeader){
+    var out = { limit: 0, period: 0, remaining: null, wait: 0 };
+    var body = null;
+    try { body = JSON.parse(String(text || "")); } catch (e) { body = null; }
+    if (!body || typeof body !== "object") body = null;
+    var quota = (body && body.error && body.error.quota) || null;
+    if (quota){
+      if (isFinite(+quota.limit) && +quota.limit > 0) out.limit = Math.round(+quota.limit);
+      if (isFinite(+quota.period) && +quota.period > 0) out.period = Math.round(+quota.period);
+    }
+    // The measured body keeps them beside the quota, inside `error`: {"status":429,"error":{"type":"IP",
+    // "quota":{"limit":3,"period":3600},"requests":3,"remaining":0,"next_request_in":3566}}. Some answers put them at the
+    // root instead, so both are read and the error object wins where it speaks.
+    var inner = (body && body.error) || {};
+    var remaining = inner.remaining !== undefined ? inner.remaining : (body ? body.remaining : undefined);
+    if (remaining !== undefined && remaining !== null && isFinite(+remaining)) out.remaining = Math.round(+remaining);
+    var next = inner.next_request_in !== undefined ? inner.next_request_in : (body ? body.next_request_in : undefined);
+    if (isFinite(+next) && +next > 0) out.wait = Math.round(+next);
+    var told = parseInt(retryHeader, 10);
+    if (told > 0) out.wait = told;
+    if (out.period && out.wait > out.period) out.wait = out.period;   // never claim more than one window
+    if (!out.limit && !out.period && !out.wait && out.remaining === null) return null;
+    return out;
+  }
+  /* One sentence about the helper's own gate, when it reports one. Absent is the normal case and prints nothing. */
+  function companionGate(){
+    if (!LOCAL.until) return "";
+    var left = Math.round(LOCAL.until - Date.now() / 1000);
+    if (!(left > 0)) return "";
+    return "The local companion is holding its own requests for about " + waitWord(left) + ".";
+  }
+
+  /* What a companion /match/<id>/status says about waiting. It is the source that knows when it last asked the provider,
+     so its number is preferred to one inferred from the provider's own body. Nothing is returned unless it was read. */
+  function statusWait(st){
+    if (!st) return 0;
+    var gate = st.quota || null, wait = 0, i;
+    var v = [st.retry_after, st.next_request_in, st.wait_s, gate && gate.retry_after, gate && gate.next_request_in];
+    for (i = 0; i < v.length; i++) if (isFinite(+v[i]) && +v[i] > 0){ wait = Math.round(+v[i]); break; }
+    /* The companion's own schedule for the next pull. Epoch seconds or milliseconds, and later than the quota answer
+       wins: whichever is further away is when something can actually happen. */
+    if (st.next_pull_at !== undefined && st.next_pull_at !== null && isFinite(+st.next_pull_at)){
+      var at = +st.next_pull_at;
+      if (at > 1e12) at = at / 1000;
+      var pull = Math.round(at - Date.now() / 1000);
+      if (pull > wait) wait = pull;
+    }
+    if (gate && gate.until !== undefined && isFinite(+gate.until)){
+      var until = +gate.until;
+      if (until > 1e12) until = until / 1000;
+      var left = Math.round(until - Date.now() / 1000);
+      if (left > wait) wait = left;
+    }
+    return wait > 0 ? wait : 0;
+  }
+
+  function periodWord(seconds){
+    var s = Number(seconds) || 0;
+    if (s === 60) return "a minute";
+    if (s === 3600) return "an hour";
+    if (s > 0 && s % 3600 === 0) return (s / 3600) + " hours";
+    if (s > 0 && s % 60 === 0) return (s / 60) + " minutes";
+    return s + " seconds";
+  }
+  function waitWord(seconds){
+    var s = Math.max(0, Number(seconds) || 0);
+    if (s >= 3600){
+      var h = Math.round(s / 3600);
+      return h + (h === 1 ? " hour" : " hours");
+    }
+    if (s >= 60){
+      var m = Math.round(s / 60);
+      return m + (m === 1 ? " minute" : " minutes");
+    }
+    return (s === 1 ? "1 second" : s + " seconds");
+  }
+  // The rate-limited card's body, from the numbers when there are any and from the old sentence when there are not.
+  function rateLimitedBody(err, source){
+    var q = (err && err.quota) || null;
+    if (!q){
+      return "api.deadlock-api.com rate-limits per address, and this one has been asked for a lot of matches in a short " +
+        "time. Wait a minute, then Retry.";
+    }
+    var out;
+    if (q.limit && q.period){
+      out = "api.deadlock-api.com allows " + q.limit + (q.limit === 1 ? " request" : " requests") + " " +
+        periodWord(q.period) + " from this address";
+      if (q.remaining === 0) out += " and none are left";
+      else if (q.remaining > 0) out += " and " + q.remaining + " are left";
+      out += ";";
+    } else {
+      out = "api.deadlock-api.com has nothing left for this address;";
+    }
+    out += q.wait ? " try again in about " + waitWord(q.wait) + "." : " wait a minute, then Retry.";
+    if (source === "companion") out += " That is the companion's own count, which is the one that knows when it last asked.";
+    out += " A match the local companion already has needs none of this.";
+    return out;
+  }
+
+  function fetchIn(url, opts, ms, what, headers){
+    var o = {}, k;
+    for (k in (opts || {})) if (Object.prototype.hasOwnProperty.call(opts, k)) o[k] = opts[k];
+    if (headers){
+      o.headers = {};
+      for (k in headers) if (Object.prototype.hasOwnProperty.call(headers, k)) o.headers[k] = headers[k];
+      if (opts && opts.headers) for (k in opts.headers) if (Object.prototype.hasOwnProperty.call(opts.headers, k)) o.headers[k] = opts.headers[k];
+    }
+    // one controller per request: the timer aborts THIS request, and a Retry builds a fresh one
+    var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    if (controller) o.signal = controller.signal;
+    return new Promise(function(resolve, reject){
+      var done = false, timer = 0;
+      function settle(fn, value){
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        fn(value);
+      }
+      timer = setTimeout(function(){
+        if (controller){ try { controller.abort(); } catch (e) { /* already settled */ } }
+        settle(reject, timeoutError(ms, what));
+      }, ms);
+      // both callbacks, so the abort lands here and never becomes an unhandled rejection of its own
+      fetch(url, o).then(function(r){ settle(resolve, r); }, function(e){ settle(reject, e); });
+    });
+  }
+
+  function getJSON(url, ttlMs){
+    var key = CACHE_PREFIX + url;
+    if (ttlMs) {
+      var cached = cacheGet(key, ttlMs);
+      // A hit is served from this browser's own store; saying "api" for it would be a lie.
+      if (cached) { SOURCE.browser++; return Promise.resolve(cached); }
+    }
+    /* THE COPY BESIDE THE PAGE COMES FIRST for the three asset tables: same origin, no preflight, 377 KB pruned
+       instead of the companion's 7.8 MB verbatim (tools/vendor-assets.mjs exists for exactly this). The companion is
+       then the fallback and the refresher, which is the order getJSON had backwards. A match document is never
+       bundled, so that path is unchanged. */
+    var shippedFirst = bundledPath(url);
+    if (shippedFirst){
+      return fetchIn(shippedFirst, {}, LOCAL_TIMEOUT_MS, "this page's own assets").then(function(r){
+        return r.ok ? r.json() : null;
+      }).catch(function(){ return null; }).then(function(fromPage){
+        if (fromPage){ SOURCE.bundled++; return fromPage; }
+        return localThenProvider();
+      });
+    }
+    return localThenProvider();
+
+    function localThenProvider(){
+    return probeLocal().then(function(){
+      var local = localUrl(url);
+      if (!local) return null;
+      // A miss here is normal (a half-filled cache, or a match the helper has not finished): the provider answers next.
+      return fetchIn(local, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).catch(function(){ return null; });
+    }).then(function(fromLocal){
+      if (fromLocal) { SOURCE.local++; if (ttlMs) cachePut(key, fromLocal); return fromLocal; }
+      // THIRD: the copy that ships with the page. Deliberately not cached — it is same-origin and free, so keeping a
+      // second copy in localStorage would only blur which one answered.
+      var shipped = bundledPath(url);
+      if (shipped){
+        return fetchIn(shipped, {}, LOCAL_TIMEOUT_MS, "this page's own assets").then(function(r){
+          return r.ok ? r.json() : null;
+        }).catch(function(){ return null; }).then(function(fromPage){
+          if (fromPage){ SOURCE.bundled++; return fromPage; }
+          return askProvider();
+        });
+      }
+      return askProvider();
+
+      function askProvider(){
+      return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url)).then(function(r){
+        if (!r.ok){
+          // a 429 body says how much allowance is left and when it comes back: carry it on the error, and let the card
+          // decide whether it is allowed to print it
+          var told = r.headers && r.headers.get ? r.headers.get("retry-after") : null;
+          return r.text().then(function(text){
+            var e = new Error(url.replace(API, "") + " -> HTTP " + r.status);
+            e.status = r.status;
+            e.quota = r.status === 429 ? quotaFrom(text, told) : null;
+            throw e;
+          }, function(){
+            var e2 = new Error(url.replace(API, "") + " -> HTTP " + r.status);
+            e2.status = r.status;
+            throw e2;
+          });
+        }
+        return r.json().then(function(data){ SOURCE.api++; if (ttlMs) cachePut(key, data); return data; });
+      });
+      }
+    });
+    }
+  }
+  var TTL_ASSET = 24 * 3600 * 1000;   // the map art and the hero table: once a day is enough
+  var TTL_MATCH = 6 * 3600 * 1000;    // a played match's metadata never changes
+  function setArt(id, url, opacity){
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (url) el.setAttribute("href", url);
+    el.setAttribute("opacity", String(opacity));
+  }
+  /* ---------------- net worth: the only per-time economy in the record ----------------
+     `players[].stats` is a ~3-minute series of { time_stamp_s, net_worth }. Anything between two samples is an
+     interpolation and the last sample is held after it, because the record stops there. A player with no rows
+     has no worth at all: worthAt returns null, and every caller says so rather than printing a number. This is
+     the one helper the Net pane and the band's team totals both read. */
+  function worthRows(p){
+    if (p._w) return p._w;
+    var out = [], rows = p.stats || [];
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (!r) continue;
+      var t = Number(r.time_stamp_s), w = Number(r.net_worth);
+      if (!isFinite(t) || !isFinite(w)) continue;
+      out.push([t, w]);
+    }
+    out.sort(function(a, b){ return a[0] - b[0]; });
+    if (out.length && out[0][0] > 0) out.unshift([0, 0]);   // souls start at zero, so interpolate from there
+    p._w = out;
+    return out;
+  }
+  function worthAt(p, t){
+    var w = worthRows(p);
+    if (!w.length) return null;
+    if (t <= w[0][0]) return w[0][1];
+    for (var i = 1; i < w.length; i++){
+      var a = w[i - 1], b = w[i];
+      if (t <= b[0]){
+        var span = b[0] - a[0];
+        return span > 0 ? a[1] + (b[1] - a[1]) * ((t - a[0]) / span) : b[1];
+      }
+    }
+    return w[w.length - 1][1];
+  }
+
+  /* A player's samples: 1 Hz, per-player box, dead samples carried forward from the last living one, and a
+     respawn teleport marked so nothing interpolates across it. A death→respawn jump is a straight line over
+     the whole map at 1 Hz: CUT_UNITS_S is the speed above which a step is a teleport, not movement. */
+  var CUT_UNITS_S = 1500;
+  function samplesOf(p){
+    var xs = p.x_pos || [], ys = p.y_pos || [], hp = p.health || [];
+    var x0 = p.x_min, x1 = p.x_max, y0 = p.y_min, y1 = p.y_max;
+    var pts = [], hpOut = [], jump = [], k, last = null, prevWorld = null;
+    for (k = 0; k < xs.length; k++){
+      var live = hp.length ? (hp[k] || 0) > 0 : true;
+      var wx = x0 + (xs[k] / 16383) * (x1 - x0);
+      var wy = y0 + (ys[k] / 16383) * (y1 - y0);
+      var px = plotX(wx), py = plotY(wy);
+      if (live){
+        if (prevWorld && Math.hypot(wx - prevWorld[0], wy - prevWorld[1]) > CUT_UNITS_S) jump[k] = true;
+        prevWorld = [wx, wy];
+        last = [px, py];
+      }
+      pts.push(last ? [last[0], last[1]] : [px, py]);
+      hpOut.push(hp.length ? (hp[k] || 0) : 100);
+    }
+    // leading dead samples have no live predecessor: borrow the first live one rather than draw a corner
+    for (k = 0; k < pts.length; k++){
+      if (hp.length && (hp[k] || 0) > 0) break;
+      if (last) pts[k] = [last[0], last[1]];
+    }
+    return { path: pts, hp: hpOut, jump: jump };
+  }
+  function drawStructures(positions){
+    gStructures.innerHTML = "";
+    Object.keys(positions || {}).forEach(function(name){
+      var at2 = positions[name];
+      if (!at2 || at2.left_relative === undefined) return;
+      var team = name.indexOf("team0_") === 0 ? "1" : name.indexOf("team1_") === 0 ? "2" : "";
+      if (!team) return;
+      var x = at2.left_relative * 1000, y = at2.top_relative * 1000;
+      var core = name.indexOf("_core") > 0, titan = name.indexOf("_titan") > 0;
+      var side = core ? 22 : titan ? 18 : 13;
+      // One group per structure, carrying the asset's own name, so paintStructures can read the fall state off
+      // OBJ_BY_KEY without re-deriving the geometry. The cross and the title live in the same group.
+      var g = svgEl("g", { "data-key": name, opacity: "1" });
+      g.appendChild(svgEl("rect", { x: x - side / 2, y: y - side / 2, width: side, height: side,
+        transform: "rotate(45 " + x + " " + y + ")", fill: team === "1" ? "rgba(232,146,12,.85)" : "rgba(77,127,224,.85)",
+        stroke: "rgba(6,8,5,.85)", "stroke-width": "1.5" }));
+      var c = Math.round(side * 0.6);
+      var cr = svgEl("g", { "data-role": "fell", display: "none" });
+      cr.appendChild(svgEl("path", { fill: "none", stroke: "#FFED79", "stroke-width": "1.6", "stroke-linecap": "round",
+        d: "M" + (x - c) + " " + (y - c) + "L" + (x + c) + " " + (y + c) +
+           "M" + (x + c) + " " + (y - c) + "L" + (x - c) + " " + (y + c) }));
+      g.appendChild(cr);
+      g.appendChild(svgEl("title", {}));
+      gStructures.appendChild(g);
+    });
+  }
+
+  /* A structure reads as fallen from the second the record says it fell: dimmed to .25 with a cross over it, and
+     the destruction clock in its title. Live ones are left exactly as drawStructures drew them. */
+  var structSig = "";
+  function paintStructures(){
+    var guys = gStructures.childNodes, i;
+    var sig = "";
+    for (i = 0; i < guys.length; i++){
+      var key = guys[i].getAttribute ? guys[i].getAttribute("data-key") : "";
+      if (!key) continue;
+      var s = OBJ_BY_KEY[key];
+      if (s && s.t <= clockT) sig += key + ",";
+    }
+    if (sig === structSig) return;
+    structSig = sig;
+    for (i = 0; i < guys.length; i++){
+      var g = guys[i], nm = g.getAttribute ? g.getAttribute("data-key") : "";
+      if (!nm) continue;
+      var o = OBJ_BY_KEY[nm], fallen = !!(o && o.t <= clockT);
+      g.setAttribute("opacity", fallen ? "0.25" : "1");
+      var cross = g.querySelector('[data-role="fell"]');
+      if (cross) cross.setAttribute("display", fallen ? "" : "none");
+      var ttl = g.querySelector("title");
+      if (ttl) ttl.textContent = (o ? o.label : nm) + " \u00b7 " + (fallen ? "fell " + fmt(o.t) : "standing");
+    }
+  }
+  function drawZiplines(paths){
+    gZiplines.innerHTML = "";
+    (paths || []).forEach(function(zip){
+      var origin = zip.origin || [0, 0, 0];
+      ["P0_points", "P1_points"].forEach(function(key){
+        var pts = zip[key];
+        if (!pts || pts.length < 2) return;
+        var d = pts.map(function(p, i){
+          return (i ? "L" : "M") + plotX(origin[0] + p[0]).toFixed(1) + " " + plotY(origin[1] + p[1]).toFixed(1);
+        }).join(" ");
+        gZiplines.appendChild(svgEl("path", { d: d, fill: "none", stroke: "rgba(255,239,215,.20)",
+          "stroke-width": "2", "stroke-dasharray": "6 6" }));
+      });
+    });
+  }
+  function drawCamps(camps){
+    gCamps.innerHTML = "";
+    (camps || []).forEach(function(camp){
+      if (camp.left_relative === undefined) return;
+      var vault = camp.kind === "vault";
+      gCamps.appendChild(svgEl("circle", { cx: camp.left_relative * 1000, cy: camp.top_relative * 1000,
+        r: vault ? 6 : 4, fill: "rgba(174,170,148,.45)" }));
+    });
+  }
+
+  /* WHICH MATCH THIS DOCUMENT IS, said where the game's panel can hear it.
+     A CEF panel hands the host script exactly one channel back: the document's title. It carries the CLOSE protocol
+     and the fault report above, and now the match id — so the pak can compare what it asked for with what it got.
+     A stale document is then a detected fault that reopens, instead of a map that quietly draws the last game. */
+  function tellMatch(id){
+    try { document.title = "2DPS:MATCH " + String(id); } catch (e) { /* no document */ }
+  }
+
+  /* The one load. Everything the page draws comes out of these three answers. */
+  function loadMatch(id){
+    var jobs = [getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH), getJSON(API + "/assets/map", TTL_ASSET)];
+    jobs.push(getJSON(API + "/assets/heroes", TTL_ASSET).catch(function(){ return []; }));
+    // NOT the item table. This address gets THREE requests an hour from the provider, and /v1/assets/items — 782 entries
+    // that only the kill feed's icons read — was the fourth. It is asked for on first use instead (ensureItems below),
+    // so a cold open is metadata + map + heroes and fits the allowance exactly.
+    return Promise.all(jobs).then(function(res){
+      var info = (res[0] && res[0].match_info) || {}, assets = res[1] || {}, heroes = res[2] || [];
+      heroes.forEach(function(h){
+        if (!h || !h.id) return;
+        HERO_NAME[h.id] = h.name;
+        // the game's own minimap hero icon; the small portrait is the fallback
+        var im = h.images || {};
+        HERO_ICON[h.id] = im.minimap_image_webp || im.minimap_image || im.icon_image_small_webp || im.icon_image_small || "";
+      });
+      DURATION = Number(info.duration_s) || 0;
+      MATCH = { id: String(id), loaded: true, why: "" };
+      tellMatch(id);
+      /* A restored view is set BEFORE the match arrives (setView runs at boot, the record lands later), so whatever
+         panel was open has to be built once the players exist. Without this, reloading on the Table, Player or VS tab
+         came back to an empty panel over a loaded match: the map had all twelve portraits and the panel said "two
+         players are needed". */
+      renderActiveView();
+      MI = info;
+
+      // Art. mid_tunnels and rat_tunnels are two more full renders of the same city, so they start at 0: they are
+      // a mode set from the Display menu, never a stack over the base map.
+      setArt("artBase", assets.images && assets.images.mid, 1);
+      setArt("artTunnels", assets.images && assets.images.mid_tunnels, 0);
+      setArt("artRats", assets.images && assets.images.rat_tunnels, 0);
+      setArtMode(artMode);
+      ASSET = assets;
+      var line = document.getElementById("matchLine");
+      if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min";
+      var src = document.getElementById("srcLine");
+      if (src){
+        var reads = SOURCE.local + SOURCE.api + SOURCE.browser + SOURCE.bundled;
+        // Every source that answered, named: the copy bundled with the page is not "api" and not this browser's cache.
+        src.textContent = SOURCE.local ? "local" : SOURCE.bundled ? "bundled" : SOURCE.api ? "api" : reads ? "browser cache" : "api";
+        var parts = [];
+        if (SOURCE.local) parts.push(SOURCE.local + " from the local companion at " + LOCAL_BASE);
+        if (SOURCE.bundled) parts.push(SOURCE.bundled + " from the copy shipped beside this page (assets/)");
+        if (SOURCE.browser) parts.push(SOURCE.browser + " from this browser's cache");
+        if (SOURCE.api) parts.push(SOURCE.api + " from api.deadlock-api.com");
+        src.title = "This map was assembled from " + reads + " document" + (reads === 1 ? "" : "s") + ": " +
+          (parts.join(", ") || "nothing") + "." +
+          (SOURCE.local ? "" : " No local companion answered on " + LOCAL_BASE + " (" + LOCAL.why + ").");
+      }
+      var tot = document.getElementById("clockTot");
+      if (tot) tot.textContent = " / " + fmt(DURATION);
+      // the design's SCHEMATIC objectives (MID / URN / REJUV) are placeholders; the real slots are drawn from
+      // the map asset, so the placeholder group is emptied rather than left under the real art
+      var fakeObj = document.getElementById("gObjectives");
+      if (fakeObj) fakeObj.innerHTML = "";
+      drawStructures(assets.objective_positions);
+      drawZiplines(assets.zipline_paths);
+      drawCamps(assets.neutral_camps);
+      buildLanes(assets.objective_positions);
+      buildObjectives(info, assets.objective_positions);
+      MID_BOSS = (info.mid_boss || []).slice();
+      DMG = buildDamageIndex(info.damage_matrix);
+
+      /* WHOSE SIDE IS THE BOTTOM. The two cores sit at opposite ends of the map, so the turn is decided by the record
+         and not by taste: the local player's own core goes to the bottom edge. Nothing in the payload says which
+         player is local, so the pak names him (#you=<slot>); with no such name the manual switch rules. */
+      if (HASH.you !== undefined){
+        YOU_ID = String(HASH.you);
+        try { localStorage.setItem("ps2d:you", YOU_ID); } catch (e) { /* no store: the hash still works */ }
+      }
+      if (YOU_ID){
+        var mineRaw = YOU_ID, me = null;
+        (info.players || []).forEach(function(q){
+          if (String(q.account_id) === String(mineRaw)) me = q;           // an account id, which is what we know
+        });
+        if (!me) (info.players || []).forEach(function(q){
+          if (String(q.player_slot) === String(mineRaw)) me = q;          // a bare slot, for a quick look
+        });
+        YOU = me ? players.length : null;   // provisional: the roster is built below
+        if (me){
+          var myTeam = Number(me.team) === 0 ? 1 : 2;
+          if ((myTeam === 2) !== FLIP){ FLIP = myTeam === 2; applyFlip(); }
+          var sw = document.getElementById("swFlip");
+          if (sw) sw.title = "turned by the record: you are " + (teamLabel(myTeam)) + ", so your core is on the " +
+            "bottom edge. The switch still turns it by hand.";
+        }
+      }
+      var roster = (info.players || []).slice().sort(function(a, b){ return (a.player_slot || 0) - (b.player_slot || 0); });
+      var bySlot = {};
+      ((info.match_paths && info.match_paths.paths) || []).forEach(function(p){ bySlot[p.player_slot] = p; });
+
+      players = []; deaths = []; EVENTS = [];
+      roster.forEach(function(p, i){
+        var path = bySlot[p.player_slot];
+        var hero = HERO_NAME[p.hero_id] || ("HERO " + p.hero_id);
+        var entry = { i: i, slot: p.player_slot, team: Number(p.team) === 0 ? 1 : 2, hero: hero,
+          icon: HERO_ICON[p.hero_id] || "", name: hero, account: p.account_id, k: Number(p.kills) || 0, d: Number(p.deaths) || 0,
+          a: Number(p.assists) || 0, net: Number(p.net_worth) || 0, level: Number(p.level) || 0,
+          path: [], hp: [], stats: p.stats || [],
+          // the board's own fields, straight off the record; absent stays absent
+          items: p.items || [], abilities: p.ability_stats || [], accolades: p.accolades || [],
+          mvp: p.mvp_rank || 0,
+          // a ranked match carries the badge and the points it moved; an unranked one carries nothing
+          rank: p.player_rank_data || null };
+        if (path) { var s = samplesOf(path); entry.path = s.path; entry.hp = s.hp; entry.jump = s.jump; }
+        players.push(entry);
+        (p.death_details || []).forEach(function(dd){
+          var pos = dd.death_pos;
+          if (!pos || !isFinite(pos.x) || !isFinite(pos.y)) return;
+          // `death_details` carries no ability, but time_to_kill_s is exact, so it is worth keeping
+          // death_pos and killer_pos are both full precision in death_details; neither is interpolated
+          var kp = dd.killer_pos;
+          var hasK = !!(kp && isFinite(kp.x) && isFinite(kp.y));
+          deaths.push({ t: Number(dd.game_time_s) || 0, u: uOf(pos.x), v: vOf(pos.y), team: entry.team,
+            slot: entry.slot, killer: dd.killer_player_slot, ttk: Number(dd.time_to_kill_s) || 0,
+            ku: hasK ? uOf(kp.x) : null, kv: hasK ? vOf(kp.y) : null });
+        });
+      });
+      deaths.sort(function(a, b){ return a.t - b.t; });
+      YOU = null;
+      if (YOU_ID){
+        players.forEach(function(q){ if (String(q.account) === String(YOU_ID)) YOU = q.i; });
+      }
+      if (YOU !== null){
+        // the local player is who every panel opens on, and nothing has to be clicked first
+        var whom = document.getElementById("dockWho");
+        if (whom && !whom.textContent) whom.textContent = players[YOU].name;
+      }
+      // the Settings row was written before the roster existed, so it must be re-read once there is one
+      if (typeof youEcho === "function") youEcho();
+
+      // Kills: a death's killer names the player who got it, so this is the record's own pairing.
+      var byPlayerSlot = {};
+      players.forEach(function(p){ byPlayerSlot[p.slot] = p; });
+      deaths.forEach(function(d){
+        var k = byPlayerSlot[d.killer], v = byPlayerSlot[d.slot];
+        d.kTeam = k ? k.team : 0;
+        d.kName = k ? k.name : "";
+        d.vName = v ? v.name : "";
+      });
+      var killEvents = deaths.map(function(d){
+        var victim = byPlayerSlot[d.slot], killer = byPlayerSlot[d.killer];
+        if (!killer) return null;
+        return { t: d.t, team: killer.team, kind: "kill", who: killer, whom: victim, ttk: d.ttk, src: killSource(d),
+          u: d.u, v: d.v, ku: d.ku, kv: d.kv,
+          text: "<b>" + killer.name + "</b> killed " + (victim ? victim.name : "a player") };
+      }).filter(Boolean);
+      // objective falls are events too: sorted with the kills, on their owner's colour
+      var objEvents = OBJECTIVES.map(function(o){
+        return { t: o.t, team: o.owner, kind: "objective", who: null, whom: null, obj: o,
+          text: "<b>" + o.label + "</b> fell" };
+      });
+      EVENTS = killEvents.concat(objEvents).sort(function(a, b){ return a.t - b.t; });
+
+      // The timeline's columns. Net worth is the only per-time economy the metadata carries, so the lead
+      // line is team worth; the kills/deaths columns come from the deaths above.
+      // only the series this build reads: assists, per-player and objective damage have no per-time source in
+      // either endpoint, and the rows that used to print them as dashes are gone with them
+      COL_T = []; (["w1","w2","lead","k1","k2","d1","d2"]).forEach(function(k){ SERIES[k] = []; });
+      for (var c = 0; c < COLUMNS; c++){
+        var t = (c / (COLUMNS - 1)) * DURATION;
+        COL_T.push(t);
+        var w1 = 0, w2 = 0;
+        players.forEach(function(p){
+          var w = worthAt(p, t);        // null when the record has no stats rows for this player
+          if (w === null) return;
+          if (p.team === 1) w1 += w; else w2 += w;
+        });
+        SERIES.w1.push(w1); SERIES.w2.push(w2);
+        SERIES.lead.push(Math.round(w1 - w2));
+        var k1 = 0, k2 = 0, d1 = 0, d2 = 0;
+        deaths.forEach(function(d){
+          if (d.t > t) return;
+          var kt = byPlayerSlot[d.killer] ? byPlayerSlot[d.killer].team : 0;
+          if (kt === 1) k1++; else if (kt === 2) k2++;
+          if (d.team === 1) d1++; else d2++;
+        });
+        SERIES.k1.push(k1); SERIES.k2.push(k2); SERIES.d1.push(d1); SERIES.d2.push(d2);
+      }
+
+      // The demo layers are a separate, optional read: the provider's answer is already drawn without them, and a
+      // machine with no companion never asks for a byte of this. Whichever way it lands, the menu and the Creeps
+      // pane are told, because a group that is disabled for a reason has to be able to say the reason.
+      if (LOCAL.ok){
+        demoLoad(id).then(function(){
+          demoClusters = null; demoSig = "";
+          renderDemoMenu(); paintDemo(); paintCreeps();
+        });
+      } else {
+        DEMO = { ok: false, why: "no companion", id: String(id), rows: null };
+        demoSig = "";
+        renderDemoMenu(); paintDemo(); paintCreeps();
+      }
+      return MATCH;
+    });
+  }
+
+  function colIndexFor(t){ return Math.max(0, Math.min(COLUMNS - 1, Math.round((t / DURATION) * (COLUMNS - 1)))); }
+
+  /* A team is named by the game's own strings, not by its colour and not by its index: the metadata's team 0
+     is The Hidden King and team 1 The Archmother (citadel_main_english.txt). One name, everywhere — and now the
+     map legend says it too, so the legend and the header cannot disagree. */
+  var TEAM_LABEL = ["The Hidden King", "The Archmother"];
+  var teamLabel = function(team){ return TEAM_LABEL[team === 2 ? 1 : 0]; };
+
+  function tc(s){ return s ? s.charAt(0) + s.slice(1).toLowerCase() : s; }
+  /* A menu status line: the first sentence in the row, the whole of it in the tooltip. One place decides that, so
+     the Demo, Assets, Key and Calibrate notes cannot drift back into prose in the markup. */
+  function menuStat(el, text){
+    if (!el) return;
+    var t = String(text === undefined || text === null ? "" : text).replace(/\s+/g, " ").trim();
+    var cut = t.indexOf(". ");
+    var short = cut > 0 ? t.slice(0, cut) : t;
+    if (short.length > 72) short = short.slice(0, 69).replace(/[,;:\s]+$/, "") + "\u2026";
+    el.textContent = short;
+    el.title = t;
+  }
+  function laneName(suffix){
+    for (var i = 0; i < LANES.length; i++) if (LANES[i].id === suffix) return LANES[i].name;
+    return "";
+  }
+
+  /* ---------------- the demo layers: what the provider cannot answer ----------------
+     Trooper positions, lane-boss squads, neutral camps and structure health exist in the match's own demo file and
+     nowhere else — api.deadlock-api.com has no route for any of them. The local companion archives those artifacts for
+     a match it has seen; this page reads them only when it answers. If it does not, DEMO stays {ok:false} and every
+     painter below returns immediately, so a machine without a companion draws exactly what it drew before. */
+  var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
+  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false };
+  // the bucket width each family is written with, and the families this page knows how to draw: an artifact whose id is
+  // not in this list is ignored, never guessed at
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 60 };
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives"];
+  var demoSig = "", demoClusters = null, demoClustersId = "";
+
+  /* The manifest carries `q`, the contract stamp, and every family the helper archived. Two things follow from that:
+     a cache entry is only valid for the stamp that wrote it (ps2d:demo:<q>:<id>), and a family this page does not draw
+     is skipped rather than guessed at, so a helper that grows a family does not break a reader that is behind it. The
+     served demo.json is fetched every time — it is a few hundred bytes on loopback and it is the only thing that says
+     which stamp, and therefore which cache entry, applies. */
+  function demoLoad(id){
+    if (!LOCAL.ok){ DEMO = { ok: false, why: "no companion", id: id, rows: null }; return Promise.resolve(DEMO); }
+    return fetch(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" })
+      .then(function(r){ if (!r.ok) throw new Error("demo.json HTTP " + r.status); return r.json(); })
+      .then(function(man){
+        var q = String((man && man.q) || "dm2");
+        // an entry written under an older stamp is a miss, not a decode with the wrong grammar
+        var cached = cacheGet(CACHE_PREFIX + "demo:" + q + ":" + id, TTL_MATCH);
+        if (cached && cached.creeps){
+          DEMO = { ok: true, why: "browser cache", id: id, q: q, rows: cached };
+          return DEMO;
+        }
+        var fams = (man && man.families) ? man.families : [], jobs = [];
+        fams.forEach(function(f){
+          if (!f || !f.artifact || DEMO_DRAW.indexOf(f.id) < 0) return;
+          if (f.s && !DEMO_S[f.id]) DEMO_S[f.id] = f.s;
+          jobs.push(fetch(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }).then(function(r){
+            if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
+            return r.arrayBuffer();
+          }).then(function(buf){
+            return { id: f.id, rows: parquetRows(new Uint8Array(buf)) };
+          }));
+        });
+        if (!jobs.length) throw new Error("no drawable family in " + q);
+        return Promise.all(jobs).then(function(parts){
+          var rows = {}, kept = 0;
+          // a family over the ceiling is dropped, not fatal: losing creepCells falls back to the single centroid, and
+          // losing one family must never cost the other four
+          parts.forEach(function(part){
+            if (part.rows.length > DEMO_MAX_ROWS) return;
+            rows[part.id] = part.rows; kept++;
+          });
+          if (!kept) throw new Error("every family was over " + DEMO_MAX_ROWS + " rows");
+          DEMO = { ok: true, why: "companion", id: id, q: q, rows: rows };
+          cachePut(CACHE_PREFIX + "demo:" + q + ":" + id, rows);
+          // the pre-stamp key this page used before; dropping it keeps an old shape from ever being read again
+          try { localStorage.removeItem(CACHE_PREFIX + "demo:" + id); } catch (e) { /* no cache */ }
+          return DEMO;
+        });
+      })
+      .catch(function(e){
+        // a 404, a decode throw or a quota error leaves the page exactly as it was
+        DEMO = { ok: false, why: String((e && e.message) || e), id: id, q: "", rows: null };
+        return DEMO;
+      });
+  }
+
+  /* ---------------- fetching the same rows from the provider, on a press ----------------
+     A reader without the companion can ask api.deadlock-api.com for the same artifacts, and the whole point of this
+     block is that asking is bounded. Every rule below is a bound, not a nicety:
+
+       · ONE JOB carries all five families this page draws — one POST, one poll loop, one artifact batch.
+       · NOTHING HERE RUNS ON ITS OWN. No probe, no timer, no load-time request: the plan is submitted from a click and
+         from nothing else, and the button is not even rendered when the rows are already on disk.
+       · ONE JOB AT A TIME per browser, across tabs: a lock with a 90 s life is taken before the POST and released on
+         every exit path.
+       · THE JOB ID IS REMEMBERED per match, so a reload (or a second press) polls the job it already has instead of
+         submitting a second one.
+       · A MATCH WITH NO DEMO IS REMEMBERED for 24 h. A 429 is shown and waited out to the provider's own number, capped
+         at 10 s, and never retried in a loop.
+       · TEN SUBMISSIONS AN HOUR per browser, counted in localStorage and said out loud when it stops.
+
+     The rows it decodes are cached under exactly the key the local path uses (ps2d:demo:<q>:<id>), so after one
+     successful job the two sources are indistinguishable and the next open costs nothing. */
+  var DQ = { LOCK: "ps2d:lock", JOB: "ps2d:job:", MISS: "ps2d:nodemo:", BUDGET: "ps2d:jobs:",
+    LOCK_MS: 90 * 1000, MISS_MS: 24 * 3600 * 1000, MAX_PER_HOUR: 10, POLL_CAP_S: 10, JOB_MAX_AGE: 15 * 60 * 1000 };
+  var JOB = { phase: "", id: "", fams: null, started: 0, ctrl: null, poll: 0, tick: 0, note: "", waitS: 0 };
+
+  function qStore(k, v){ try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }
+    catch (e) { /* no store: the guards still bound this tab */ } }
+  function qRead(k){ try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function qNum(k){ var v = Number(qRead(k)); return isFinite(v) ? v : 0; }
+
+  function jobLockAge(){
+    var t = qNum(DQ.LOCK);
+    if (!t) return -1;
+    if (Date.now() - t > DQ.LOCK_MS){ qStore(DQ.LOCK, null); return -1; }
+    return Date.now() - t;
+  }
+  function jobHourUsed(){
+    var hour = Math.floor(Date.now() / 3600000);
+    var v = qNum(DQ.BUDGET + hour);
+    return { hour: hour, used: isFinite(v) ? v : 0 };
+  }
+  function jobSpend(){
+    var h = jobHourUsed();
+    qStore(DQ.BUDGET + h.hour, String(h.used + 1));
+    return h.used + 1;
+  }
+  function jobWait(body, retryHeader){
+    var s = parseInt(retryHeader, 10);
+    if (!(s > 0) && body){
+      if (isFinite(+body.next_request_in)) s = +body.next_request_in;
+      else if (body.quota && isFinite(+body.quota.period)) s = +body.quota.period;
+      else if (isFinite(+body.retry_after)) s = +body.retry_after;
+    }
+    if (!(s > 0)) s = 2;
+    return Math.min(Math.max(1, Math.round(s)), DQ.POLL_CAP_S);   // the provider's own wait, capped at 10 s
+  }
+
+  function jobSay(phase, note){
+    JOB.phase = phase;
+    JOB.note = note || "";
+    var label = { "": "fetch demo", queued: "queued", running: "running", done: "done",
+      nodemo: "no demo for this match", wait: "provider asked us to wait", cancelled: "cancelled",
+      error: "fetch failed" }[phase] || phase;
+    var b = document.getElementById("btnDemoFetch");
+    if (b){
+      var t = label;
+      if (phase === "wait" && JOB.waitS) t = "wait " + waitWord(JOB.waitS);
+      if (phase === "running" || phase === "queued"){
+        var secs = Math.max(0, Math.round((Date.now() - JOB.started) / 1000));
+        t = label + (phase === "running" ? " " + secs + " s" : " " + secs + " s");
+      }
+      b.textContent = t;
+      b.disabled = (phase === "done" || phase === "nodemo");
+    }
+    var c = document.getElementById("btnDemoCancel");
+    if (c) c.disabled = !(phase === "queued" || phase === "running");
+    var row = document.getElementById("demoCancelRow");
+    if (row) row.style.display = (phase === "queued" || phase === "running") ? "" : "none";
+    var note = document.getElementById("demoJobNote");
+    if (note){
+      menuStat(note, JOB.note);
+      note.style.display = JOB.note ? "" : "none";
+    }
+  }
+  function jobTickStart(){
+    jobTickStop();
+    JOB.tick = setInterval(function(){
+      if (JOB.phase === "running" || JOB.phase === "queued") jobSay(JOB.phase, JOB.note);
+    }, 1000);
+  }
+  function jobTickStop(){ if (JOB.tick){ clearInterval(JOB.tick); JOB.tick = 0; } }
+  function jobPollStop(){ if (JOB.poll){ clearTimeout(JOB.poll); JOB.poll = 0; } }
+
+  function jobRelease(){
+    jobPollStop(); jobTickStop();
+    if (JOB.ctrl){ try { JOB.ctrl.abort(); } catch (e) { /* already done */ } JOB.ctrl = null; }
+    qStore(DQ.LOCK, null);
+  }
+
+  /* Every successful decode, from either source, lands here: one cache key, one repaint, one note. */
+  function demoAdopt(rows, why, q){
+    DEMO = { ok: true, why: why, id: MATCH.id, q: q, rows: rows };
+    demoClusters = null; demoSig = "";
+    cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id, rows);
+    renderDemoMenu(); paintDemo(); paintCreeps();
+    var total = 0;
+    for (var k in rows) if (Object.prototype.hasOwnProperty.call(rows, k)) total += rows[k].length;
+    var b = document.getElementById("btnDemoFetch");
+    if (b) b.disabled = true;
+    jobSay("done", total + " rows from " + (why === "provider" ? "the provider" : "the companion") +
+      ", cached as ps2d:demo:" + q + ":" + MATCH.id + " — this open and every later one costs no request.");
+  }
+
+  function demoFetchPress(){
+    if (!MATCH.id) return;
+    var id = MATCH.id;
+    // the rows are already here, from either source: there is nothing to ask for, and the button is not even shown
+    if (DEMO.ok && DEMO.id === String(id)) return;
+    if (JOB.phase === "queued" || JOB.phase === "running") return;         // already watching one
+    // a job this browser already submitted for this match: poll it, never submit a second
+    var saved = qRead(DQ.JOB + id);
+    if (saved){
+      var rec = null;
+      try { rec = JSON.parse(saved); } catch (e) { rec = null; }
+      if (rec && rec.id && Date.now() - (Number(rec.t) || 0) < DQ.JOB_MAX_AGE){
+        JOB.id = String(rec.id);
+        JOB.fams = rec.fams || DEMO_DRAW.slice();
+        JOB.started = Number(rec.t) || Date.now();
+        qStore(DQ.LOCK, String(Date.now()));
+        jobSay("queued", "resuming the job this browser already has; nothing has been submitted.");
+        jobTickStart();
+        demoPoll();
+        return;
+      }
+      qStore(DQ.JOB + id, null);
+    }
+    var miss = qNum(DQ.MISS + id);
+    if (miss && Date.now() - miss < DQ.MISS_MS){
+      jobSay("nodemo", "remembered from an earlier ask: this match has no demo, and the page will not ask again for " +
+        Math.max(1, Math.round((DQ.MISS_MS - (Date.now() - miss)) / 3600000)) + " h.");
+      return;
+    }
+    var lockAge = jobLockAge();
+    if (lockAge >= 0){
+      jobSay("wait", "another tab is already running a provider job (" + Math.round(lockAge / 1000) +
+        " s in, the lock expires at 90 s). Nothing was submitted.");
+      return;
+    }
+    var used = jobHourUsed();
+    if (used.used >= DQ.MAX_PER_HOUR){
+      jobSay("error", "this browser has asked the provider " + used.used + " times this hour; the page stops at " +
+        DQ.MAX_PER_HOUR + " and will not submit another.");
+      return;
+    }
+    qStore(DQ.LOCK, String(Date.now()));
+    jobSpend();
+    JOB.id = ""; JOB.fams = null; JOB.started = Date.now();
+    jobSay("queued", "submitting one job for " + DEMO_DRAW.length + " families.");
+    jobTickStart();
+    demoSubmit(id);
+  }
+
+  function demoSubmit(id){
+    var fams = [];
+    DEMO_FAMILIES.forEach(function(f){ if (DEMO_DRAW.indexOf(f.id) >= 0) fams.push(f); });
+    JOB.fams = fams.map(function(f){ return f.id; });
+    JOB.ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    fetch(API + "/matches/demo/query", {
+      method: "POST", mode: "cors",
+      headers: withKey({ "Content-Type": "application/json" }),
+      body: JSON.stringify(demoRequest(id, fams)),
+      signal: JOB.ctrl ? JOB.ctrl.signal : undefined
+    }).then(function(r){
+      return r.text().then(function(text){
+        var parsed = null;
+        try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+        return { status: r.status, retry: r.headers.get("retry-after"), body: parsed, text: text };
+      });
+    }).then(function(rep){
+      if (rep.status === 200 || rep.status === 202){
+        var job = rep.body || {};
+        if (!job.job_id){ jobRelease(); jobSay("error", "the provider accepted the plan but returned no job id."); return; }
+        JOB.id = String(job.job_id);
+        qStore(DQ.JOB + id, JSON.stringify({ id: JOB.id, fams: JOB.fams, t: Date.now() }));
+        jobSay(job.status === "running" ? "running" : "queued", "one job, " + JOB.fams.length + " families, id " + JOB.id + ".");
+        demoPoll();
+        return;
+      }
+      if (rep.status === 404){
+        qStore(DQ.MISS + id, String(Date.now()));
+        jobRelease();
+        jobSay("nodemo", "the provider has no demo for this match; remembered for 24 h so it is not asked again.");
+        return;
+      }
+      if (rep.status === 429){ demoWait(rep); return; }
+      jobRelease();
+      jobSay("error", "the provider answered HTTP " + rep.status + ".");
+    }).catch(function(e){
+      if (JOB.phase === "cancelled") return;
+      jobRelease();
+      jobSay("error", "the submission failed: " + String((e && e.message) || e));
+    });
+  }
+
+  function demoWait(rep){
+    var capped = jobWait(rep.body, rep.retry);                   // what any automatic retry would use, if there were one
+    var quota = quotaFrom(rep.text, rep.retry);                  // what the provider actually said
+    var shown = (quota && quota.wait) || capped;
+    jobRelease();
+    JOB.waitS = shown;
+    jobSay("wait", "the provider asked us to wait " + waitWord(shown) + "." +
+      (quota && quota.limit && quota.period ? " The allowance is " + quota.limit + " requests " + periodWord(quota.period) +
+        " from this address." : "") + " Nothing was retried; press again when the wait is over.");
+  }
+
+  function demoPoll(){
+    if (!JOB.id) return;
+    var id = MATCH.id;
+    JOB.ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    fetch(API + "/matches/demo/query/" + encodeURIComponent(JOB.id), {
+      mode: "cors", headers: withKey({}), signal: JOB.ctrl ? JOB.ctrl.signal : undefined
+    }).then(function(r){
+      return r.text().then(function(text){
+        var parsed = null;
+        try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+        return { status: r.status, retry: r.headers.get("retry-after"), body: parsed, text: text };
+      });
+    }).then(function(rep){
+      if (rep.status === 429){ demoWait(rep); return; }
+      if (rep.status === 404){
+        qStore(DQ.JOB + id, null);
+        jobRelease();
+        jobSay("error", "the provider no longer has this job (404); the next press will submit a fresh one.");
+        return;
+      }
+      if (rep.status !== 200){
+        jobRelease();
+        jobSay("error", "the poll answered HTTP " + rep.status + ".");
+        return;
+      }
+      var status = rep.body && rep.body.status;
+      if (status === "queued" || status === "running"){
+        jobSay(status, "one job, " + (JOB.fams ? JOB.fams.length : DEMO_DRAW.length) + " families, id " + JOB.id + ".");
+        JOB.poll = setTimeout(demoPoll, jobWait(rep.body, 0) * 1000);
+        return;
+      }
+      if (status !== "done"){
+        qStore(DQ.JOB + id, null);
+        jobRelease();
+        jobSay("error", "the job ended as " + status + (rep.body && rep.body.error ? ": " + String(rep.body.error).slice(0, 40) : "") + ".");
+        return;
+      }
+      var urls = (rep.body.result_urls && rep.body.result_urls.length) ? rep.body.result_urls
+        : (rep.body.result_url ? [rep.body.result_url] : []);
+      demoCollect(urls);
+    }).catch(function(e){
+      if (JOB.phase === "cancelled") return;
+      jobRelease();
+      jobSay("error", "the poll failed: " + String((e && e.message) || e));
+    });
+  }
+
+  function demoCollect(urls){
+    var id = MATCH.id;
+    if (!urls.length){
+      jobRelease();
+      jobSay("error", "the job finished without artifacts.");
+      return;
+    }
+    var fams = JOB.fams || DEMO_DRAW.slice();
+    var jobs = [];
+    for (var i = 0; i < urls.length; i++){
+      jobs.push({ id: fams[i] || "", url: urls[i] });
+    }
+    Promise.all(jobs.map(function(job){
+      return fetch(job.url, { mode: "cors", signal: JOB.ctrl ? JOB.ctrl.signal : undefined }).then(function(r){
+        if (!r.ok) throw new Error("artifact " + r.status);
+        return r.arrayBuffer();
+      }).then(function(buf){
+        return { id: job.id, rows: parquetRows(new Uint8Array(buf)) };
+      });
+    })).then(function(parts){
+      var rows = {}, kept = 0;
+      parts.forEach(function(part){
+        if (!part.id || DEMO_DRAW.indexOf(part.id) < 0) return;
+        if (part.rows.length > DEMO_MAX_ROWS) return;      // same ceiling, same per-family rule as the local path
+        rows[part.id] = part.rows; kept++;
+      });
+      if (!kept) throw new Error("no family came back inside the row ceiling");
+      qStore(DQ.JOB + id, null);
+      jobRelease();
+      demoAdopt(rows, "provider", DEMO_STAMP);
+    }).catch(function(e){
+      if (JOB.phase === "cancelled") return;
+      jobRelease();
+      jobSay("error", "decoding the provider's artifacts failed: " + String((e && e.message) || e));
+    });
+  }
+
+  function demoCancel(){
+    if (!(JOB.phase === "queued" || JOB.phase === "running")) return;
+    jobRelease();
+    jobSay("cancelled", "stopped watching (the provider's job may still finish on its side). The job id is kept, so " +
+      "pressing again resumes it instead of submitting another.");
+  }
+
+  function demoFade(tSec){
+    var age = clockT - tSec;
+    if (age < 0) return 0;
+    return Math.max(0.12, 1 - age / 600);        // solid at the clock, ~0.12 ten minutes back
+  }
+  function bucketNow(seconds){ return Math.floor(clockT / seconds); }
+
+  /* ---------------- objectives that fall ----------------
+     `match_info.objectives[]` carries `team_objective_id`, Valve's ECitadelTeamObjective kind, `team`, the OWNER
+     that lost the structure, and `destroyed_time_s`. The map asset publishes positions by name, and the only
+     number the two tables share is the lane: Lane<n> joins team<T>_tier1_<n> and team<T>_tier2_<n>, with T from
+     objectives[].team. This map has three lanes, so ids 2 and 6 have no slot, and 10..15 (titan shield
+     generators, barrack bosses) have no published position at all — those are listed with their enum kind and
+     left off the map rather than guessed onto it. `destroyed_time_s === 0` means damaged, never destroyed. */
+  var OBJ_SLOT = { 0:"core", 1:"tier1_1", 2:null, 3:"tier1_3", 4:"tier1_4", 5:"tier2_1", 6:null, 7:"tier2_3",
+    8:"tier2_4", 9:"titan", 10:null, 11:null, 12:null, 13:null, 14:null, 15:null };
+  var OBJ_KIND = { 0:"Patron", 1:"Guardian", 2:"Tier 1 \u00b7 Lane 2", 3:"Guardian", 4:"Guardian",
+    5:"Walker", 6:"Tier 2 \u00b7 Lane 2", 7:"Walker", 8:"Walker", 9:"Patron",
+    10:"Titan shield \u00b7 1", 11:"Titan shield \u00b7 2", 12:"Barrack boss \u00b7 Lane 1",
+    13:"Barrack boss \u00b7 Lane 2", 14:"Barrack boss \u00b7 Lane 3", 15:"Barrack boss \u00b7 Lane 4" };
+
+  function objLabel(e){
+    if (e.id === 0 || e.id === 9) return e.kind + " \u00b7 " + teamLabel(e.owner);
+    if (e.slot && (e.slot.indexOf("tier1_") === 0 || e.slot.indexOf("tier2_") === 0)){
+      var lane = laneName(e.slot.split("_").pop());
+      return e.kind + (lane ? " \u00b7 " + tc(lane) : "");
+    }
+    return e.kind;
+  }
+
+  function buildObjectives(info, positions){
+    OBJECTIVES = []; OBJ_OFFMAP = []; OBJ_BY_KEY = {};
+    STRUCT_KEYS = { 1: [], 2: [] };
+    var pos = positions || {};
+    // the denominator of "5 / 8" is a published number: every slot the asset places for that team
+    Object.keys(pos).forEach(function(name){
+      var m = /^team([01])_(.+)$/.exec(name);
+      if (!m || !pos[name] || pos[name].left_relative === undefined) return;
+      var team = m[1] === "0" ? 1 : 2;
+      if (STRUCT_KEYS[team].indexOf(name) < 0) STRUCT_KEYS[team].push(name);
+    });
+    (info.objectives || []).forEach(function(o){
+      var id = Number(o.team_objective_id);
+      var metaTeam = Number(o.team) === 0 ? 0 : 1;
+      var slot = OBJ_SLOT[id] || null;
+      var key = slot ? "team" + metaTeam + "_" + slot : "";
+      var e = { t: Number(o.destroyed_time_s) || 0, id: id, owner: metaTeam === 0 ? 1 : 2, key: key, slot: slot || "",
+        kind: OBJ_KIND[id] || ("Objective " + id),
+        firstDamage: Number(o.first_damage_time_s) || 0,
+        playerDamage: Number(o.player_damage) || 0,
+        creepDamage: Number(o.creep_damage) || 0,
+        spiritDamage: Number(o.player_spirit_damage) || 0 };
+      e.label = objLabel(e);
+      if (!key || !pos[key] || pos[key].left_relative === undefined){ OBJ_OFFMAP.push(e); return; }
+      if (!e.t) return;                                  // damaged, never destroyed
+      OBJECTIVES.push(e);
+      OBJ_BY_KEY[key] = e;
+    });
+    OBJECTIVES.sort(function(a, b){ return a.t - b.t; });
+    OBJ_OFFMAP.sort(function(a, b){ return a.t - b.t; });
+  }
+
+  /* ---------------- the damage matrix: which source did the killing ----------------
+     `damage_matrix` samples cumulative damage per (dealer, source, target) about every three minutes, so the
+     damage inside a window is arr[i] - arr[i-1] and the biggest source in that window is an INFERENCE about a
+     kill that happened somewhere inside it — the record has no per-kill ability at all. Both the icon and its
+     title say so. */
+  function buildDamageIndex(dm){
+    if (!dm || !dm.sample_time_s) return null;
+    var times = [], details = dm.source_details || {}, names = details.source_name || [], pairs = {};
+    for (var i = 0; i < dm.sample_time_s.length; i++) times.push(Number(dm.sample_time_s[i]) || 0);
+    (dm.damage_dealers || []).forEach(function(dealer){
+      var K = Number(dealer.dealer_player_slot);
+      (dealer.damage_sources || []).forEach(function(src){
+        var name = names[Number(src.source_details_index)] || "";
+        if (!name) return;
+        (src.damage_to_players || []).forEach(function(tp){
+          var k = K + ">" + Number(tp.target_player_slot);
+          if (!pairs[k]) pairs[k] = [];
+          pairs[k].push({ name: name, arr: tp.damage || [] });
+        });
+      });
+    });
+    return { times: times, pairs: pairs };
+  }
+
+  function killSource(d){
+    if (!DMG || !DMG.pairs) return null;
+    var list = DMG.pairs[d.killer + ">" + d.slot];
+    if (!list || !list.length) return null;
+    var times = DMG.times, n = times.length, i = 0, k;
+    for (k = 0; k < n; k++) if (times[k] <= d.t) i = k;
+    var best = null, sum = 0;
+    for (var j = 0; j < list.length; j++){
+      var s = list[j], arr = s.arr, L = arr ? arr.length : 0, v = 0;
+      // THE ARRAYS ARE RIGHT-ALIGNED. They are not all `times.length` long — in this match they run from 1 to 15
+      // entries — and no array in the record starts at 0, so the API trims the leading zeros: the last element is
+      // the last sample and the first element is sample (n - L). Reading arr[i] directly (the obvious formula) is
+      // only right when L === n, and it puts the whole first three minutes of the match into every early window.
+      var a2 = i - (n - L);
+      if (a2 >= 0) v = (Number(arr[a2]) || 0) - (a2 > 0 ? (Number(arr[a2 - 1]) || 0) : 0);
+      if (!(v > 0)) v = 0;
+      sum += v;
+      if (!best || v > best.v) best = { name: s.name, v: v };
+    }
+    if (!best || sum <= 0 || !(best.v > 0)) return null;
+    return { name: best.name, damage: best.v, share: best.v / sum, sampleT: times[i] };
+  }
+
+  /* ---------------- events with icons and player avatars ---------------- */
+
+  function initials(name){
+    var clean = String(name || "").replace(/[^a-zA-Z]/g, "");
+    return clean.slice(0, 2).toUpperCase();
+  }
+  function avatar(p){
+    /* A portrait OR the initials. Laying the initials under the portrait to survive a failed image request put white
+       letters in the transparent corners of every hero icon, which reads as two avatars stacked: the initials are the
+       fallback, not a second layer. A refused image says so in its own title instead. */
+    var inner = p.icon
+      ? '<img src="' + esc(p.icon) + '" alt="" title="' + esc(p.hero || p.name) + '">'
+      : initials(p.hero);
+    return '<span class="av' + (p.team === 2 ? " t2" : "") + '" title="' + esc(p.name) + '">' + inner + '</span>';
+  }
+
+  /* The coarse class of a damage source, used when the source is too generic to have an icon of its own
+     ("Bullet", "Melee", "Ability", the crowd-control graph nodes, the _crit weapon variants). */
+  function coarseIcon(name){
+    var n = String(name || "").toLowerCase();
+    if (n.indexOf("weapon") >= 0 || n.indexOf("bullet") >= 0) return ICONS.weapon;
+    if (n.indexOf("melee") >= 0) return ICONS.melee;
+    return ICONS.spirit;
+  }
+
+  function killIcon(e){
+    var s = e.src;
+    // The table is only worth a request while the feed is on screen and a row wants an icon. Until then this row shows
+    // the coarse glyph, and ensureItems repaints it when the table arrives.
+    if (!itemsAsked){
+      var pane = document.getElementById("pane-events");
+      if (!pane || pane.className.indexOf("on") >= 0) ensureItems();
+    }
+    if (s && s.share >= 0.4 && ITEM_ICON[s.name]){
+      var share = Math.round(s.share * 100);
+      var title = "~ " + (ITEM_NAME[s.name] || s.name) + " \u2014 " + share + "% of the damage " +
+        (e.who ? e.who.name : "the killer") + " dealt to " + (e.whom ? e.whom.name : "the victim") +
+        " in the 3-minute damage sample ending " + fmt(s.sampleT) + ", the last one before this death. " +
+        "Inferred from 3-minute damage samples; the exact killing ability needs the demo route.";
+      return '<span class="icw" title="' + esc(title) + '"><img src="' + esc(ITEM_ICON[s.name]) + '" alt=""></span>';
+    }
+    var glyphTitle = "~ " + (s ? s.name : "no damage source for this pair") +
+      " \u2014 coarse class only, so this glyph is a damage TYPE and not the ability. The killing ability is inferred " +
+      "from 3-minute damage samples; the exact one needs the demo route.";
+    return '<span class="icw coarse" title="' + esc(glyphTitle) + '">' + coarseIcon(s ? s.name : "") + '</span>';
+  }
+
+  var ICONS = {
+    kill: '<svg class="ic" viewBox="0 0 16 16"><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="#E2603F" stroke-width="1.6" stroke-linecap="round" fill="none"/><circle cx="8" cy="8" r="1.6" fill="#E2603F"/></svg>',
+    weapon: '<svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" fill="none" stroke="#E58A00" stroke-width="1.5"/><path d="M5 11L11 5" stroke="#E58A00" stroke-width="1.5"/></svg>',
+    melee: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 13L11 5" stroke="#E58A00" stroke-width="1.6" stroke-linecap="round" fill="none"/><path d="M2 14l1.8-4.2L8 12z" fill="#E58A00"/></svg>',
+    vitality: '<svg class="ic" viewBox="0 0 16 16"><path d="M8 3.5l4 4.5-4 4.5-4-4.5z" fill="none" stroke="#00F794" stroke-width="1.5"/></svg>',
+    spirit: '<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.4" fill="none" stroke="#CE90FF" stroke-width="1.5"/><circle cx="8" cy="8" r="1.3" fill="#CE90FF"/></svg>',
+    objective: '<svg class="ic" viewBox="0 0 16 16"><path d="M8 2l6 6-6 6-6-6z" fill="none" stroke="#FFED79" stroke-width="1.5"/></svg>'
+  };
+
+  /* ---------------- geometry ---------------- */
+  function at(p, t){
+    var n = p.path.length - 1, f = (t / DURATION) * n;
+    var i = Math.max(0, Math.min(n - 1, Math.floor(f))), frac = f - i;
+    var a = p.path[i], b = p.path[i + 1];
+    // A step marked as a teleport is never interpolated: the marker holds where it was and appears where it
+    // went, which is what the record says. Drawing across it is the "hero streaks through the enemy base"
+    // artefact, the most common 2D-replay bug there is.
+    if (p.jump && p.jump[i + 1]) return [a[0], a[1]];
+    return [a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac];
+  }
+  function svgEl(tag, attrs){
+    var n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (var k in attrs) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+
+  var gHeat = document.getElementById("gHeat"), gTrails = document.getElementById("gTrails"),
+      gDeaths = document.getElementById("gDeaths"), gStructures = document.getElementById("gStructures"),
+      markersHost = document.getElementById("markers");
+
+  /* Structures, ziplines and camps are drawn by drawStructures/drawZiplines/drawCamps in loadMatch, from
+     /v1/assets/map — the same JSON that publishes radius 10752. Nothing here is a literal position. */
+
+  /* ---------------- paints ---------------- */
+  var heatSig = "";
+  function paintHeat(){
+    var cells = new Array(HEAT_COLS * HEAT_COLS).fill(0);
+    for (var i = 0; i < deaths.length; i++){
+      var d = deaths[i];
+      if (d.t > clockT) continue;
+      var col = Math.max(0, Math.min(HEAT_COLS - 1, Math.floor(d.u * HEAT_COLS)));
+      var row = Math.max(0, Math.min(HEAT_COLS - 1, Math.floor(d.v * HEAT_COLS)));
+      cells[row * HEAT_COLS + col]++;
+    }
+    var sig = cells.join(",");
+    if (sig === heatSig) return;
+    heatSig = sig;
+    gHeat.innerHTML = "";
+    if (!heatOn) return;
+    var cw = 1000 / HEAT_COLS, max = 1;
+    for (var m = 0; m < cells.length; m++) if (cells[m] > max) max = cells[m];
+    for (var c = 0; c < cells.length; c++){
+      var n = cells[c];
+      if (!n) continue;
+      var band = n >= Math.max(3, Math.round(max * 0.66)) ? 4 : n >= Math.max(2, Math.round(max * 0.33)) ? 3 : n >= 2 ? 2 : 1;
+      gHeat.appendChild(svgEl("rect", { x:(c % HEAT_COLS)*cw, y:Math.floor(c/HEAT_COLS)*cw, width:cw, height:cw,
+        fill: band === 4 ? "rgba(226,96,63,.90)" : band === 3 ? "rgba(232,146,12,.78)" :
+              band === 2 ? "rgba(232,146,12,.48)" : "rgba(232,146,12,.24)" }));
+    }
+  }
+
+  function paintTrails(){
+    gTrails.innerHTML = "";
+    var defs = svgEl("defs", {});
+    gTrails.appendChild(defs);
+    players.forEach(function(p){
+      if (teamFilter && p.team !== teamFilter) return;
+      if (sel !== null && sel !== p.i) return;
+      if (!p.path.length) return;
+      // THE TRAIL IS THE SAMPLES, not a resampling of them. `match_paths` is 1 Hz, so walking the sample array
+      // between the tail and the clock is exactly the record; sampling every 20 s and joining the dots is what
+      // makes a trail look like it is jumping. `TRAIL_STEP` thins the walk and nothing else.
+      // It is CUT at a respawn, too: a death parks the sample at the box corner and the respawn puts the player
+      // back in the base, so one polyline over that is a chord through the whole map.
+      var n = p.path.length;
+      var i1 = sampleIndex(p, clockT);
+      var i0 = sampleIndex(p, Math.max(0, clockT - TRAIL_LEN));
+      var stride = Math.max(1, Math.round(TRAIL_STEP));
+      var runs = [], run = [], k;
+      for (k = i0; k <= i1; k += stride){
+        if (p.jump && p.jump[k] && run.length){
+          if (run.length > 1) runs.push(run);
+          run = [];
+        }
+        run.push(p.path[k]);
+      }
+      var head = at(p, clockT);
+      if (!run.length) run.push(head);
+      else {
+        var lastPt = run[run.length - 1];
+        if (Math.abs(lastPt[0] - head[0]) > 0.5 || Math.abs(lastPt[1] - head[1]) > 0.5) run.push(head);
+      }
+      if (run.length > 1) runs.push(run);
+      var rgb = p.team === 1 ? "232,146,12" : "77,127,224";
+      runs.forEach(function(pts, ri){
+        if (pts.length < 2) return;
+        var d = pts.map(function(q, i){ return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join(" ");
+        // fade along the trail: transparent at the tail, solid at the head, never a hard cut
+        var gid = "trailgrad" + p.i + "_" + ri;
+        var tail = pts[0], tip = pts[pts.length - 1];
+        var grad = svgEl("linearGradient", { id:gid, gradientUnits:"userSpaceOnUse",
+          x1:tail[0], y1:tail[1], x2:tip[0], y2:tip[1] });
+        grad.appendChild(svgEl("stop", { offset:"0%",   "stop-color":"rgba(" + rgb + ",0)" }));
+        grad.appendChild(svgEl("stop", { offset:"45%",  "stop-color":"rgba(" + rgb + ",0.22)" }));
+        grad.appendChild(svgEl("stop", { offset:"100%", "stop-color":"rgba(" + rgb + ",0.75)" }));
+        defs.appendChild(grad);
+        gTrails.appendChild(svgEl("path", { d:d, fill:"none", stroke:"url(#" + gid + ")",
+          "stroke-width":(sel === p.i ? TRAIL_W + 1.1 : TRAIL_W).toFixed(1),
+          "stroke-linecap":"round", "stroke-linejoin":"round", opacity: sel === p.i ? 1 : .9 }));
+      });
+    });
+  }
+
+  function paintDeaths(){
+    gDeaths.innerHTML = "";
+    for (var i = 0; i < deaths.length; i++){
+      var d = deaths[i];
+      if (d.t > clockT || clockT - d.t > DEATH_LINGER) continue;
+      var age = (clockT - d.t) / DEATH_LINGER;
+      // the ring is the first thing a reader asks about, so it answers on hover: who died, when, by whose hand
+      var ring = svgEl("circle", { cx:d.u*1000, cy:d.v*1000, r:7 + age*13, fill:"none",
+        stroke: d.team === 1 ? "rgba(232,146,12,"+(1-age)+")" : "rgba(77,127,224,"+(1-age)+")", "stroke-width":2 });
+      var dt = svgEl("title", {});
+      dt.textContent = (d.vName || "a hero") + " died at " + fmt(d.t) +
+        (d.kName ? " \u00b7 killed by " + d.kName : "") +
+        (d.ttk > 0 ? " \u00b7 " + Math.abs(d.ttk).toFixed(1) + "s from first hit to death" : "") +
+        " \u00b7 the ring fades over " + DEATH_LINGER + "s of match time";
+      ring.appendChild(dt);
+      gDeaths.appendChild(ring);
+      gDeaths.appendChild(svgEl("rect", { x:d.u*1000-4, y:d.v*1000-4, width:8, height:8,
+        transform:"rotate(45 "+(d.u*1000)+" "+(d.v*1000)+")", fill:"rgba(226,96,63,"+(1-age*.7)+")" }));
+    }
+  }
+
+  function buildMarkers(){
+    markersHost.innerHTML = "";
+    players.forEach(function(p){
+      var el = document.createElement("div");
+      el.className = "mark" + (p.team === 2 ? " t2" : "");
+      // the art is the hero's own minimap icon (p.icon); the alt text is the initials, so a refused image still
+      // leaves two letters rather than a broken-image glyph
+      var face = p.icon
+        ? '<img class="face" src="' + esc(p.icon) + '" alt="' + esc(initials(p.hero)) + '" title="' + esc(whoTitle(p)) + '">'
+        : '<div class="dot" title="' + esc(whoTitle(p)) + '"></div>';
+      el.innerHTML = '<div class="ring"></div><div class="nose"></div>' + face + '<div class="hp">100</div>';
+      el.addEventListener("click", function(ev){ ev.stopPropagation(); focusToggle(p.i); });
+      markersHost.appendChild(el);
+      p.el = el;
+    });
+  }
+
+  function paintMarkers(){
+    players.forEach(function(p){
+      var el = p.el; if (!el) return;
+      // A sample with health 0 is a corpse: the payload parks it at its box corner, so the marker goes away
+      // rather than sitting on the map's edge. No player is drawn from a position the feed invented.
+      var idx = sampleIndex(p, clockT), health = p.hp.length ? (p.hp[idx] || 0) : 100;
+      if (health <= 0){ el.style.display = "none"; return; }
+      el.style.display = "";
+      var dim = (teamFilter && p.team !== teamFilter) || (sel !== null && sel !== p.i);
+      el.classList.toggle("off", !!dim);
+      el.classList.toggle("sel", sel === p.i);
+      var q = at(p, clockT), q2 = at(p, Math.min(DURATION, clockT + 15));
+      // With the map turned, a point mirrors (left = 100 - left, top = 100 - top) and its direction turns 180deg. The
+      // element is never rotated, so the portrait and the HP badge stay upright — that is the whole reason the
+      // overlays mirror instead of turning with the SVG.
+      el.style.left = (FLIP ? 100 - q[0] / 10 : q[0] / 10) + "%";
+      el.style.top = (FLIP ? 100 - q[1] / 10 : q[1] / 10) + "%";
+      var ang = Math.atan2(q2[1] - q[1], q2[0] - q[0]) * 180 / Math.PI + 90 + (FLIP ? 180 : 0);
+      var nose = el.querySelector(".nose"); if (nose) nose.style.transform = "rotate(" + ang + "deg)";
+      var hp = el.querySelector(".hp");
+      if (hp) hp.textContent = Math.round(health) + "%";
+    });
+  }
+
+  /* The keyframe a clock second falls on, for the health array (1 Hz samples, no timestamps in the payload). */
+  function sampleIndex(p, t){
+    var n = p.hp.length; if (!n) return 0;
+    return Math.max(0, Math.min(n - 1, Math.round((t / (DURATION || n)) * (n - 1))));
+  }
+
+  /* ---------------- side panels ---------------- */
+  /* ---------------- event pings: a click says where ----------------
+     Positions are the record's own — death_pos and killer_pos are full precision in death_details, and an objective
+     slot comes from /v1/assets/map — never an interpolated marker position, and never a guess. An event with no
+     published position (an objective id the asset has no slot for) pings nothing at all; its title already says why.
+     The only fallback is killer_pos missing, which uses the killer's own 1 Hz sample at that second. */
+  var pingHost = document.getElementById("pings");
+
+  function teamPingColour(team){ return team === 2 ? "var(--sapphire)" : "var(--amber)"; }
+  function softMotion(){
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function dropPing(el){ if (el && el.parentNode) el.parentNode.removeChild(el); }
+  function sweepPings(){
+    if (!pingHost) return;
+    var now = Date.now(), kids = pingHost.children, i;
+    for (i = kids.length - 1; i >= 0; i--){
+      if (now - (Number(kids[i].getAttribute("data-born")) || 0) > 4000) dropPing(kids[i]);
+    }
+  }
+
+  /* u, v are plot fractions (0..1), the same space the markers use. `linkTo` draws the 1px thread to a second
+     position — the kill pair — inside this element, so it fades and is removed with it. */
+  function pingAt(u, v, colour, linkTo){
+    if (!pingHost || u === null || u === undefined || v === null || v === undefined) return null;
+    if (!isFinite(u) || !isFinite(v)) return null;
+    var soft = softMotion();
+    var el = document.createElement("div");
+    el.className = "ping" + (soft ? " soft" : "");
+    el.style.left = (FLIP ? 100 - u * 100 : u * 100).toFixed(3) + "%";
+    el.style.top = (FLIP ? 100 - v * 100 : v * 100).toFixed(3) + "%";
+    el.style.color = colour;
+    el.setAttribute("data-born", String(Date.now()));
+    el.innerHTML = '<i></i><i></i><i></i><b></b>';
+    if (linkTo && !soft){
+      // the thread is sized in px because a percentage width would be a percentage of the 24px box, not the plot
+      var box = document.getElementById("plot").getBoundingClientRect();
+      var dx = (linkTo[0] - u) * box.width, dy = (linkTo[1] - v) * box.height;
+      var lnk = document.createElement("div");
+      lnk.className = "lnk";
+      lnk.style.width = Math.sqrt(dx * dx + dy * dy).toFixed(1) + "px";
+      lnk.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI + (FLIP ? 180 : 0)).toFixed(2) + "deg)";
+      el.appendChild(lnk);
+    }
+    pingHost.appendChild(el);
+    // the last thing to finish is the third ring, or the soft dot; that is what removes the element
+    var last = soft ? el.querySelector("b") : el.children[2];
+    if (last) last.addEventListener("animationend", function(){ dropPing(el); });
+    sweepPings();
+    return el;
+  }
+
+  function objPos(o){
+    var p = (o && o.key && ASSET && ASSET.objective_positions) ? ASSET.objective_positions[o.key] : null;
+    if (!p || p.left_relative === undefined || p.top_relative === undefined) return null;
+    return [p.left_relative, p.top_relative];
+  }
+
+  function killerPing(e){
+    if (e.ku !== null && e.ku !== undefined && e.kv !== null && e.kv !== undefined) return [e.ku, e.kv];
+    var k = e.who;
+    if (!k || !k.path || k.path.length < 2) return null;
+    var q = at(k, e.t);
+    return [q[0] / 1000, q[1] / 1000];
+  }
+
+  function pingEvent(e){
+    if (!e) return;
+    if (e.kind === "kill"){
+      var k = killerPing(e);
+      var v = [e.u, e.v];
+      if (k) pingAt(k[0], k[1], teamPingColour(e.who ? e.who.team : 0), [v[0], v[1]]);
+      pingAt(v[0], v[1], "var(--bad)");
+    } else if (e.kind === "objective"){
+      var q = objPos(e.obj);
+      if (q) pingAt(q[0], q[1], "var(--gold)");
+    }
+  }
+
+  /* The row's own title: what happened, when, and — for a kill — the damage source the icon came from, so the
+     inference travels with the row and not only with the 15px glyph. */
+  function rowTitle(e){
+    var head = fmt(e.t) + " \u00b7 ";
+    if (e.kind === "objective") return head + e.obj.label + " fell (" + teamLabel(e.obj.owner) + " lost it).";
+    var out = head + whoTitle(e.who) + " killed " + whoTitle(e.whom);
+    if (e.ttk > 0) out += " \u00b7 " + e.ttk.toFixed(1) + "s from first hit to death";
+    if (e.src) out += " \u00b7 biggest damage source in the 3-minute sample before it: " + e.src.name +
+      " (" + Math.round(e.src.share * 100) + "% of the damage that killer dealt that victim). Inferred, not a killing blow.";
+    else out += " \u00b7 no damage-matrix row for this pair, so the source is unknown rather than guessed.";
+    return out + " Click to seek.";
+  }
+
+  function paintEvents(){
+    var host = document.getElementById("pane-events");
+    var shown = EVENTS.filter(function(e){ return e.t <= clockT; }).slice(-40).reverse();
+    if (!shown.length){ host.innerHTML = '<div class="ev"><span class="t">&mdash;</span><span class="tx">nothing yet</span></div>'; return; }
+    host.innerHTML = shown.map(function(e){
+      /* LOGO + NAME, then the kill's own icon, then logo + name: the two portraits alone said nothing about who was
+         who, and the sentence under them repeated both names a third time. The whole sentence is still in the title. */
+      var icon = e.kind === "kill" ? killIcon(e) : (ICONS[e.kind] || ICONS.objective);
+      var left = e.who ? '<span class="pl">' + avatar(e.who) + '<b>' + esc(e.who.name) + "</b></span>" : "";
+      var right = e.whom ? '<span class="pl">' + avatar(e.whom) + '<b>' + esc(e.whom.name) + "</b></span>"
+        : (e.obj ? '<b class="ob">' + esc(e.obj.label) + "</b>" : "");
+      // time_to_kill_s is exact in death_details, so it is shown as a muted suffix rather than folded into the text
+      var ttk = (e.ttk && e.ttk > 0) ? '<span class="ttk">\u00b7 ' + e.ttk.toFixed(1) + 's</span>' : "";
+      var foc = sel !== null && ((e.who && e.who.i === sel) || (e.whom && e.whom.i === sel));
+      return '<div class="ev ' + (e.team === 1 ? "amber" : "sapphire") + (foc ? " foc" : (sel !== null ? " off" : "")) +
+        '" data-t="' + e.t +
+        '" data-i="' + shown.indexOf(e) + '" title="' + esc(rowTitle(e)) + '">' +
+        '<span class="t">' + fmt(e.t) + '</span>' + left + icon + right + ttk + '</div>';
+    }).join("");
+    // a row is a seek: the clock lands on the event and the play stops, so the frame means what was clicked
+    Array.prototype.forEach.call(host.querySelectorAll(".ev[data-t]"), function(row){
+      var ev = shown[Number(row.getAttribute("data-i"))];
+      row.addEventListener("click", function(){
+        seekTo(Number(row.getAttribute("data-t")) || 0);
+        pingEvent(ev);
+        row.classList.remove("ack");
+        void row.offsetWidth;              // restart the wipe on a repeated click instead of ignoring it
+        row.classList.add("ack");
+      });
+      row.addEventListener("animationend", function(){ row.classList.remove("ack"); });
+      // the other half of the tie: hovering a feed row lights the mark for the same moment on the band
+      row.addEventListener("mouseenter", function(){ hotAt(Number(row.getAttribute("data-t")) || 0); });
+      row.addEventListener("mouseleave", clearHot);
+    });
+  }
+
+  function paintStats(){
+    var host = document.getElementById("pane-stats");
+    host.innerHTML = players.map(function(p){
+      var off = teamFilter && p.team !== teamFilter;
+      return '<div class="pl' + (p.team === 2 ? " t2" : "") + (off ? " off" : "") +
+        (sel !== null && p.i === sel ? " foc" : (sel !== null ? " dim" : "")) + '" data-i="' + p.i +
+        '" title="' + esc(whoTitle(p)) + '">' +
+        '<span class="sw"></span><span class="nm">' + p.name + '</span><span class="kd">' + p.k + '/' + p.d + '</span></div>';
+    }).join("");
+    Array.prototype.forEach.call(host.querySelectorAll(".pl"), function(row){
+      row.addEventListener("click", function(){ var i = Number(row.dataset.i); sel = (sel === i) ? null : i; paintAll(); });
+    });
+  }
+
+  function paintNet(){
+    var host = document.getElementById("pane-net");
+    var rows = players.map(function(p){ return { p: p, w: worthAt(p, clockT) }; });
+    var known = rows.filter(function(r){ return r.w !== null && r.w !== undefined; });
+    var missing = rows.filter(function(r){ return r.w === null || r.w === undefined; });
+    known.sort(function(a, b){ return b.w - a.w; });
+    var max = known.length ? known[0].w : 1;
+    if (!(max > 0)) max = 1;
+    var out = known.map(function(r){
+      var off = teamFilter && r.p.team !== teamFilter;
+      return '<div class="nw' + (r.p.team === 2 ? " t2" : "") + '" style="opacity:' + (off ? .3 : 1) + '">' +
+        '<span class="nm">' + r.p.name + '</span><span class="bar"><i style="width:' +
+        Math.max(1, Math.round(r.w / max * 100)) + '%"></i></span>' +
+        '<span class="v">' + thousands(r.w) + '</span></div>';
+    }).join("");
+    out += missing.map(function(r){
+      return '<div class="nw' + (r.p.team === 2 ? " t2" : "") + '" style="opacity:.45">' +
+        '<span class="nm">' + r.p.name + '</span><span class="bar"><i style="width:0%"></i></span>' +
+        '<span class="v">&mdash;</span></div>';
+    }).join("");
+    if (missing.length){
+      out += '<div class="psub">' + missing.length + (missing.length === 1 ? " player has" : " players have") +
+        ' no <code>stats</code> rows in this match, so ' + (missing.length === 1 ? "it is" : "they are") +
+        ' an em dash and out of every total rather than a guess.</div>';
+    }
+    out += '<div class="psub">Souls are <code>stats[].net_worth</code>, the only per-time economy the metadata carries: ~3-minute samples, interpolated between and held at the last one. Nothing here is extrapolated.</div>';
+    host.innerHTML = out;
+  }
+
+  /* ---------------- panes fed by the assets, and panes that have no source yet ----------------
+     Deadlock has THREE lanes: /v1/assets/map publishes exactly three lane slots per side
+     (tier1_1, tier1_3, tier1_4 and the same for tier2), and a current match's `assigned_lane` takes exactly
+     three values. They are named here by their own published position — LEFT / MID / RIGHT from the
+     team-0 tier-1 coordinates — because the two tables number lanes differently (1,3,4 for objectives,
+     1,4,6 for players) and no published table maps one to the other. No lane is invented, and none is named
+     by an internal id. */
+  var LANES = [];
+
+  function buildLanes(positions){
+    var rows = [];
+    Object.keys(positions || {}).forEach(function(name){
+      if (!/^team0_tier1_/.test(name)) return;
+      var at2 = positions[name];
+      if (at2 && at2.left_relative !== undefined) rows.push({ id: name.replace("team0_tier1_", ""), u: at2.left_relative });
+    });
+    rows.sort(function(a, b){ return a.u - b.u; });
+    // The three lanes are named streets, and their order left-to-right is York / Broadway / Greenwich — which
+    // is also how a player's `assigned_lane` reads (1 left, 4 centre, 6 right). The objective slots number
+    // their lanes 1/3/4 and the players number theirs 1/4/6, so the geometry is what orders them here.
+    var order = ["YORK", "BROADWAY", "GREENWICH"];
+    LANES = rows.map(function(r, i){ return { id: r.id, name: order[i] || ("LANE " + (i + 1)) }; });
+    return LANES;
+  }
+
+  function objDamageTitle(o){
+    return "player " + thousands(o.playerDamage) + " / creep " + thousands(o.creepDamage) +
+      " / spirit " + thousands(o.spiritDamage) + " damage \u00b7 first damage " + fmt(o.firstDamage);
+  }
+
+  function paintObjectives(){
+    var host = document.getElementById("pane-objectives");
+    var slots = (ASSET && ASSET.objective_positions) || {};
+    var names = Object.keys(slots).sort();
+    var out = '<div class="phead"><span>Objectives</span><span class="v">' + names.length + ' slots</span></div>';
+    if (!names.length) out += '<div class="prow"><span class="nm">the map asset did not load</span></div>';
+    names.forEach(function(name){
+      var team = name.indexOf("team0_") === 0 ? 1 : name.indexOf("team1_") === 0 ? 2 : 0;
+      // the pane lists the asset's own slots, so it says core and titan; the EVENT says Patron, which is what the
+      // game calls that structure and what the brief's wording uses
+      var tier = name.indexOf("_core") > 0 ? "core" : name.indexOf("_titan") > 0 ? "titan"
+        : name.indexOf("_tier1_") > 0 ? "guardian" : "walker";
+      var laneId = name.split("_").pop(), lane = "";
+      if (tier === "guardian" || tier === "walker"){
+        var ln = laneName(laneId);
+        if (ln) lane = " &middot; " + tc(ln);
+      }
+      var o = OBJ_BY_KEY[name];
+      var down = !!(o && o.t <= clockT);
+      var title = tier + " \u00b7 " + (team ? teamLabel(team) : "neutral") + " \u00b7 " + name + " \u00b7 " +
+        (o ? objDamageTitle(o) + " \u00b7 " + (o.t ? "fell " + fmt(o.t) : "standing") : "standing \u2014 nothing destroyed it");
+      out += '<div class="obj' + (team === 1 ? " t1" : team === 2 ? " t2" : " tn") + (down ? " down" : "") +
+        '" title="' + esc(title) + '">' +
+        '<span class="d"></span>' +
+        '<span class="nm">' + tier + (team ? " &middot; " + teamLabel(team) : "") + lane + '</span>' +
+        '<span class="t">' + (down ? "fell " + fmt(o.t) : "standing") + '</span></div>';
+    });
+    if (OBJ_OFFMAP.length){
+      out += '<div class="phead"><span>No map position</span><span class="v">' + OBJ_OFFMAP.length + '</span></div>';
+      OBJ_OFFMAP.forEach(function(o){
+        var down = !!o.t && o.t <= clockT;
+        var title = o.kind + " \u00b7 " + teamLabel(o.owner) + " \u00b7 " + objDamageTitle(o) +
+          " \u00b7 /v1/assets/map publishes no position for team_objective_id " + o.id + ", so this one has no marker";
+        out += '<div class="obj ' + (o.owner === 1 ? "t1" : "t2") + (down ? " down" : "") + '" title="' + esc(title) + '">' +
+          '<span class="d"></span><span class="nm">' + o.kind.toLowerCase() + ' &middot; ' + teamLabel(o.owner) + '</span>' +
+          '<span class="t">' + (o.t ? "fell " + fmt(o.t) : "standing") + '</span></div>';
+      });
+    }
+    out += '<div class="psub">Positions are the map asset\u2019s own, the same JSON that publishes radius 10752. Which slot fell, and when, is <code>match_info.objectives[]</code>: <code>team_objective_id</code> is Valve\u2019s ECitadelTeamObjective kind, filtered by <code>team</code>, the owner that lost it. The only number those two tables share is the lane, so Lane&lt;n&gt; joins <code>team&lt;T&gt;_tier1_&lt;n&gt;</code> and <code>_tier2_&lt;n&gt;</code>. Ids 2 and 6 are the lane-2 slots this three-lane map does not publish, and ids 10\u201315 (titan shield generators, barrack bosses) have no published position at all \u2014 they are listed above with their enum kind and no marker, rather than guessed onto the map. A row\u2019s title carries its player / creep / spirit damage split.</div>';
+    host.innerHTML = out;
+  }
+
+  /* Per side, the observation in the bucket the clock is in and the largest one anywhere in the match. Summing the
+     buckets would count the same troopers ninety times over, which is the one thing this pane has always refused to
+     do. ---------- */
+  function demoBucketStat(family, team, seconds){
+    var rows = (DEMO.rows && DEMO.rows[family]) || [], nowB = bucketNow(seconds), now = null, peak = 0, seen = 0;
+    rows.forEach(function(r){
+      if (team !== null && r.team !== team) return;
+      seen++;
+      if (typeof r.n === "number" && r.n > peak) peak = r.n;
+      if (r.b === nowB && typeof r.n === "number") now = r.n;
+    });
+    return { now: now, peak: peak, seen: seen };
+  }
+  /* Per lane, per side, for one bucket, straight from the cells: the same assignment the map uses, so the pane and the
+     dots cannot disagree. */
+  function laneBucketCounts(seconds){
+    var rows = (DEMO.rows && DEMO.rows.creepCells) || [], lanes = laneSegments(), nowB = bucketNow(seconds), out = {};
+    lanes.forEach(function(l){ out[l.id] = { name: l.name, a: 0, b: 0 }; });
+    rows.forEach(function(r){
+      if (r.b !== nowB || !(r.n > 0)) return;
+      var px = isFinite(r.cx) ? r.cx * DEMO_CELL_COARSE : r.x;
+      var py = isFinite(r.cy) ? r.cy * DEMO_CELL_COARSE : r.y;
+      if (!isFinite(px) || !isFinite(py)) return;
+      var lane = nearestLane(lanes, uOf(px), vOf(py));
+      if (!lane || !out[lane.id]) return;
+      if (r.team === 1) out[lane.id].b += r.n; else out[lane.id].a += r.n;
+    });
+    return out;
+  }
+
+  /* Per camp: the latest observation at or before the clock, and the largest one anywhere in the match. Sorted by the
+     current one, so the pane's five rows are the five that matter at this second. A dm2 artifact has one camp id (0) and
+     this returns exactly the single aggregate it used to show. */
+  function demoCampPeaks(seconds){
+    var rows = (DEMO.rows && DEMO.rows.neutrals) || [], nowB = bucketNow(seconds), by = {}, out = [];
+    rows.forEach(function(r){
+      var k = String(r.camp);
+      var c = by[k] || (by[k] = { camp: k, now: null, at: -1, peak: 0 });
+      if (r.n > c.peak) c.peak = r.n;
+      if (r.b <= nowB && r.b > c.at){ c.at = r.b; c.now = r.n; }
+    });
+    for (var key in by) if (Object.prototype.hasOwnProperty.call(by, key)) {
+      if (by[key].at >= 0) out.push(by[key]);
+    }
+    out.sort(function(a, b){ return (b.now || 0) - (a.now || 0); });
+    return out;
+  }
+
+  function demoStatRow(label, team, stat, cls){
+    var swatch = team === 2 ? " t2" : "";
+    return '<div class="pl' + swatch + (cls ? " " + cls : "") + '" style="cursor:default">' +
+      '<span class="sw"></span><span class="nm">' + label + '</span>' +
+      '<span class="kd">now ' + (stat.now === null ? "\u2014" : thousands(stat.now)) +
+      ' \u00b7 peak ' + (stat.peak ? thousands(stat.peak) : "\u2014") + '</span></div>';
+  }
+  function paintCreepsDemo(host){
+    var cells = (DEMO.rows && DEMO.rows.creepCells) || [];
+    var haveCells = false;
+    for (var ci = 0; ci < cells.length; ci++) if (isFinite(cells[ci].cx) && isFinite(cells[ci].cy)) { haveCells = true; break; }
+    var out;
+    if (haveCells){
+      // the cells give a front per lane, so the pane stops pretending the two sides are uniform
+      var lanes = laneSegments(), counts = laneBucketCounts(30), nowB = bucketNow(30), total = { a: 0, b: 0 };
+      out = '<div class="phead"><span>Troopers by lane</span><span class="v">' + fmt(nowB * 30) + '</span></div>';
+      if (!lanes.length){
+        out += '<div class="prow"><span class="nm">lane geometry did not load</span></div>';
+      }
+      lanes.forEach(function(l){
+        var c = counts[l.id] || { a: 0, b: 0 };
+        total.a += c.a; total.b += c.b;
+        out += '<div class="prow"><span class="nm">' + tc(l.name) + '</span><span class="v">' +
+          '<span style="color:var(--t1)">' + thousands(c.a) + '</span> / ' +
+          '<span style="color:var(--t2)">' + thousands(c.b) + '</span></span></div>';
+      });
+      var all = demoBucketStat("creeps", null, 30);
+      out += '<div class="prow"><span class="nm">All lanes, both sides</span><span class="v">' +
+        thousands(total.a + total.b) + ' &middot; peak ' + (all.peak ? thousands(all.peak) : "\u2014") + '</span></div>';
+    } else {
+      out = '<div class="phead"><span>Troopers</span><span class="v">per 30 s bucket</span></div>';
+      [1, 2].forEach(function(team){
+        out += demoStatRow(teamLabel(team), team, demoBucketStat("creeps", team === 1 ? 0 : 1, 30));
+      });
+    }
+    out += '<div class="phead"><span>Lane bosses</span><span class="v">per 30 s bucket</span></div>';
+    [1, 2].forEach(function(team){
+      out += demoStatRow(teamLabel(team), team, demoBucketStat("creepsBoss", team === 1 ? 0 : 1, 30));
+    });
+    // A dm3 artifact has one camp id per derived position square — sixty of them here — so the pane shows the busiest
+    // handful and a total rather than sixty rows nobody can scan.
+    var camps = demoCampPeaks(60), neut = demoBucketStat("neutrals", null, 60);
+    out += '<div class="phead"><span>Neutral camps</span><span class="v">' +
+      (camps.length > 1 ? camps.length + ' camps, per 60 s' : 'per 60 s bucket') + '</span></div>';
+    camps.slice(0, 5).forEach(function(c){
+      out += '<div class="pl" style="cursor:default"><span class="sw" style="background:var(--ink27)"></span>' +
+        '<span class="nm">' + (camps.length > 1 ? 'camp ' + c.camp : 'all camps') + '</span>' +
+        '<span class="kd">now ' + (c.now === null ? "\u2014" : thousands(c.now)) +
+        ' \u00b7 peak ' + (c.peak ? thousands(c.peak) : "\u2014") + '</span></div>';
+    });
+    if (camps.length > 5){
+      out += '<div class="prow"><span class="nm">' + (camps.length - 5) + ' quieter camps</span><span class="v">' +
+        '&hellip;</span></div>';
+    }
+    out += '<div class="prow"><span class="nm">All camps, both sides</span><span class="v">now ' +
+      (neut.now === null ? "\u2014" : thousands(neut.now)) + ' &middot; peak ' +
+      (neut.peak ? thousands(neut.peak) : "\u2014") + '</span></div>';
+    var neutralRows = (DEMO.rows && DEMO.rows.neutrals) || [];
+    var camps = {}, campIds = 0;
+    neutralRows.forEach(function(r){ if (!(String(r.camp) in camps)){ camps[String(r.camp)] = 1; campIds++; } });
+    out += '<div class="psub">Observations per bucket, not a body count: the artifact carries counts and centroids, ' +
+      'so summing the buckets would count the same troopers ninety times. ' +
+      (haveCells ? 'A lane is assigned per 2048-unit cell by the nearest lane segment of the map asset, weighted by ' +
+        'that cell\u2019s count, and the map draws one front per side per lane. '
+        : 'This artifact has one centroid per side rather than per cell, so no lane is claimed here. ') +
+      (campIds > 1 ? campIds + ' camps appear in this file, each a derived position id, and the map draws one point each.'
+        : '<code>camp</code> is 0 on every row of this file, so the one neutral point is the aggregate of all camps, ' +
+          'not any single camp.') + '</div>';
+    host.innerHTML = out;
+  }
+
+  function paintCreeps(){
+    var host = document.getElementById("pane-creeps");
+    if (DEMO.ok && DEMO.rows && DEMO.rows.creeps && DEMO.rows.creeps.length){ paintCreepsDemo(host); return; }
+    var out = '<div class="phead"><span>Troopers</span><span class="v">' + (LANES.length || 3) + ' lanes</span></div>';
+    if (LANES.length){
+      LANES.forEach(function(l){
+        out += '<div class="lane"><span class="ln">' + l.name + '</span>' +
+          '<span class="two"><i class="a" style="width:0%"></i><i class="b" style="width:0%"></i></span>' +
+          '<span class="n">&mdash;</span></div>';
+      });
+    } else {
+      out += '<div class="prow"><span class="nm">lane positions did not load</span></div>';
+    }
+    out += '<div class="prow"><span class="nm">Total on the map</span><span class="v">&mdash;</span></div>';
+    out += '<div class="psub">No trooper source is wired in this build. Troopers, camps and damage live behind the demo route, not in metadata — and the counts that route returns are observations per bucket, not bodies, so they are drawn as density when they arrive and never as a body count.</div>';
+    host.innerHTML = out;
+  }
+
+  function paintDamage(){
+    var host = document.getElementById("pane-damage");
+    host.innerHTML = '<div class="phead"><span>Damage by type</span><span class="v">no source</span></div>' +
+      '<div class="psub">Metadata carries no bullet / spirit / melee split. That comes from <code>DamageEvent</code> by <code>citadel_type</code> on the demo route, which is not wired in this build.</div>';
+  }
+
+  function paintKills(){
+    var host = document.getElementById("pane-kills");
+    var buckets = 9, out = "";
+    var per = (COLUMNS - 1) / (buckets - 1);
+    var max = 1;
+    var vals = [];
+    for (var b = 0; b < buckets; b++){
+      var c = Math.min(COLUMNS - 1, Math.round(b * per));
+      var v1 = SERIES.k1[c], v2 = SERIES.k2[c];
+      if (v1 > max) max = v1;
+      if (v2 > max) max = v2;
+      vals.push([c, v1, v2]);
+    }
+    out += '<div class="phead"><span>Kills per team</span><span class="v">5 min buckets</span></div>';
+    out += '<div class="kb">' + vals.map(function(v){
+      return '<span class="col">' +
+        '<i style="height:' + (v[2] / max * 46) + 'px" class="t2"></i>' +
+        '<i style="height:' + (v[1] / max * 46) + 'px"></i></span>';
+    }).join("") + '</div>';
+    out += '<div class="kb cap"><span>' + fmt(vals[0][0] ? COL_T[vals[0][0]] : 0) + '</span><span>' + fmt(DURATION) + '</span></div>';
+    out += '<div class="phead"><span>Recent kills</span><span class="v">HeroKilledEvent</span></div>';
+    var kills = EVENTS.filter(function(e){ return e.kind === "kill" && e.t <= clockT; }).slice(-5).reverse();
+    if (!kills.length) out += '<div class="prow"><span class="nm">nothing yet</span></div>';
+    kills.forEach(function(e){
+      out += '<div class="prow"><span class="av pair">' + avatar(e.who) + avatar(e.whom) + '</span>' +
+        '<span class="nm">' + e.who.name + ' &rarr; ' + e.whom.name + '</span>' +
+        '<span class="v">' + fmt(e.t) + '</span></div>';
+    });
+    out += '<div class="psub">The <code>kills</code> family groups <code>HeroKilledEvent</code> by <code>victim_team_number</code> every 15 s; it carries no coordinates, so it feeds this panel and not the map.</div>';
+    host.innerHTML = out;
+  }
+
+
+  /* ---------------- the bottom band: mirrored souls, one column at a time ----------------
+     One band replaces the three readout rows. The centre line is even; team 1 (amber) fills upward and team 2
+     (sapphire) fills downward, so the shaded side IS the team in front and the 2px curve is the soul lead itself.
+     Every column is a team worth sum computed with worthAt — the same helper the Net pane reads — so there is no
+     second, quieter source of numbers down here.
+
+     The marks on the centre line are the record's own times: one triangle per kill (up for team 1, down for team
+     2), a gold diamond for each objective that fell, drawn toward the side of the team that LOST it, and a hollow
+     gold circle for the mid boss, which belongs to neither team. */
+  var LEAD_MAX = 1, LEAD_P90 = 0;
+  /* THE SCALE FITS THE DATA, NOT A SYMMETRIC GUESS.
+     It used to be one symmetric range, +/- the 90th percentile of |lead|, so a match that one team led from minute
+     two spent the whole lower half of the plot on a range that never happened — the curve was squeezed into 46 of
+     92 px and the empty half read as a bug. Each side is now scaled on ITS OWN 90th percentile, the zero line sits
+     where the two ranges meet, and a side that never led gets no height at all: the other side gets the plot.
+     Both numbers are printed on the plot (LEAD_UP / LEAD_DN), because two scales on one picture must say so. */
+  var BAND = { up: 0, dn: 0, zeroY: 0.5, mode: "team" };
+  // the series the current build of the band is drawn from: {mode, vals, p, q, up, dn, lab}. Kept because the
+  // marks and the title are built after the curve and must read the same numbers the curve was drawn from.
+  var BANDSER = null;
+  function bandZeroFrac(){
+    /* ALWAYS THE MIDDLE. Each patron owns one half of the band - amber above, sapphire below - and that symmetry is
+       how the plot is read at a glance, so the line does not move when one side happens to never lead. A side with
+       nothing in it stays a full-size half with its own scale starting at zero; the axis label prints both scales. */
+    return 0.5;
+  }
+  /* 0..100 of the box height, with the box's own zero line: a square root keeps the sign and the ordering and only
+     compresses the top, which is what makes a 200-soul lead visible next to a 30 000-soul one. */
+  function bandY(v){
+    var frac = BAND.zeroY;
+    if (v >= 0){
+      var f = BAND.up > 0 ? Math.min(1, v / BAND.up) : 0;
+      return (frac - Math.sqrt(f) * frac * 0.94) * 100;
+    }
+    var g = BAND.dn > 0 ? Math.min(1, -v / BAND.dn) : 0;
+    return (frac + Math.sqrt(g) * (1 - frac) * 0.94) * 100;
+  }
+
+  /* The chart is drawn in the box's own PIXELS. It used to be a 1000x100 space stretched to fit, which scaled every
+     mark on it by different factors — a kill's 3.4-unit triangle came out 1.2x across and 0.9x down at a 1600px
+     window, so the band read as a wobbly diagram instead of a drawn one. buildBandFrame() rewrites the viewBox to
+     the measured box on every build, so one unit is one pixel at any size and every mark keeps its proportions. */
+  function graphPx(){
+    var g = document.getElementById("graph");
+    var w = g ? g.clientWidth : 1000, h = g ? g.clientHeight : 92;
+    return { w: Math.max(40, Math.round(w)), h: Math.max(20, Math.round(h)) };
+  }
+  function buildBandFrame(){
+    var box = graphPx(), svg = document.querySelector("#graph svg");
+    BAND.zeroY = bandZeroFrac();
+    var mid = BAND.zeroY * box.h;
+    if (svg) svg.setAttribute("viewBox", "0 0 " + box.w + " " + box.h);
+    var line = document.getElementById("bandMid");
+    if (line){
+      line.setAttribute("x1", "0"); line.setAttribute("y1", mid.toFixed(1));
+      line.setAttribute("x2", box.w); line.setAttribute("y2", mid.toFixed(1));
+    }
+    var cu = document.querySelector("#clipUp rect"), cd = document.querySelector("#clipDn rect");
+    if (cu){
+      cu.setAttribute("x", "0"); cu.setAttribute("y", "0");
+      cu.setAttribute("width", box.w); cu.setAttribute("height", Math.max(0, mid).toFixed(1));
+    }
+    if (cd){
+      cd.setAttribute("x", "0"); cd.setAttribute("y", mid.toFixed(1));
+      cd.setAttribute("width", box.w); cd.setAttribute("height", Math.max(0, box.h - mid).toFixed(1));
+    }
+    return box;
+  }
+
+  /* The scale is the 90th percentile of |lead|, not the maximum. One late rout otherwise owns it: on match 153386736
+     the maximum is 34 288, so an early 300-soul lead would map to sqrt(0.01)*42 = 4px and the whole first half of the
+     match would read as a flat line. At the 90th percentile the middle of the match fills the band, and only the two
+     biggest swings clamp to the edge. A match with no lead at all falls back to 1, and the title says so. */
+  function leadPercentile(){
+    if (!SERIES.lead.length) return 0;
+    var vals = SERIES.lead.map(function(v){ return Math.abs(v); }).sort(function(a, b){ return a - b; });
+    return vals[Math.ceil(vals.length * 0.9) - 1] || 0;
+  }
+  /* ONE SIGNED NUMBER PER COLUMN, AND THREE WAYS TO PICK IT.
+     The band is a transport before it is a chart, so it has three doors and they all land on the same drawing code:
+     the team's soul lead (default), the focused player's net worth against the player in the same slot on the other
+     team (a click on a marker, a card, a row), and in VS the gap between the two picked players. Because one function
+     draws all three, the curve, the axis label, the marks and the chip cannot disagree about what the plot is. */
+  function oppositeOf(p){
+    if (!p) return null;
+    var list = players.filter(function(q){ return q.team !== p.team; });
+    for (var i = 0; i < list.length; i++) if (list[i].slot === p.slot) return list[i];
+    return list[0] || null;
+  }
+  /* WHOSE COLOUR IS ON TOP. On the team plot, amber above and sapphire below are the two patrons and the reading is
+     fixed. On the player and VS plots the plot is a duel between two PEOPLE, so the colour has to follow the people:
+     above the line is "the one on the left of the label is ahead", painted in HIS team's colour, and below is the
+     other one ahead in his. Without this a winning Archmother was drawn in the Hidden King's amber.
+     `teamHex` is the same two colours the map and the blocks use; SVG attributes need a literal, not a var(). */
+  var TEAM_HEX = { 1: "#E8920C", 2: "#4D7FE0" };
+  function teamHex(team){ return TEAM_HEX[Number(team) === 2 ? 2 : 1]; }
+  function bandMode(){
+    if (VIEW === "vs" && VS.a !== null && VS.b !== null && players[VS.a] && players[VS.b]) return "vs";
+    if (sel !== null && players[sel]) return "player";
+    /* On the Player tab the subject is already chosen - you, or whoever #p= / a click put there - so the plot is his
+       duel rather than the team lead he did not ask to see. */
+    if (VIEW === "player" && players.length) return "player";
+    return "team";
+  }
+  function worthSeries(p){
+    return COL_T.map(function(t){ return p ? worthAt(p, t) : 0; });
+  }
+  /* A column with no stats[] row at or before it is not a zero: it is a hole. It is filled from the last column that
+     had a number (or 0 before the first one), which is the same rule worthAt applies inside a sample pair. */
+  function fillGaps(vals){
+    var last = 0, seen = false;
+    return vals.map(function(v){
+      if (v === null || v === undefined || !isFinite(v)) return seen ? last : 0;
+      last = v; seen = true; return v;
+    });
+  }
+  function bandSeries(){
+    var mode = bandMode(), vals, meta = { mode: mode };
+    if (mode === "player"){
+      var p = (sel !== null ? players[sel] : null) || defaultPlayer();
+      var q = oppositeOf(p), a = worthSeries(p), b = q ? worthSeries(q) : null;
+      vals = COL_T.map(function(t, i){
+        if (a[i] === null) return null;
+        return (b && b[i] !== null) ? a[i] - b[i] : a[i];
+      });
+      meta.p = p; meta.q = q;
+      meta.upHex = teamHex(p.team); meta.dnHex = teamHex(q ? q.team : (p.team === 1 ? 2 : 1));
+      meta.up = q ? p.name + " ahead of " + q.name : p.name + " net worth";
+      meta.dn = q ? q.name + " ahead of " + p.name : "no opposite player in this record";
+      meta.lab = (q ? p.name + " \u2212 " + q.name : p.name) + " \u00b7 souls";
+    } else if (mode === "vs"){
+      var pa = players[VS.a], pb = players[VS.b], va = worthSeries(pa), vb = worthSeries(pb);
+      vals = COL_T.map(function(t, i){
+        if (va[i] === null || vb[i] === null) return null;
+        return va[i] - vb[i];
+      });
+      meta.p = pa; meta.q = pb;
+      meta.upHex = teamHex(pa.team); meta.dnHex = teamHex(pb.team);
+      meta.up = pa.name + " ahead"; meta.dn = pb.name + " ahead";
+      meta.lab = pa.name + " \u2212 " + pb.name + " \u00b7 souls";
+    } else {
+      vals = SERIES.lead.slice();
+      meta.upHex = teamHex(1); meta.dnHex = teamHex(2);
+      meta.up = teamLabel(1) + " ahead"; meta.dn = teamLabel(2) + " ahead";
+      meta.lab = "soul lead";
+    }
+    meta.vals = fillGaps(vals);
+    return meta;
+  }
+  /* A 90th percentile per side, not the maximum: one late rout otherwise owns the whole plot and the first twenty
+     minutes read as a flat line. A side that is never ahead gets no height at all. */
+  function scaleSeries(vals){
+    var ups = [], dns = [];
+    vals.forEach(function(v){ if (v > 0) ups.push(v); else if (v < 0) dns.push(-v); });
+    function p90(a){ if (!a.length) return 0; a.sort(function(x, y){ return x - y; }); return a[Math.ceil(a.length * 0.9) - 1]; }
+    BAND.up = p90(ups); BAND.dn = p90(dns);
+    BAND.zeroY = bandZeroFrac();
+  }
+  function buildBandCurve(){
+    var meta = bandSeries();
+    BANDSER = meta; BAND.mode = meta.mode;
+    scaleSeries(meta.vals);
+    LEAD_P90 = Math.max(BAND.up, BAND.dn);
+    LEAD_MAX = LEAD_P90 > 0 ? LEAD_P90 : 1;
+    var box = buildBandFrame(), mid = BAND.zeroY * box.h, line = [], up = [], dn = [], c;
+    for (c = 0; c < COLUMNS; c++){
+      var x = ((c / (COLUMNS - 1)) * box.w).toFixed(1);
+      var y = (bandY(meta.vals[c]) / 100) * box.h;
+      line.push(x + "," + y.toFixed(1));
+      up.push(x + "," + Math.min(mid, y).toFixed(1));
+      dn.push(x + "," + Math.max(mid, y).toFixed(1));
+    }
+    var d = "M" + line.join(" L");
+    var cu = meta.upHex || TEAM_HEX[1], cd2 = meta.dnHex || TEAM_HEX[2];
+    function tint(hex, a){
+      var n = parseInt(hex.slice(1), 16);
+      return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+    }
+    var upPath = document.getElementById("leadUp"), dnPath = document.getElementById("leadDn");
+    if (upPath) upPath.setAttribute("stroke", cu);
+    if (dnPath) dnPath.setAttribute("stroke", cd2);
+    var upFill = document.getElementById("fillUp"), dnFill = document.getElementById("fillDn");
+    if (upFill) upFill.setAttribute("fill", tint(cu, 0.2));
+    if (dnFill) dnFill.setAttribute("fill", tint(cd2, 0.2));
+    document.getElementById("leadUp").setAttribute("d", d);
+    document.getElementById("leadDn").setAttribute("d", d);
+    document.getElementById("fillUp").setAttribute("d",
+      "M0," + mid.toFixed(1) + " L" + up.join(" L") + " L" + box.w + "," + mid.toFixed(1) + " Z");
+    document.getElementById("fillDn").setAttribute("d",
+      "M0," + mid.toFixed(1) + " L" + dn.join(" L") + " L" + box.w + "," + mid.toFixed(1) + " Z");
+    buildBandTitle();
+  }
+
+  /* One sentence about what the plot actually contains, because a half that is empty all match looks like a broken
+     chart until you are told nobody was ever ahead on that side - and because two different scales on one picture
+     have to say so out loud. */
+  function buildBandTitle(){
+    var meta = BANDSER || { mode: "team", vals: SERIES.lead, up: "", dn: "", lab: "" };
+    var vals = meta.vals || [];
+    var hi = 0, lo = 0, i;
+    for (i = 0; i < vals.length; i++){
+      if (vals[i] > vals[hi]) hi = i;
+      if (vals[i] < vals[lo]) lo = i;
+    }
+    var best = vals[hi] || 0, worst = vals[lo] || 0;
+    var scale = (BAND.up > 0 || BAND.dn > 0)
+      ? "The two halves are scaled separately so both stay readable, and both scales are printed on the plot: up " +
+        thousands(Math.round(BAND.up)) + ", down " + thousands(Math.round(BAND.dn)) + "."
+      : "Nobody was ever ahead in this match, so the line stays on the middle.";
+    var out;
+    if (meta.mode === "team"){
+      out = "Souls each side had, sampled about every three minutes. Amber fills above the zero line for " +
+        teamLabel(1) + ", sapphire below it for " + teamLabel(2) + ". Largest lead " + teamLabel(1) + " +" +
+        thousands(best > 0 ? best : 0) + " at " + fmt(COL_T[hi] || 0) + ", " + teamLabel(2) + " \u2212" +
+        thousands(worst < 0 ? -worst : 0) + " at " + fmt(COL_T[lo] || 0) + ". " + scale;
+      if (!(worst < 0)) out += " " + teamLabel(2) + " never led, so the zero line sits on the bottom edge and the whole plot is the other side's.";
+      if (!(best > 0)) out += " " + teamLabel(1) + " never led, so the zero line sits on the top edge.";
+    } else {
+      out = "Net worth difference, sampled from stats[]. Bigger on the left " + (meta.up || "") +
+        ", bigger on the right " + (meta.dn || "") + ". Peak " + thousands(best) + " at " + fmt(COL_T[hi] || 0) +
+        ", trough " + thousands(worst) + " at " + fmt(COL_T[lo] || 0) + ". " + scale;
+    }
+    document.getElementById("graph").setAttribute("title", out);
+    // both scales on the plot itself: a reader must never have to hover to learn that up and down are different
+    var lab = document.querySelector("#graph .leadlab");
+    if (lab){
+      lab.textContent = (meta.mode === "team" ? "lead" : meta.lab) + "  \u25b2" +
+        (BAND.up > 0 ? thousands(Math.round(BAND.up)) : "\u2014") + "  \u25bc" +
+        (BAND.dn > 0 ? "\u2212" + thousands(Math.round(BAND.dn)) : "\u2014");
+    }
+    paintLeadNotes();
+  }
+
+  /* A half that stays flat is not a broken chart, but the picture cannot say which it is. The block of a side that never
+     led says so in words, with its closest approach and when, computed from the same 40 columns the curve is drawn from
+     so the sentence and the shape cannot disagree. A side that did lead gets no extra line. */
+  function paintLeadNotes(){
+    /* The note under each block is about a team that never led, which is a fact about the team plot only: on the
+       player and VS plots the same slot says which of the two was ahead, and that is in the axis label instead. */
+    if (BAND.mode !== "team"){
+      var n1 = document.getElementById("tb1Never"), n2 = document.getElementById("tb2Never");
+      if (n1){ n1.textContent = ""; n1.title = ""; }
+      if (n2){ n2.textContent = ""; n2.title = ""; }
+      return;
+    }
+    /* Column 0 is kickoff, where both teams are level by construction (souls start at zero), so it is excluded: left
+       in, every "best" would be 0 at 00:00, which is noise rather than a fact about the match. */
+    var hi = 1, lo = 1, i;
+    for (i = 2; i < SERIES.lead.length; i++){
+      if (SERIES.lead[i] > SERIES.lead[hi]) hi = i;
+      if (SERIES.lead[i] < SERIES.lead[lo]) lo = i;
+    }
+    function line(el, best, idx, team){
+      if (!el) return;
+      if (!SERIES.lead.length || best > 0){ el.textContent = ""; el.title = ""; return; }
+      el.textContent = best < 0
+        ? "never led \u00b7 best \u2212" + thousands(Math.abs(best)) + " at " + fmt(COL_T[idx] || 0)
+        : "never led";
+      el.title = "no column of this match puts " + teamLabel(team) + " ahead of " + teamLabel(team === 1 ? 2 : 1) +
+        "; the " + (team === 1 ? "amber" : "sapphire") + " half of the band stays empty by fact, not by a bug. " +
+        "Computed from the 40 columns the curve is drawn from.";
+    }
+    line(document.getElementById("tb1Never"), SERIES.lead.length ? SERIES.lead[hi] : 0, hi, 1);
+    line(document.getElementById("tb2Never"), SERIES.lead.length ? -SERIES.lead[lo] : 0, lo, 2);
+  }
+
+  /* A mark and the feed row for the same moment light each other, and a click on one seeks to it. Before this, a
+     triangle on the band was a colour with a title: nothing said which kill it was, and pressing it did nothing. The
+     slack is a few seconds because the two are the same event rounded to the same second. */
+  function hotAt(t){
+    var k = 3;
+    Array.prototype.forEach.call(document.querySelectorAll("#graph .bmk"), function(m){
+      m.classList.toggle("hot", Math.abs(Number(m.getAttribute("data-t")) - t) <= k);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#pane-events .ev[data-t]"), function(r){
+      r.classList.toggle("hot", Math.abs(Number(r.getAttribute("data-t")) - t) <= k);
+    });
+  }
+  function clearHot(){ hotAt(-999); }
+  function bandSeek(t){
+    seekTo(Number(t) || 0);
+    hotAt(Number(t) || 0);
+    clearTimeout(bandSeek.timer);
+    bandSeek.timer = setTimeout(clearHot, 1200);
+  }
+  bandSeek.timer = 0;
+
+  function buildBandMarks(){
+    var kg = document.getElementById("bandKills"), og = document.getElementById("bandObjs");
+    kg.innerHTML = ""; og.innerHTML = "";
+    var box = buildBandFrame(), mid = BAND.zeroY * box.h;
+    /* WHICH SIDE OF THE LINE A KILL SITS ON. On the team plot it is the team that got it. With one player focused it
+       is his own kills above and the ones he gave away below, and every other kill of the match is left off the band
+       rather than cluttering the shape he is reading. In VS the two picked players take a side each. */
+    var bp = BANDSER && BANDSER.p, bq = BANDSER && BANDSER.q;
+    deaths.forEach(function(d){
+      var up;
+      if (BAND.mode === "player"){
+        if (!bp) return;
+        if (d.killer === bp.slot) up = true;
+        else if (d.slot === bp.slot) up = false;
+        else return;
+      } else if (BAND.mode === "vs"){
+        if (bp && d.killer === bp.slot) up = true;
+        else if (bq && d.killer === bq.slot) up = false;
+        else return;
+      } else {
+        if (d.kTeam !== 1 && d.kTeam !== 2) return;
+        up = d.kTeam === 1;
+      }
+      var x = (d.t / DURATION) * box.w;
+      // a 6.8px-wide triangle standing on the zero line: the same shape at every window width, because these are
+      // pixels now and not stretched plot units
+      var y0 = mid + (up ? -0.015 : 0.015) * box.h, y1 = mid + (up ? -0.09 : 0.09) * box.h;
+      var el = svgEl("path", { "class": "bmk", "data-t": String((Number(d.t) || 0).toFixed(1)),
+        d: "M" + x.toFixed(1) + " " + y1.toFixed(1) + " L" + (x - 3.4).toFixed(1) + " " +
+        y0.toFixed(1) + " L" + (x + 3.4).toFixed(1) + " " + y0.toFixed(1) + " Z",
+        fill: up ? (BANDSER && BANDSER.upHex ? BANDSER.upHex : "#E8920C")
+                 : (BANDSER && BANDSER.dnHex ? BANDSER.dnHex : "#4D7FE0"), opacity: ".95" });
+      el.appendChild(svgEl("title", {})).textContent = d.kName + " killed " + d.vName + " at " + fmt(d.t);
+      kg.appendChild(el);
+    });
+    OBJECTIVES.forEach(function(o){
+      var x = (o.t / DURATION) * box.w, cy = mid + (o.owner === 1 ? -0.07 : 0.07) * box.h, h = 5.5;
+      var el = svgEl("path", { "class": "bmk", "data-t": String((Number(o.t) || 0).toFixed(1)),
+        d: "M" + x.toFixed(1) + " " + (cy - h).toFixed(1) + " L" + (x + h).toFixed(1) + " " +
+        cy.toFixed(1) + " L" + x.toFixed(1) + " " + (cy + h).toFixed(1) + " L" + (x - h).toFixed(1) + " " +
+        cy.toFixed(1) + " Z", fill: "#FFED79", opacity: ".9" });
+      el.appendChild(svgEl("title", {})).textContent = o.label + " fell at " + fmt(o.t) + " (" + teamLabel(o.owner) + ")";
+      og.appendChild(el);
+    });
+    MID_BOSS.forEach(function(mb){
+      var t = Number((mb && mb.destroyed_time_s) || 0);
+      if (!t) return;
+      var el = svgEl("circle", { "class": "bmk", "data-t": String(t.toFixed(1)), cx: ((t / DURATION) * box.w).toFixed(1),
+        cy: mid.toFixed(1), r: 3.4, fill: "none", stroke: "#FFED79", "stroke-width": "1.3" });
+      el.appendChild(svgEl("title", {})).textContent = "Mid boss fell at " + fmt(t);
+      og.appendChild(el);
+    });
+    [kg, og].forEach(function(g){
+      g.onclick = function(ev){
+        var t = ev && ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-t") : null;
+        if (t === null || t === undefined) return;
+        ev.stopPropagation();              // the band under the mark seeks too; this is the mark's own moment
+        bandSeek(Number(t));
+      };
+      g.onmouseover = function(ev){
+        var t = ev && ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-t") : null;
+        if (t !== null && t !== undefined) hotAt(Number(t));
+      };
+      g.onmouseleave = clearHot;
+    });
+  }
+
+  function buildStrips(){
+    var strips = document.getElementById("strips");
+    strips.innerHTML = "";
+    for (var c = 0; c < COLUMNS; c++){
+      var s = document.createElement("div");
+      s.className = "strip";
+      s.dataset.c = c;
+      s.style.left = (c === 0 ? 0 : ((c - 0.5) / (COLUMNS - 1)) * 100) + "%";
+      s.style.width = (100 / (COLUMNS - 1)) + "%";
+      strips.appendChild(s);
+    }
+  }
+
+  /* The axis is the match's own length: a label every 5 minutes and never one past DURATION. The old loop ran to
+     45 regardless, which put labels off the end of a 30-minute match. */
+  function buildAxis(){
+    var axis = document.getElementById("axis");
+    axis.innerHTML = "";
+    if (!DURATION) return;
+    for (var m = 0; m * 60 <= DURATION; m += 5){
+      var f = (m * 60) / DURATION;
+      if (f > 0.985) continue;                        // a label at 100% hangs half off the band
+      var lab = document.createElement("div");
+      lab.className = "lab";
+      lab.style.left = (f * 100) + "%";
+      lab.textContent = (m < 10 ? "0" : "") + m + ":00";
+      axis.appendChild(lab);
+    }
+  }
+
+  /* ---------------- painting the demo layers ----------------
+     All four live inside the rotated SVG, so the flip and the calibration nudges keep working on them without a line
+     of their own. Each dot is one bucket's centroid, faded by age: the record says where a side's troopers were on
+     average in that 30 s, which is a shape the provider cannot give and a body count it never claimed to be. */
+  function paintDemoDots(hostId, family, style, on){
+    var host = document.getElementById(hostId);
+    if (!host) return;
+    host.innerHTML = "";
+    if (!on || !DEMO.ok || !DEMO.rows || !DEMO.rows[family]) return;
+    var rows = DEMO.rows[family], s = DEMO_S[family] || 30, nowB = bucketNow(s), newest = -1, i;
+    for (i = 0; i < rows.length; i++) if (rows[i].b <= nowB && rows[i].b > newest) newest = rows[i].b;
+    for (i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (r.b > nowB) continue;
+      if (r.x === null || r.y === null || !isFinite(r.x) || !isFinite(r.y)) continue;
+      var op = demoFade(r.b * s);
+      var colour = style === "neutral" ? "rgba(255,239,215,.27)"
+        : (r.team === 1 ? "rgba(77,127,224,.9)" : "rgba(232,146,12,.9)");
+      var rad = style === "boss" ? 4.5 : style === "neutral" ? 3 : 2.5;
+      var at2 = { cx: plotX(r.x), cy: plotY(r.y), r: rad, opacity: op.toFixed(3) };
+      if (style === "boss"){ at2.fill = "none"; at2.stroke = colour; at2["stroke-width"] = "1.4"; }
+      else at2.fill = colour;
+      host.appendChild(svgEl("circle", at2));
+      if (r.b === newest) host.appendChild(svgEl("circle", { cx: plotX(r.x), cy: plotY(r.y), r: rad + 3,
+        fill: "none", stroke: colour, "stroke-width": "1.1", opacity: Math.max(0.35, op).toFixed(3) }));
+    }
+  }
+
+  /* The demo's objective rows are per entity per bucket, so the same (team, kind) can appear at several positions in
+     one bucket. A cluster needs three buckets of company to be called a structure: a sighting in one bucket is a
+     blip, and following it would put a cross on nothing. */
+  function demoObjectiveClusters(){
+    if (demoClusters && demoClustersId === DEMO.id) return demoClusters;
+    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.objectives) || [], map = {}, out = [];
+    rows.forEach(function(r){
+      if (r.x === null || r.y === null || !isFinite(r.x) || !isFinite(r.y)) return;
+      var k = r.team + "/" + r.kind + "/" + Math.round(r.x / 50) + "," + Math.round(r.y / 50);
+      var c = map[k];
+      if (!c) c = map[k] = { team: r.team, kind: r.kind, sx: 0, sy: 0, hits: 0, rows: [] };
+      c.sx += r.x; c.sy += r.y; c.hits++;
+      c.rows.push(r);
+    });
+    Object.keys(map).forEach(function(k){
+      var c = map[k];
+      if (c.hits < 3) return;
+      c.x = c.sx / c.hits;
+      c.y = c.sy / c.hits;
+      c.rows.sort(function(a, b){ return a.b - b.b; });
+      out.push(c);
+    });
+    out.sort(function(a, b){ return (a.team - b.team) || (a.kind - b.kind); });
+    demoClusters = out; demoClustersId = DEMO.id;
+    return out;
+  }
+
+  function nearestSlotName(x, y){
+    var pos = (ASSET && ASSET.objective_positions) || {}, best = "", bestD = Infinity;
+    var u = uOf(x), v = vOf(y);
+    Object.keys(pos).forEach(function(k){
+      var p = pos[k];
+      if (!p || p.left_relative === undefined || p.top_relative === undefined) return;
+      var d = (p.left_relative - u) * (p.left_relative - u) + (p.top_relative - v) * (p.top_relative - v);
+      if (d < bestD){ bestD = d; best = k; }
+    });
+    return best;
+  }
+
+  function paintDemoObjectives(on){
+    var host = document.getElementById("gDemObj");
+    var assetHost = document.getElementById("gStructures");
+    if (!host) return;
+    host.innerHTML = "";
+    var use = !!(on && DEMO.ok && DEMO.rows && DEMO.rows.objectives && DEMO.rows.objectives.length);
+    // exactly one of the two structure layers is on screen: the demo's own positions, or the published slots
+    if (assetHost) assetHost.style.display = use ? "none" : "";
+    if (!use) return;
+    demoObjectiveClusters().forEach(function(c){
+      var last = null, fell = 0, i;
+      for (i = 0; i < c.rows.length; i++){
+        var r = c.rows[i];
+        if (r.b * 60 > clockT) break;
+        last = r;
+        if (!fell && r.n === 0) fell = r.b * 60;
+      }
+      if (!last) return;                                   // not observed yet at this second
+      var mid = (c.team === 2 && c.kind === 3);
+      var side = mid ? 18 : c.kind === 1 ? 15 : c.kind === 0 ? 11 : 8;
+      var fill = mid ? "rgba(255,237,121,.9)"
+        : (c.team === 1 ? "rgba(77,127,224,.85)" : c.team === 0 ? "rgba(232,146,12,.85)" : "rgba(255,239,215,.5)");
+      var x = plotX(c.x), y = plotY(c.y);
+      var g = svgEl("g", { opacity: fell ? "0.25" : "1" });
+      g.appendChild(svgEl("rect", { x: x - side / 2, y: y - side / 2, width: side, height: side,
+        transform: "rotate(45 " + x + " " + y + ")", fill: fill, stroke: "rgba(6,8,5,.85)", "stroke-width": "1.5" }));
+      if (fell){
+        var cc = Math.round(side * 0.6);
+        g.appendChild(svgEl("path", { fill: "none", stroke: "#FFED79", "stroke-width": "1.6", "stroke-linecap": "round",
+          d: "M" + (x - cc) + " " + (y - cc) + "L" + (x + cc) + " " + (y + cc) +
+             "M" + (x + cc) + " " + (y - cc) + "L" + (x - cc) + " " + (y + cc) }));
+      }
+      var slot = nearestSlotName(c.x, c.y);
+      var ttl = svgEl("title", {});
+      ttl.textContent = (slot || "no published slot") + " \u00b7 inferred name \u00b7 health " + last.n +
+        " at " + fmt(last.b * 60) + (fell ? " \u00b7 fell " + fmt(fell) : "") +
+        " \u00b7 demo objectives, team " + c.team + " kind " + c.kind;
+      g.appendChild(ttl);
+      host.appendChild(g);
+    });
+  }
+
+  /* ---------------- lane fronts from the coarse cells (dm3) ----------------
+     A cell is where the troopers of one side actually were: creepCells is one row per (bucket, side, 2048-unit cell) with
+     the count and that cell's centroid. The lane is derived here, from the map asset's own lane endpoints, because this
+     map's lanes run diagonally and a band in x would put one lane's troopers in another's front. One dot per (bucket,
+     side, lane), at the lane's count-weighted centroid — that is a front, and it is the one thing the cruder `creeps`
+     family cannot show. With no cx/cy in the artifact there is no cell to assign and no front is drawn. */
+  function laneSegments(){
+    var out = [], pos = (ASSET && ASSET.objective_positions) || {};
+    LANES.forEach(function(l){
+      var a = pos["team0_tier1_" + l.id], b = pos["team1_tier1_" + l.id];
+      if (!a || !b || a.left_relative === undefined || b.left_relative === undefined) return;
+      out.push({ id: l.id, name: l.name, a: [a.left_relative, a.top_relative], b: [b.left_relative, b.top_relative] });
+    });
+    return out;
+  }
+  function nearestLane(lanes, u, v){
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < lanes.length; i++){
+      var L = lanes[i], ax = L.a[0], ay = L.a[1], dx = L.b[0] - ax, dy = L.b[1] - ay;
+      var len2 = dx * dx + dy * dy;
+      var t = len2 > 0 ? ((u - ax) * dx + (v - ay) * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      var qx = ax + dx * t - u, qy = ay + dy * t - v, d = qx * qx + qy * qy;
+      if (d < bestD){ bestD = d; best = L; }
+    }
+    return best;
+  }
+  function creepFronts(nowB){
+    var rows = (DEMO.rows && DEMO.rows.creepCells) || [], lanes = laneSegments(), out = [], acc = {};
+    if (!lanes.length) return out;
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (r.b > nowB || !(r.n > 0)) continue;
+      // A row whose team was never replicated has NO side: teamSql maps it to 2, and painting those as the amber
+      // team is what put phantom trooper fronts in the wrong half of the map. They are dropped, not coloured.
+      if (r.team !== 1 && r.team !== 0) continue;
+      // the lane comes from the cell's own centroid: snapping to the cell's grid point first can move the point a
+      // kilometre, which is enough to hand it to the neighbouring lane near a junction
+      var px = isFinite(r.x) ? r.x : (isFinite(r.cx) ? r.cx * DEMO_CELL_COARSE : NaN);
+      var py = isFinite(r.y) ? r.y : (isFinite(r.cy) ? r.cy * DEMO_CELL_COARSE : NaN);
+      if (!isFinite(px) || !isFinite(py)) continue;
+      var lane = nearestLane(lanes, uOf(px), vOf(py));
+      if (!lane) continue;
+      var k = r.b + "|" + r.team + "|" + lane.id;
+      var a = acc[k];
+      if (!a) a = acc[k] = { b: r.b, team: r.team, lane: lane.id, w: 0, sx: 0, sy: 0 };
+      a.w += r.n;
+      a.sx += r.n * (isFinite(r.x) ? r.x : px);
+      a.sy += r.n * (isFinite(r.y) ? r.y : py);
+    }
+    for (var key in acc) if (Object.prototype.hasOwnProperty.call(acc, key)) out.push(acc[key]);
+    return out;
+  }
+
+  function paintDemoFronts(on){
+    var host = document.getElementById("gDemCreeps");
+    if (!host) return false;
+    if (!on || !DEMO.ok || !DEMO.rows || !DEMO.rows.creepCells || !DEMO.rows.creepCells.length) return false;
+    var s = DEMO_S.creepCells || 30, nowB = bucketNow(s), fronts = creepFronts(nowB);
+    var newest = {}, i;
+    for (i = 0; i < fronts.length; i++){
+      var fk = fronts[i].team + "|" + fronts[i].lane;
+      if (!(fk in newest) || fronts[i].b > newest[fk]) newest[fk] = fronts[i].b;
+    }
+    host.innerHTML = "";
+    for (i = 0; i < fronts.length; i++){
+      var f = fronts[i], op = demoFade(f.b * s);
+      var x = plotX(f.sx / f.w), y = plotY(f.sy / f.w);
+      var colour = f.team === 1 ? "rgba(77,127,224,.9)" : "rgba(232,146,12,.9)";
+      var dot = svgEl("circle", { cx: x, cy: y, r: 2.5, fill: colour, opacity: op.toFixed(3) });
+      var ttl2 = svgEl("title", {});
+      ttl2.textContent = teamLabel(f.team) + " troopers \u00b7 a front on one lane, averaged over the " +
+        (DEMO_S.creepCells || 30) + "s bucket at " + fmt(f.b * s) + " \u00b7 " + f.w + " bodies in it. " +
+        "The dot is the count-weighted centroid of the cells that side held, not a body count and not a path.";
+      dot.appendChild(ttl2);
+      host.appendChild(dot);
+      if (f.b === newest[f.team + "|" + f.lane])
+        host.appendChild(svgEl("circle", { cx: x, cy: y, r: 5.5, fill: "none", stroke: colour,
+          "stroke-width": "1.1", opacity: Math.max(0.35, op).toFixed(3) }));
+    }
+    return true;
+  }
+
+  /* One point per camp. In a dm2 artifact `camp` is 0 on every row and this collapses to the single aggregated dot it
+     used to be; in a dm3 one it is a derived position id, so six camps get six points. */
+  function paintDemoCamps(on){
+    var host = document.getElementById("gDemNeutral");
+    if (!host) return;
+    host.innerHTML = "";
+    if (!on || !DEMO.ok || !DEMO.rows || !DEMO.rows.neutrals) return;
+    var rows = DEMO.rows.neutrals, s = DEMO_S.neutrals || 60, nowB = bucketNow(s), by = {};
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (r.b > nowB) continue;
+      var k = String(r.camp);
+      if (!by[k] || r.b >= by[k].b) by[k] = r;
+    }
+    for (var key in by){
+      if (!Object.prototype.hasOwnProperty.call(by, key)) continue;
+      var c = by[key];
+      if (c.x === null || c.y === null || !isFinite(c.x) || !isFinite(c.y)) continue;
+      var op = demoFade(c.b * s);
+      host.appendChild(svgEl("circle", { cx: plotX(c.x), cy: plotY(c.y), r: 3, fill: "rgba(255,239,215,.27)",
+        opacity: op.toFixed(3) }));
+    }
+  }
+
+  function paintDemo(){
+    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false };
+    var sig = (DEMO.id || "-") + "|" + (on.creeps ? 1 : 0) + (on.boss ? 1 : 0) + (on.neutral ? 1 : 0) +
+      (on.hp ? 1 : 0) + "|" + bucketNow(30) + "|" + bucketNow(60);
+    if (sig === demoSig) return;
+    demoSig = sig;
+    // a lane front is strictly better than one dot per side: it is only skipped when the artifact has no cells at all
+    if (!paintDemoFronts(on.creeps)) paintDemoDots("gDemCreeps", "creeps", "creeps", on.creeps);
+    paintDemoDots("gDemBoss", "creepsBoss", "boss", on.boss);
+    paintDemoCamps(on.neutral);
+    paintDemoObjectives(on.hp);
+  }
+
+  /* The two blocks: team name, souls, K / D, structures standing, and six hero icons dimmed to .25 while that
+     player's health sample at the time is 0. Nothing scrolls, and nothing needs the mouse: with no column hovered
+     the blocks follow the playhead, at the playhead's exact second rather than the nearest column. */
+  var BLOCK = { 1: { players: [], dots: [] }, 2: { players: [], dots: [] } };
+  var blocksSig = "";
+
+  function buildBlocks(){
+    [1, 2].forEach(function(team){
+      var host = document.getElementById("tb" + team + "Heroes");
+      var list = players.filter(function(p){ return p.team === team; })
+        .sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
+      BLOCK[team].players = list;
+      // each icon carries its player's deaths at the clock (paintBlocks writes the number): a row of portraits that
+      // also reads as the team's death list, without a second table for it
+      host.innerHTML = list.map(function(p){
+        return '<span class="av' + (team === 2 ? " t2" : "") + '" title="' + esc(p.name) + '">' +
+          (p.icon ? '<img src="' + esc(p.icon) + '" alt="">' : initials(p.hero)) + '<em class="d"></em></span>';
+      }).join("");
+      BLOCK[team].dots = host.querySelectorAll(".av");
+      // A portrait in the band is a player, so it behaves like every other place one is drawn: a click focuses him
+      // everywhere - the map rings him, the feed keeps his rows, and the band draws his duel instead of the team lead.
+      Array.prototype.forEach.call(BLOCK[team].dots, function(dot, idx){
+        dot.style.cursor = "pointer";
+        dot.addEventListener("click", function(ev){
+          ev.stopPropagation();
+          var pl = list[idx];
+          if (pl) focusToggle(pl.i);
+        });
+      });
+    });
+  }
+
+  function paintBlocks(t){
+    var txt = {}, deadSigs = [];
+    // deaths per slot up to the clock, once, for the icons and the selected-player dim
+    var lostBy = {};
+    for (var q = 0; q < deaths.length; q++){
+      if (deaths[q].t > t) continue;
+      lostBy[deaths[q].slot] = (lostBy[deaths[q].slot] || 0) + 1;
+    }
+    [1, 2].forEach(function(team){
+      var b = BLOCK[team], w = 0, known = 0, kills = 0, lost = 0, fallen = 0, i;
+      b.players.forEach(function(p){
+        var v = worthAt(p, t);
+        if (v === null) return;
+        w += v; known++;
+      });
+      for (i = 0; i < deaths.length; i++){
+        var d = deaths[i];
+        if (d.t > t) continue;
+        if (d.kTeam === team) kills++;
+        if (d.team === team) lost++;
+      }
+      STRUCT_KEYS[team].forEach(function(k){
+        var o = OBJ_BY_KEY[k];
+        if (o && o.t <= t) fallen++;
+      });
+      var total = STRUCT_KEYS[team].length;
+      // K / D with the letters on the numbers: kills(team 1) === deaths(team 2) at every column, so a reader
+      // who sees "28 K" on the left must see "28 D" on the right, and the labels make that check possible
+      // the row already says "k / d", so the figure is the pair and not a second pair of letters
+      // "45 / 29" beside "kills / deaths" still made a reader count columns, and "2 / 8" said nothing at all
+      txt[team] = [ known ? thousands(w) : "\u2014", kills + " \u00b7 " + lost, (total - fallen) + " of " + total ];
+      var ds = "";
+      b.players.forEach(function(p){
+        ds += (p.hp.length && (p.hp[sampleIndex(p, t)] || 0) <= 0) ? "0" : "1";
+      });
+      deadSigs.push(ds);
+    });
+    var sig = txt[1].join("|") + "#" + txt[2].join("|") + "#" + deadSigs.join("#");
+    if (sig === blocksSig) return;
+    blocksSig = sig;
+    [1, 2].forEach(function(team){
+      document.getElementById("tb" + team + "Souls").textContent = txt[team][0];
+      document.getElementById("tb" + team + "KD").textContent = txt[team][1];
+      document.getElementById("tb" + team + "St").textContent = txt[team][2];
+      var dots = BLOCK[team].dots, ds = deadSigs[team - 1], plist = BLOCK[team].players;
+      for (var i = 0; i < dots.length; i++){
+        dots[i].classList.toggle("dead", ds.charAt(i) === "0");
+        var pl = plist[i], n = pl ? (lostBy[pl.slot] || 0) : 0;
+        var em = dots[i].querySelector("em");
+        if (em){
+          em.textContent = n ? String(n) : "";
+          dots[i].title = pl ? pl.name + (n ? " \u00b7 " + n + (n === 1 ? " death" : " deaths") + " by " + fmt(t)
+            : " \u00b7 no deaths by " + fmt(t)) : "";
+        }
+        // focusing one player narrows the row to him; the rest of the block stays, dimmed, so the team is still there
+        dots[i].classList.toggle("dim", sel !== null && !!pl && pl.i !== sel);
+      }
+    });
+  }
+
+  function buildTimeline(){
+    buildBandCurve();
+    buildBandMarks();
+    buildStrips();
+    buildAxis();
+    buildBlocks();
+  }
+
+  function setHover(c){
+    var cursor = document.getElementById("cursor"), dot = document.getElementById("cursordot"),
+        chip = document.getElementById("chip");
+    if (c < 0){
+      cursor.classList.remove("on"); dot.classList.remove("on"); chip.classList.remove("on");
+      hoverCol = -1;
+      markStrip(-1);
+      document.getElementById("colCap").textContent = "column " + (colIndexFor(clockT) + 1) + " / " + COLUMNS;
+      paintBlocks(clockT);
+      return;
+    }
+    hoverCol = c;
+    markStrip(c);
+    var pct = (c / (COLUMNS - 1)) * 100;
+    var y = bandY(SERIES.lead[c]);
+    cursor.classList.add("on"); cursor.style.left = "calc(" + pct + "% - 1px)";
+    dot.classList.add("on"); dot.style.left = pct + "%"; dot.style.top = y + "%";
+    chip.classList.add("on"); chip.style.left = pct + "%"; chip.style.top = y + "%";
+    // near the top of the band the chip would be clipped by .graph, so it drops below the dot instead
+    chip.style.transform = y < 26 ? "translate(-50%,18%)" : "translate(-50%,-115%)";
+    var lead = SERIES.lead[c];
+    var sign = lead > 0 ? "+" : lead < 0 ? "\u2212" : "";
+    chip.textContent = sign + thousands(Math.abs(lead)) + " souls \u00b7 " +
+      SERIES.k1[c] + "-" + SERIES.k2[c] + " kills";
+    document.getElementById("colCap").textContent = "column " + (c + 1) + " / " + COLUMNS;
+    paintBlocks(COL_T[c]);
+  }
+
+  function activeCol(){ return hoverCol >= 0 ? hoverCol : colIndexFor(clockT); }
+
+  /* The only highlight on a strip: whatever column the pointer (or the playhead) is on. */
+  function markStrip(c){
+    var strips = document.getElementById("strips").children;
+    for (var i = 0; i < strips.length; i++) strips[i].classList.toggle("on", i === c);
+  }
+
+  function paintTimeline(){
+    var pct = (clockT / DURATION) * 100;
+    document.getElementById("playhead").style.left = "calc(" + pct + "% - 1px)";
+    document.getElementById("clock").textContent = fmt(clockT);
+    document.getElementById("colCap").textContent = "column " + (activeCol() + 1) + " / " + COLUMNS;
+    paintBlocks(hoverCol >= 0 ? COL_T[hoverCol] : clockT);
+    if (VIEW === "board") paintBoardClock();
+  }
+
+
+  function paintAll(){
+    paintHeat(); paintTrails(); paintDeaths(); paintStructures(); paintDemo(); paintMarkers();
+    paintEvents(); paintNet(); paintObjectives(); paintCreeps(); paintDamage(); paintKills();
+    paintActiveView();          // the scoreboard / dossier / VS numbers, in the same frame as the map
+  }
+
+  /* ---------------- clock ---------------- */
+  function tick(ts){
+    LOOP.frames++;
+    var mine = LOOP.gen;                        // the generation this callback belongs to
+    if (!last) last = ts;
+    var dt = (ts - last) / 1000; last = ts;
+    if (mine === LOOP.gen && playing && DURATION){
+      clockT += dt * speed * 8;
+      if (clockT >= DURATION){
+        clockT = DURATION; playing = false;
+        var b = document.getElementById("btnPlay"); b.classList.remove("on"); b.textContent = "Play";
+      }
+      paintTimeline();
+      paintMarkers();
+      if (Math.floor(clockT) % 2 === 0) paintAll();
+    }
+    // a callback from an older generation, or one whose frame was cancelled, never re-arms the chain
+    if (mine === LOOP.gen) LOOP.raf = requestAnimationFrame(tick);
+  }
+
+  /* ---------------- controls ---------------- */
+  function togglePlay(){
+    playing = !playing;
+    var b = document.getElementById("btnPlay");
+    b.classList.toggle("on", playing);
+    b.textContent = playing ? "Pause" : "Play";
+  }
+  document.getElementById("btnPlay").addEventListener("click", togglePlay);
+  document.getElementById("btnPrev").addEventListener("click", function(){ seekTo(clockT - 30); });
+  document.getElementById("btnNext").addEventListener("click", function(){ seekTo(clockT + 30); });
+  document.getElementById("speed").addEventListener("change", function(){ speed = Number(this.value); });
+
+  /* ---------------- the band is a transport, not a picture ----------------
+     ONE clock and ONE seek. setClock moves the time; seekTo moves it and repaints. The band's press, its drag, its
+     keyboard, the Events rows, the step buttons and the hash all call these, so there is no second time source that
+     can disagree with the first. The columns are computed from the pointer's x and the band's own rect — the strips
+     are decoration with pointer-events off, so they cannot swallow a press. */
+  var band = document.getElementById("graph"), bandDrag = false;
+
+  function setClock(t){
+    clockT = Math.max(0, Math.min(DURATION, Number(t) || 0));
+    playing = false;
+    var b = document.getElementById("btnPlay");
+    if (b){ b.classList.remove("on"); b.textContent = "Play"; }
+  }
+  function seekTo(t){ setClock(t); paintTimeline(); paintAll(); }
+
+  function bandFraction(clientX){
+    var r = band.getBoundingClientRect();
+    if (!r.width) return 0;
+    return Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  }
+  function colAtX(clientX){ return Math.round(bandFraction(clientX) * (COLUMNS - 1)); }
+  function tAtX(clientX){ return bandFraction(clientX) * DURATION; }
+
+  function bandPress(ev){
+    bandDrag = true;
+    if (band.setPointerCapture && ev.pointerId !== undefined){
+      try { band.setPointerCapture(ev.pointerId); } catch (e) { /* capture is a nicety, not the mechanism */ }
+    }
+    setHover(colAtX(ev.clientX));
+    seekTo(tAtX(ev.clientX));
+  }
+  // one handler for hover and for drag: the press starts the scrub, pointer capture keeps it alive outside the band
+  function bandMove(ev){
+    if (!ev || ev.clientX === undefined) return;
+    setHover(colAtX(ev.clientX));
+    if (bandDrag) seekTo(tAtX(ev.clientX));
+  }
+  function bandRelease(){ bandDrag = false; }
+
+  band.addEventListener("pointerdown", bandPress);
+  band.addEventListener("pointermove", bandMove);
+  band.addEventListener("pointerup", bandRelease);
+  band.addEventListener("pointercancel", bandRelease);
+  band.addEventListener("mousedown", bandPress);        // hosts that synthesise mouse events only
+  band.addEventListener("mousemove", bandMove);
+  band.addEventListener("mouseup", bandRelease);
+  band.addEventListener("mouseleave", function(){ bandRelease(); setHover(-1); });
+  band.addEventListener("click", function(ev){ seekTo(tAtX(ev.clientX)); });
+  window.addEventListener("pointerup", bandRelease);
+  window.addEventListener("mouseup", bandRelease);
+
+  /* Heat is a map layer, and the Display menu is where layers live: this function is the only way it is turned on or
+     off, so the switch in Overlays and the layer itself can never disagree. The timeline header's own Heat button was
+     the second control for the same thing, which is the redundancy the owner kept noticing; it is gone. */
+  function setHeat(on){
+    heatOn = on;
+    document.getElementById("menuHeat").classList.toggle("on", on);
+    // the key goes with the layer: a ramp printed under the map while nothing on the map is shaded is a legend for
+    // a layer that is not on, and it was on every tab because the dock keeps the legend
+    var key = document.getElementById("legendHeat");
+    if (key) key.classList.toggle("off", !on);
+    heatSig = ""; paintHeat();
+  }
+  document.getElementById("menuHeat").addEventListener("click", function(){ setHeat(!heatOn); });
+
+  /* menu */
+  var menu = document.getElementById("menu");
+  // one delegated write per interaction: whatever row was clicked, if it changed a map setting it is remembered. Deferred
+  // by a macrotask so the row's own handler has already run and the DOM says what the reader now sees.
+  menu.addEventListener("click", function(){ setTimeout(uixSave, 0); });
+  document.getElementById("btnMenu").addEventListener("click", function(ev){
+    ev.stopPropagation();
+    menu.classList.toggle("on");
+    this.classList.toggle("on", menu.classList.contains("on"));
+    if (menu.classList.contains("on")) selectCal(CAL_SEL || "s");
+  });
+  document.getElementById("menuX").addEventListener("click", function(){ menu.classList.remove("on"); document.getElementById("btnMenu").classList.remove("on"); });
+  document.addEventListener("click", function(ev){
+    if (!menu.classList.contains("on")) return;
+    if (menu.contains(ev.target) || ev.target.id === "btnMenu") return;
+    menu.classList.remove("on"); document.getElementById("btnMenu").classList.remove("on");
+  });
+
+  // "tunnels" is not a layer any more. #gTunnels is the design's schematic placeholder and stays hidden; the real
+  // tunnel render is a MODE over the base art, below.
+  var LAYERS = { camps:"gCamps", trails:"gTrails", deaths:"gDeaths", season:"gSeason" };
+  Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
+    sw.addEventListener("click", function(){
+      var on = sw.classList.toggle("on");
+      var g = document.getElementById(LAYERS[sw.dataset.layer]);
+      if (g) g.style.display = on ? "" : "none";
+      if (sw.dataset.layer === "trails" || sw.dataset.layer === "deaths") paintAll();
+      // the season layer is the whole tier's deaths, fetched the first time it is asked for and then kept
+      if (sw.dataset.layer === "season"){ if (on) seasonEnsure(); else paintSeason(); }
+    });
+  });
+  /* Tunnels and rat holes are a MODE, not an overlay: /v1/assets/map publishes mid_tunnels and rat_tunnels as full
+     second renders of the same city, so stacking one over the base is two maps on top of each other. The chosen
+     render goes to full strength and the base dims out of its way; the two are exclusive because a player tunnel
+     network and a rat network over the same city cannot both be the map. */
+  var artMode = "";
+  function setArtMode(mode){
+    artMode = mode || "";
+    setArt("artBase", null, artMode === "tunnels" ? 0.25 : artMode === "rats" ? 0.35 : 1);
+    setArt("artTunnels", null, artMode === "tunnels" ? 0.95 : 0);
+    setArt("artRats", null, artMode === "rats" ? 0.90 : 0);
+    Array.prototype.forEach.call(document.querySelectorAll(".sw[data-mode]"), function(sw){
+      sw.classList.toggle("on", sw.dataset.mode === artMode);
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".sw[data-mode]"), function(sw){
+    sw.addEventListener("click", function(){
+      setArtMode(artMode === sw.dataset.mode ? "" : sw.dataset.mode);
+    });
+  });
+
+  /* ---------------- the art-vs-grid calibration ----------------
+     /v1/assets/map publishes left_relative/top_relative, the markers are drawn at exactly those numbers, and the map
+     art underneath them is a PNG whose city, lane by lane, is a pixel or two off that grid. Which way, and by how
+     much, nobody has proved: a brightness fit against 3 900 path samples scored better on random rotations than on
+     the real one, so there is no transform here to bake and no automatic correction of any kind. What this is, is a
+     pair of nudges the owner can settle by eye and read out — two numbers, applied to what the page DRAWS, never to
+     the art it draws on.
+
+     Two independent pairs, and they COMPOSE: "structures" moves the structure crosses on their own, "all ink" moves
+     every layer the page draws (trails, deaths, structures, ziplines, camps, objectives, heat, the marker host and
+     the ping host) as one. A structure therefore sits at structures + all ink, computed once into a single
+     translate — never two translates over each other.
+
+     Units are the plot's own 0..1000 grid, the same units left_relative is expressed in: 1 unit = 0.1% of the plot,
+     which is the same for the SVG's 1000-unit viewBox and for the HTML overlays' percentage positions. That is why
+     one pair of numbers can move both without them drifting apart. */
+  /* THE SHIPPED OFFSET, in plot units (the 0..1000 grid, 1000 units wide for both the viewBox and the overlays).
+     It is not invented and it is not a fix to the data: /v1/assets/map puts team0_core at 0.2905 / 0.92, the match's own
+     demo objective entities agree with that table to the unit, and the cross nevertheless lands in the black margin
+     under the city — so the TABLE is right and the ART is shifted. Three things measured the same residual:
+       - the owner's eye, moving a cross onto its base pocket, on 2026-12-13: +54 / +50;
+       - an independent nearest-feature fit over the 16 published slots: +7.0% / +5.9% (70 / 59 units);
+       - the demo, which places the same structures where the table does, ruling out a table error.
+     It is a constant here rather than per-browser storage, so a first-time browser draws the structures where he put
+     them. The two Calibrate rows are a nudge ON TOP of this, and 0/0 there means "as shipped". */
+  var CAL_BAKED = { s: { dx: 54, dy: 50 } };
+  var CAL_VERSION = 2;
+  var CAL = { s: { dx: 0, dy: 0 }, a: { dx: 0, dy: 0 }, bright: false };
+  var CAL_SEL = "s", CAL_RANGE = 60;
+  // The map can be turned to put your side at the bottom. It is a property of the view, so it lives with the other
+  // view state in ps2d:cal; the default is off, and nothing in the payload can set it (no field names the viewer).
+  var FLIP = false;
+
+  var CAL_GROUPS = ["gTrails", "gDeaths", "gZiplines", "gCamps", "gObjectives", "gHeat",
+    "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemObj"];
+
+  function calLoad(){
+    var saved = cacheGet(CACHE_PREFIX + "cal", Infinity);
+    if (!saved) return;
+    /* A nudge stored before the offset was baked has no meaning against it: his browser carries s 54/50, and on top of
+       a baked 54/50 that would draw the structures at 108/100. A pre-version entry is therefore DISCARDED rather than
+       subtracted — silently rewriting somebody's numbers is worse than starting them at zero — and only the two
+       switches it carries survive, because a flip and a brightening are not nudges. What an old entry now sees: 0 / 0
+       in both rows, with the shipped offset applied once. */
+    if (saved.v !== CAL_VERSION){
+      CAL.bright = !!saved.bright;
+      FLIP = !!saved.flip;
+      return;
+    }
+    ["s", "a"].forEach(function(k){
+      var v = saved[k];
+      if (!v) return;
+      CAL[k].dx = Math.max(-CAL_RANGE, Math.min(CAL_RANGE, Math.round(Number(v.dx) || 0)));
+      CAL[k].dy = Math.max(-CAL_RANGE, Math.min(CAL_RANGE, Math.round(Number(v.dy) || 0)));
+    });
+    CAL.bright = !!saved.bright;
+    FLIP = !!saved.flip;
+  }
+  function calSave(){ cachePut(CACHE_PREFIX + "cal", { v: CAL_VERSION, s: CAL.s, a: CAL.a, bright: CAL.bright, flip: FLIP }); }
+
+  function calSvg(el, dx, dy){
+    if (!el) return;
+    if (!dx && !dy) el.removeAttribute("transform");
+    else el.setAttribute("transform", "translate(" + dx + " " + dy + ")");
+  }
+  /* The SVG ink is nudged inside the rotated view, the HTML overlays are nudged on screen, so with the map turned
+     the same plot-unit nudge has to be mirrored for the overlays or the two would drift apart by 2 * the nudge.
+     The numbers stay in plot units on both sides; only the screen direction changes with the flip. */
+  function calHtml(el, dx, dy){
+    if (!el) return;
+    var sx = FLIP ? -dx : dx, sy = FLIP ? -dy : dy;
+    el.style.transform = (sx || sy) ? "translate(" + (sx * 0.1) + "%, " + (sy * 0.1) + "%)" : "";
+  }
+  function applyCal(){
+    var a = CAL.a, st = CAL.s, i;
+    for (i = 0; i < CAL_GROUPS.length; i++) calSvg(document.getElementById(CAL_GROUPS[i]), a.dx, a.dy);
+    // structures carry the shipped offset plus all-ink plus their own nudge, in ONE transform, so the three compose
+    // and never overwrite each other
+    calSvg(document.getElementById("gStructures"),
+      a.dx + st.dx + CAL_BAKED.s.dx, a.dy + st.dy + CAL_BAKED.s.dy);
+    calHtml(document.getElementById("markers"), a.dx, a.dy);
+    calHtml(document.getElementById("pings"), a.dx, a.dy);
+    var arts = ["artBase", "artTunnels", "artRats"];
+    for (i = 0; i < arts.length; i++){
+      var im = document.getElementById(arts[i]);
+      if (im) im.classList.toggle("bright", !!CAL.bright);
+    }
+    var sw = document.getElementById("swBright");
+    if (sw) sw.classList.toggle("on", !!CAL.bright);
+  }
+
+  function signed(n){ return (n > 0 ? "+" : "") + n; }
+  /* ---------------- the menu, scoped to the tab ----------------
+     Twenty rows in one list is a wall, and most of them belong to one pane: the art, the overlays, the trail widths and
+     the four demo layers are the map's business and read as noise while you are looking at a scoreboard. A group
+     declares its scope with data-set, and the menu shows the groups that belong to the open tab plus the ones that
+     belong to every tab. "Show all" is the way back to the whole list, and it is remembered. */
+  var SCOPE_KEY = CACHE_PREFIX + "scopeset";
+  function menuScopeAll(){ return qRead(SCOPE_KEY) === "all"; }
+  function paintMenuScope(){
+    var all = menuScopeAll(), m = document.getElementById("menu");
+    if (!m) return;
+    // a tab may own a group of its own: the map owns the art and the overlays, the career owns what only a career has
+    var scope = VIEW === "map" ? "map" : VIEW === "season" ? "season" : "data";
+    Array.prototype.forEach.call(m.querySelectorAll("[data-set]"), function(el){
+      var set = el.getAttribute("data-set");
+      // "data" settings are every tab's business; everything else is its own tab's
+      var show = all || set === "data" || set === scope;
+      el.style.display = show ? "" : "none";
+    });
+    var b = document.getElementById("menuScope");
+    if (b){
+      b.textContent = all ? "Fit to tab" : "Show all";
+      b.title = all ? "Show only the settings that belong to the open tab" :
+        "Settings are grouped by the tab they belong to. This shows every group, whichever tab is open.";
+    }
+  }
+  (function(){
+    var b = document.getElementById("menuScope");
+    if (b) b.addEventListener("click", function(ev){
+      ev.stopPropagation();
+      qStore(SCOPE_KEY, menuScopeAll() ? "tab" : "all");
+      paintMenuScope();
+    });
+  })();
+
+  function renderCal(){
+    Array.prototype.forEach.call(document.querySelectorAll(".calrow"), function(row){
+      var which = row.getAttribute("data-cal"), o = CAL[which];
+      Array.prototype.forEach.call(row.querySelectorAll(".step.cal"), function(grp){
+        var axis = grp.getAttribute("data-k"), b = grp.querySelector("b");
+        if (b) b.textContent = axis + " " + signed(o[axis]);
+      });
+      row.classList.toggle("calsel", which === CAL_SEL);
+    });
+    var note = document.getElementById("calNote");
+    if (note){
+      // the two live numbers only: the shipped offset they sit on top of is in the row's title, not in this line
+      note.textContent = "structures dx " + CAL.s.dx + " dy " + CAL.s.dy +
+        " \u00b7 all ink dx " + CAL.a.dx + " dy " + CAL.a.dy;
+    }
+  }
+
+  function nudgeCal(which, axis, delta){
+    if (!CAL[which]) return;
+    var o = CAL[which];
+    o[axis] = Math.max(-CAL_RANGE, Math.min(CAL_RANGE, o[axis] + delta));
+    applyCal(); renderCal(); calSave();
+  }
+  function selectCal(which){
+    CAL_SEL = which;
+    renderCal();
+  }
+  function resetCal(){
+    CAL.s = { dx: 0, dy: 0 };
+    CAL.a = { dx: 0, dy: 0 };
+    applyCal(); renderCal(); calSave();
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".calrow"), function(row){
+    var which = row.getAttribute("data-cal");
+    row.addEventListener("click", function(){ selectCal(which); });     // the label selects the row
+    Array.prototype.forEach.call(row.querySelectorAll(".step.cal"), function(grp){
+      var axis = grp.getAttribute("data-k");
+      Array.prototype.forEach.call(grp.querySelectorAll("button[data-d]"), function(btn){
+        btn.addEventListener("click", function(ev){
+          ev.stopPropagation();                                           // a step is not a selection
+          selectCal(which);
+          nudgeCal(which, axis, Number(btn.getAttribute("data-d")));
+        });
+      });
+    });
+  });
+  /* ---------------- the Demo group ----------------
+     Four switches over data that only exists when the companion answered. When it did not, the rows go .locked and the
+     switches go disabled rather than disappearing: a group that is absent reads as a bug, a group that says why it
+     cannot work reads as a decision. */
+  function renderDemoMenu(){
+    var rows = document.querySelectorAll(".mrow[data-demo-row]"), i;
+    for (i = 0; i < rows.length; i++){
+      rows[i].classList.toggle("locked", !DEMO.ok);
+      var sw = rows[i].querySelector(".sw");
+      if (sw) sw.disabled = !DEMO.ok;
+    }
+    // the provider button is offered only when there is nothing on disk: with the rows loaded it is not rendered at all
+    var fetchRow = document.getElementById("demoFetchRow");
+    if (fetchRow){
+      fetchRow.style.display = DEMO.ok ? "none" : "";
+      if (!DEMO.ok && !document.getElementById("btnDemoFetch").textContent.trim())
+        document.getElementById("btnDemoFetch").textContent = "fetch demo";
+    }
+    var note = document.getElementById("demoNote");
+    if (!note) return;
+    var gateNote = companionGate();
+    var head = "Needs the local companion: api.deadlock-api.com has no route for these \u2014 the artifacts come from " +
+      "the match's demo file, archived locally.";
+    if (!DEMO.ok){
+      menuStat(note, ((!LOCAL.ok ? "No companion answered on " + LOCAL_BASE + ", so the four layers stay off"
+        : "The companion had no demo for this match (" + DEMO.why + "), so the four layers stay off") + ". " +
+        head + " " +
+        // the map is not waiting on this: say what is drawn and what is merely late
+        (MATCH.loaded ? "The map, the board and the events are drawn from the match record already on disk; these four " +
+          "layers need the match's replay and will appear when the companion has it and you switch one on. " : "") +
+        (gateNote ? gateNote + " " : "") +
+        "\u201cFetch from provider\u201d asks api.deadlock-api.com for the same artifacts: one job for all five " +
+        "families, one at a time, at most ten an hour, and only when pressed."));
+      return;
+    }
+    var r = DEMO.rows || {}, bits = [];
+    ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives"].forEach(function(k){
+      if (r[k]) bits.push(r[k].length + " " + ({ creeps: "trooper", creepCells: "cell", creepsBoss: "lane-boss",
+        neutrals: "neutral", objectives: "objective" })[k]);
+    });
+    menuStat(note, "Decoded " + bits.join(", ") + " rows" +
+      (DEMO.why === "browser cache" ? " from this browser's cache" : "") + ". " + head + (gateNote ? " " + gateNote : ""));
+  }
+  /* ---------------- Refresh assets: the deliberate escape hatch ----------------
+     Everything above is local-first. This is the one action that asks the provider for the three asset documents again,
+     for the day a patch changes them: it drops the three cache entries, asks ONCE per document, stores what arrived and
+     reports the sizes. A refusal (429, 404, a dead network) leaves the copy already in use exactly where it is — the
+     bundled one, the helper's or this browser's — and prints the provider's own quota sentence when that is what it said.
+     Nothing here runs on load and nothing retries. */
+  var ASSET_DOCS = ["map", "heroes", "items"];
+  function assetNote(text){ menuStat(document.getElementById("assetNote"), text); }
+  function refreshAssets(){
+    var btn = document.getElementById("btnRefresh");
+    if (btn) btn.disabled = true;
+    assetNote("asking api.deadlock-api.com for map, heroes and items \u2014 once each, no retry\u2026");
+    var got = [], failed = null;
+    var jobs = ASSET_DOCS.map(function(name){
+      var url = API + "/assets/" + name;
+      try { localStorage.removeItem(CACHE_PREFIX + url); } catch (e) { /* no cache */ }
+      return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url))
+        .then(function(r){
+          if (!r.ok){
+            return r.text().then(function(text){
+              var e = new Error("HTTP " + r.status);
+              e.status = r.status;
+              e.quota = r.status === 429 ? quotaFrom(text, r.headers ? r.headers.get("retry-after") : null) : null;
+              throw e;
+            }, function(){ throw new Error("HTTP " + r.status); });
+          }
+          return r.text().then(function(text){
+            var data = JSON.parse(text);                       // a document that does not parse is a failed refresh
+            cachePut(CACHE_PREFIX + url, data);
+            got.push(name + " " + Math.round(text.length / 1024) + " KB");
+          });
+        })
+        .catch(function(e){ if (!failed) failed = e; });
+    });
+    Promise.all(jobs).then(function(){
+      if (btn) btn.disabled = false;
+      if (failed){
+        // the copy in use stays in use: nothing in memory was cleared, and the bundled files are untouched
+        var wait = failed.quota && failed.quota.wait;
+        assetNote("the provider refused (" + (failed.message || "error") + ")" +
+          (failed.quota ? ". " + rateLimitedBody(failed) : "") +
+          (wait ? "" : "") + " The copy already in use is still in use" +
+          (SOURCE.bundled ? " \u2014 the bundled assets beside this page" : "") + ".");
+        return;
+      }
+      if (!got.length){ assetNote("no document came back; the copy already in use is still in use."); return; }
+      assetNote("refreshed " + got.join(", ") + ". They are read on the next open; this map keeps the tables it was built with.");
+      demoSig = "";
+    });
+  }
+  document.getElementById("btnRefresh").addEventListener("click", refreshAssets);
+
+  /* ---------------- who you are, as a setting ----------------
+     The same shape as the key row: one field, save, clear. Saving re-reads the roster rather than reloading the page,
+     so the turn and the panels change while the record if already on screen. */
+  var youInput = document.getElementById("youInput"), youNote = document.getElementById("youNote");
+  function youEcho(){
+    if (youInput && youInput.value !== (YOU_ID || "")) youInput.value = YOU_ID || "";
+    if (!youNote) return;
+    if (!YOU_ID){ youNote.textContent = "no player is marked as you"; return; }
+    youNote.textContent = (YOU !== null && players[YOU])
+      ? "this match: " + players[YOU].name + " \u00b7 slot " + players[YOU].slot + " \u00b7 " +
+        (players[YOU].team === 1 ? "The Hidden King" : "The Archmother")
+      : "no player in this record carries that id";
+  }
+  function applyYou(){
+    YOU = null;
+    if (YOU_ID && players.length){
+      for (var i = 0; i < players.length; i++){
+        if (String(players[i].account) === String(YOU_ID)) { YOU = players[i].i; break; }
+      }
+    }
+    if (YOU !== null){
+      var mine = players[YOU];
+      if ((mine.team === 2) !== FLIP){ FLIP = mine.team === 2; applyFlip(); }
+    }
+    youEcho();
+    if (MATCH.loaded){ renderActiveView(); if (DURATION){ buildTimeline(); paintAll(); } }
+  }
+  if (youInput){
+    document.getElementById("youSave").addEventListener("click", function(){
+      YOU_ID = String(youInput.value || "").replace(/[^0-9]/g, "");
+      try { if (YOU_ID) localStorage.setItem("ps2d:you", YOU_ID); else localStorage.removeItem("ps2d:you"); } catch (e) { /* no store */ }
+      applyYou();
+    });
+    document.getElementById("youClear").addEventListener("click", function(){
+      YOU_ID = "";
+      try { localStorage.removeItem("ps2d:you"); } catch (e) { /* no store */ }
+      if (youInput) youInput.value = "";
+      applyYou();
+    });
+  }
+  youEcho();
+
+  /* ---------------- hover, in the page's own ink ----------------
+     One delegated handler for the whole document. It looks for the nearest element carrying a title (or, for SVG, a
+     <title> child), shows that sentence in #tip beside the pointer, and blanks the attribute while it is up so a
+     browser that does draw native tooltips does not draw both. Nothing is added to the markup: every explanation the
+     page already has works here, and it works inside the game's panel, which is the point. */
+  var tipEl = null, tipOwner = null, tipSaved = "", tipSavedNode = null;
+  function tipShow(el, x, y){
+    if (!tipEl) tipEl = document.getElementById("tip");
+    if (!tipEl || !el) return;
+    var text = "";
+    if (el.getAttribute){
+      var t = el.getAttribute("title");
+      if (t){ text = t; tipSaved = t; el.removeAttribute("title"); tipOwner = el; tipSavedNode = null; }
+    }
+    if (!text && el.querySelector){
+      var kid = el.querySelector("title");
+      if (kid && kid.textContent){
+        text = kid.textContent;
+        tipSavedNode = kid; tipOwner = el; tipSaved = text;
+        kid.textContent = "";                       // so a browser's own tooltip cannot double it
+      }
+    }
+    if (!text){ tipHide(); return; }
+    /* A TOOLTIP IS A LABEL, NOT A PAGE. Anything longer than a sentence or two is cut here, so no single title can
+       become a wall of text again - the data behind it is still in the panels, which is where a reader looks for it. */
+    if (text.length > 300) text = text.slice(0, 297).replace(/[\s,;.]+$/, "") + "\u2026";
+    tipEl.textContent = text;
+    tipEl.classList.add("on");
+    tipPlace(x, y);
+  }
+  function tipPlace(x, y){
+    if (!tipEl) return;
+    var w = tipEl.offsetWidth || 200, h = tipEl.offsetHeight || 30;
+    var left = Math.min(x + 14, window.innerWidth - w - 8);
+    var top = y + 16;
+    if (top + h > window.innerHeight - 8) top = y - h - 12;
+    tipEl.style.left = Math.max(6, left) + "px";
+    tipEl.style.top = Math.max(6, top) + "px";
+  }
+  function tipHide(){
+    if (!tipEl) tipEl = document.getElementById("tip");
+    if (tipEl) tipEl.classList.remove("on");
+    if (tipOwner && tipSaved){
+      if (tipSavedNode) tipSavedNode.textContent = tipSaved;
+      else if (tipOwner.setAttribute) tipOwner.setAttribute("title", tipSaved);
+    }
+    tipOwner = null; tipSaved = ""; tipSavedNode = null;
+  }
+  document.addEventListener("mouseover", function(ev){
+    var el = ev.target;
+    if (!el || !el.closest || el.closest("#tip")) return;
+    tipShow(el, ev.clientX, ev.clientY);
+  });
+  document.addEventListener("mousemove", function(ev){
+    if (tipEl && tipEl.classList.contains("on")) tipPlace(ev.clientX, ev.clientY);
+  });
+  document.addEventListener("mouseout", tipHide);
+  window.addEventListener("blur", tipHide);
+
+  /* ---------------- the key ----------------
+     Stored in this browser, sent to api.deadlock-api.com and nowhere else. The field shows the first four characters back
+     so a reader can tell which key is in there without it being readable across a shoulder. */
+  var keyInput = document.getElementById("keyInput");
+  function keyEcho(){
+    var key = apiKey(), note = document.getElementById("keyNote");
+    if (!note) return;
+    var base = "Optional, and yours: it is stored in this browser, sent as X-API-KEY to api.deadlock-api.com and to " +
+      "nothing else, and never put in a URL or a log. It buys a larger share of the provider's queue, nothing more.";
+    menuStat(note, (key
+      ? "Key stored: " + key.slice(0, 4) + "\u2026, " + key.length + " characters"
+      : "No key stored, so no header is sent") + ". " + base);
+    if (keyInput) keyInput.placeholder = key ? key.slice(0, 4) + "\u2026" : "none";
+  }
+  if (keyInput){
+    keyInput.addEventListener("keydown", function(ev){ if (ev.key === "Enter"){ ev.preventDefault(); document.getElementById("keySave").click(); } });
+  }
+  document.getElementById("keySave").addEventListener("click", function(){
+    var key = keyInput ? String(keyInput.value || "").trim() : "";
+    try { if (key) localStorage.setItem(KEY_STORE, key); else localStorage.removeItem(KEY_STORE); } catch (e) { /* no store */ }
+    if (keyInput) keyInput.value = "";
+    keyEcho();
+  });
+  document.getElementById("keyClear").addEventListener("click", function(){
+    try { localStorage.removeItem(KEY_STORE); } catch (e) { /* no store */ }
+    if (keyInput) keyInput.value = "";
+    keyEcho();
+  });
+  keyEcho();
+
+  document.getElementById("btnDemoFetch").addEventListener("click", demoFetchPress);
+  document.getElementById("btnDemoCancel").addEventListener("click", demoCancel);
+
+  Array.prototype.forEach.call(document.querySelectorAll(".sw[data-demo]"), function(sw){
+    sw.addEventListener("click", function(){
+      if (!DEMO.ok) return;
+      var k = sw.getAttribute("data-demo");
+      DEMO_ON[k] = !DEMO_ON[k];
+      sw.classList.toggle("on", DEMO_ON[k]);
+      demoSig = "";
+      paintDemo();
+      paintCreeps();
+    });
+  });
+
+  function applyFlip(){
+    var plot = document.getElementById("plot");
+    if (plot) plot.classList.toggle("flip", !!FLIP);
+    var sw = document.getElementById("swFlip");
+    if (sw) sw.classList.toggle("on", !!FLIP);
+    // a ping in flight was built in the old orientation; ending it beats leaving it on the wrong spot
+    var host = document.getElementById("pings");
+    if (host) host.innerHTML = "";
+    applyCal();      // calHtml mirrors the overlays' nudge, so it depends on FLIP
+    paintMarkers();
+  }
+  document.getElementById("swFlip").addEventListener("click", function(){
+    FLIP = !FLIP;
+    applyFlip(); calSave();
+  });
+  document.getElementById("swBright").addEventListener("click", function(){
+    CAL.bright = !CAL.bright;
+    applyCal(); calSave();
+  });
+
+  document.getElementById("menuClean").addEventListener("click", function(){
+    Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
+      var on = sw.dataset.layer === "trails" || sw.dataset.layer === "deaths";
+      sw.classList.toggle("on", on);
+      var g = document.getElementById(LAYERS[sw.dataset.layer]);
+      if (g) g.style.display = on ? "" : "none";
+    });
+    setArtMode("");
+    CAL.bright = false;
+    resetCal();
+    setHeat(false); paintAll();
+  });
+  document.getElementById("menuAll").addEventListener("click", function(){
+    Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
+      sw.classList.add("on");
+      var g = document.getElementById(LAYERS[sw.dataset.layer]);
+      if (g) g.style.display = "";
+    });
+    // art modes are modes, not layers: "everything on" cannot mean both full-map renders at once, so this leaves
+    // the base-map choice exactly as the reader set it. It does zero the two calibration nudges, like Clean does,
+    // because "everything on" cannot mean "and also a stale offset nobody remembers setting".
+    resetCal();
+    paintAll();
+  });
+
+  // the calibration is read before anything else paints, so the first frame is already the owner's numbers
+  calLoad();
+  applyCal();
+  applyFlip();
+  renderCal();
+
+  /* numeric rows: trail length, sample step, width, death linger */
+  Array.prototype.forEach.call(document.querySelectorAll(".step[data-num]"), function(step){
+    var key = step.dataset.num, spec = NUM_SPEC[key], out = step.querySelector("b");
+    Array.prototype.forEach.call(step.querySelectorAll("button[data-d]"), function(btn){
+      btn.addEventListener("click", function(ev){
+        ev.stopPropagation();
+        var v = NUM_VALUES[key] + Number(btn.dataset.d) * spec.step;
+        v = Math.round(Math.max(spec.min, Math.min(spec.max, v)) * 10) / 10;
+        NUM_VALUES[key] = v;
+        spec.apply(v);
+        out.textContent = spec.fmt(v);
+        paintAll();
+      });
+    });
+  });
+
+  /* team filter */
+  Array.prototype.forEach.call(document.querySelectorAll(".filt button"), function(b){
+    b.addEventListener("click", function(){
+      Array.prototype.forEach.call(document.querySelectorAll(".filt button"), function(x){ x.classList.remove("on"); });
+      b.classList.add("on");
+      teamFilter = Number(b.dataset.t);
+      paintAll(); paintStats();
+    });
+  });
+
+  /* side tabs */
+  Array.prototype.forEach.call(document.querySelectorAll(".side .tabs button"), function(b){
+    b.addEventListener("click", function(){
+      Array.prototype.forEach.call(document.querySelectorAll(".side .tabs button"), function(x){ x.classList.remove("on"); });
+      Array.prototype.forEach.call(document.querySelectorAll(".side .pane"), function(x){ x.classList.remove("on"); });
+      b.classList.add("on");
+      document.getElementById("pane-" + b.dataset.pane).classList.add("on");
+    });
+  });
+
+  /* states */
+  var STATES = {
+    live:null,
+    "not-ingested":["not-ingested","Match not in the API yet","The provider has no record of this match. A match played in the last few minutes is usually not ingested yet. Frame and clock stay."],
+    "rate-limited":["rate-limited","Provider asked us to wait","The retry window is capped at 10 s rather than obeyed literally, so this never looks like a hang."],
+    "no-demo":["no-demo","No demo file for this match","The metadata answer is complete, so the map draws from it. Creeps and neutrals need the demo route and stay absent rather than approximated."],
+    "pieces-missing":["pieces-missing","Payload came back short","One request in flight at a time, then retry. A partial payload is never treated as the whole match."],
+    // The two the companion added. Neither is a failure of this page, and both are worth saying rather than falling
+    // through to a generic word.
+    "absent":["absent","The companion does not have this match","It has nothing cached for this id, so it cannot answer from disk. Opening it anyway asks the provider, which may be the very thing that is throttled; the other rows in the picker need no network at all."],
+    "stale":["stale","Cached under an older contract","The companion has this match, but written by an older version of the demo contract, so the rows on disk are not the ones this page reads. It refetches on the next announce; until then, opening it asks the provider."]
+  };
+
+  /* The word a picker row shows for a state. The pipeline's own names are kept, `no-demo` and `api-error` are spelled
+     out, and the two the helper added say what they are: `absent` (nothing cached at all) and `stale` (cached, but
+     under an older contract). An id from a newer helper falls through as itself rather than being called unknown. */
+  var STATE_WORD = { ready: "ready", partial: "partial", demo: "demo", "no-demo": "no demo", "api-error": "api error",
+    absent: "absent", stale: "stale", noted: "noted, nothing published yet" };
+  function stateWord(state){
+    var key = String(state || "");
+    return STATE_WORD[key] || key || "no status";
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-state]"), function(b){
+    b.addEventListener("click", function(){
+      Array.prototype.forEach.call(document.querySelectorAll("[data-state]"), function(x){ x.classList.remove("on"); });
+      b.classList.add("on");
+      var s = STATES[b.dataset.state], panel = document.getElementById("reason");
+      if (!s){ panel.classList.remove("on"); return; }
+      document.getElementById("rCode").textContent = s[0];
+      document.getElementById("rTitle").textContent = s[1];
+      document.getElementById("rBody").textContent = s[2];
+      panel.classList.add("on");
+      var way = document.getElementById("rPick");
+      if (way) way.style.display = "none";          // demonstrating a state is not a refusal to escape from
+    });
+  });
+  document.getElementById("rRetry").addEventListener("click", function(){ document.getElementById("reason").classList.remove("on"); });
+
+  /* The way out: the card closes and the PICKER opens, through the functions that already exist — no second list. An id
+     chosen there goes through openMatch, which is the path ?m= takes, so a match picked here is loaded exactly like one
+     arrived at in the address bar. */
+  document.getElementById("rPick").addEventListener("click", function(){
+    document.getElementById("reason").classList.remove("on");
+    PICK_ID = matchId(CURRENT) || "";        // the match that was refused, named so no row can look like it
+    showPicker(PICK_ID ? "other" : "noid");
+  });
+
+  /* The waiting card's one extra action: the same list, entered deliberately as a choice of a DIFFERENT match, while the
+     wait for the known id keeps running behind the card. Nothing here loads anything by itself. */
+  document.getElementById("wOther").addEventListener("click", function(){
+    PICK_ID = matchId(WAIT.id) || matchId(CURRENT) || "";
+    showPicker(PICK_ID ? "other" : "noid");
+  });
+  document.getElementById("pickBack").addEventListener("click", function(){ hidePicker(); });
+
+  /* The disclosure: closed it costs one word, open it reveals the same rows — and only then does the 3 s refresh run,
+     because a list nobody is looking at is not worth asking the companion about. */
+  document.getElementById("pickDisc").addEventListener("click", function(){
+    PICK_OPEN = !PICK_OPEN;
+    var shelf = document.getElementById("pickShelf");
+    if (shelf) shelf.classList.toggle("open", PICK_OPEN);
+    pickDiscLabel();
+    if (PICK_OPEN){ pickLoad(); }
+    else if (PICK_TIMER){ clearTimeout(PICK_TIMER); PICK_TIMER = 0; }
+  });
+
+  /* ---------------- layout: the plot is square and fits the row ---------------- */
+  function fitPlot(){
+    var wrapEl = document.querySelector(".plotWrap");
+    var plot = document.getElementById("plot");
+    if (!wrapEl || !plot) return;
+    // 226 px is the floor: below that the lanes stop reading. On the map view the box is as big as both
+    // dimensions allow; on the four panels the minimap is docked and the side panes take the rest of the column.
+    var floor = VIEW === "map" ? 140 : 226;
+    var size = Math.max(floor, Math.min(wrapEl.clientWidth, wrapEl.clientHeight) - 2);
+    plot.style.width = size + "px";
+    plot.style.height = size + "px";
+  }
+  /* A resize changes the band's pixel box, and the band is drawn in pixels now, so it is rebuilt once the dust
+     settles (one 120 ms timer, not one rebuild per event). fitPlot runs on every event: the plot's square has no
+     such cost. */
+  var bandFit = 0;
+  window.addEventListener("resize", function(){
+    fitPlot();
+    if (bandFit || !DURATION || !MATCH.loaded) return;
+    bandFit = setTimeout(function(){
+      bandFit = 0;
+      buildTimeline();
+      markStrip(activeCol());
+      paintTimeline();
+    }, 120);
+  });
+
+  // The way out of the panel. Panorama reads the page's title and matches this sentinel; in a browser nothing
+  // listens and the title just changes, which is harmless.
+  var btnBack = document.getElementById("btnBack");
+  if (btnBack) btnBack.addEventListener("click", function(){ document.title = "2DPS:CLOSE"; });
+
+  document.getElementById("btnNotes").addEventListener("click", function(){
+    document.getElementById("drawer").classList.toggle("on");
+  });
+  document.getElementById("drawerX").addEventListener("click", function(){
+    document.getElementById("drawer").classList.remove("on");
+  });
+  /* The page is a transport: left/right step 5 s, space plays or pauses. Escape still closes the notes drawer.
+     A focused button, select or field keeps its own keys, so the speed menu and the switches still work. */
+  document.addEventListener("keydown", function(ev){
+    if (ev.key === "Escape"){ document.getElementById("drawer").classList.remove("on"); return; }
+    var tag = (ev.target && ev.target.tagName) || "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    // with the Display menu open the arrows belong to the selected calibration row, not to the clock
+    if (menu.classList.contains("on") && CAL[CAL_SEL] && /^Arrow(Left|Right|Up|Down)$/.test(ev.key)){
+      ev.preventDefault();
+      var step = ev.shiftKey ? 5 : 1;
+      if (ev.key === "ArrowLeft") nudgeCal(CAL_SEL, "dx", -step);
+      else if (ev.key === "ArrowRight") nudgeCal(CAL_SEL, "dx", step);
+      else if (ev.key === "ArrowUp") nudgeCal(CAL_SEL, "dy", -step);
+      else nudgeCal(CAL_SEL, "dy", step);
+      return;
+    }
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight"){
+      ev.preventDefault();
+      seekTo(clockT + (ev.key === "ArrowLeft" ? -5 : 5));
+    } else if (ev.key === " " || ev.key === "Spacebar"){
+      ev.preventDefault();
+      togglePlay();
+    }
+  });
+
+  /* ---------------- boot ---------------- */
+  // #m=<matchId> is the whole contract with the mod, and #t=900 or #t=15:00 opens the view paused at that
+  // second. Nothing else crosses the boundary: no payload, no chunking, no base64.
+  // WHERE THE MATCH COMES FROM. Both, because they behave differently: a changed QUERY is a new document (a full
+  // load, which is what the game needs when you switch matches), while a changed FRAGMENT is a same-document
+  // navigation that reloads nothing. Read the query first and let the hash override, so #m= still works for a quick
+  // look in a browser and ?m= is what the mod passes.
+  var HASH = (function(){
+    var out = {};
+    function add(raw){
+      String(raw || "").replace(/^[?#]/, "").split("&").forEach(function(kv){
+        var m = /^([a-z]+)=(.+)$/.exec(kv);
+        if (m) out[m[1]] = decodeURIComponent(m[2]);
+      });
+    }
+    add(location.search);
+    add(location.hash);
+    return out;
+  })();
+
+  /* ---------------- which match? ----------------
+     The pak opens this panel with no match id when the game's own page is throttled, so the first question is not what
+     is wrong with a match but which match. ONE rule decides what an id is, and every way in uses it: trim, drop anything
+     from the first colon (the #m=<id>:<t> clock form this page already reads), then six to twenty digits. Nothing else
+     counts — a malformed id is not a match, and it is not an error either, it is the picker. */
+
+  /* ---------------------------------------------------------------- the picker's two questions
+     This card answers "we do not know which match" — and it must never answer it by guessing. The pak opens the panel
+     with no id when the game's own page is throttled, and that page's retry card never fills the id in, so nothing on
+     this side can know which match was just played. Therefore: no row is ever labelled as if it were his, and every
+     row says in words that it is a cached match and probably not the one he played; the only automatic thing is the
+     pak's own navigation, so the card asks him to wait rather than substituting.
+
+     Two modes, one list:
+       "noid"  — nothing is known: the most recent cached match is a single primary action, the next two are rows;
+       "other" — a match id IS known and is not ready (or hit a quota wall): the same list, framed as a deliberate
+                 choice of a DIFFERENT match, while the wait for the known one keeps running behind it. */
+  var PICK_MODE = "noid", PICK_ID = "", PICK_TIMER = 0, PICK_OPEN = false, PICK_COUNT = -1;
+
+  function pickEl(id){ return document.getElementById(id); }
+
+  /* The static half of the card, per mode. Neither mode ever claims to know which match is being played, and neither
+     opens on a list: the list is behind one collapsed disclosure, and only in "other" mode — which a person has already
+     asked for by pressing "Open another cached match" — is it open. */
+  function pickChrome(){
+    var code = pickEl("pickCode"), title = pickEl("pickTitle"), hint = pickEl("pickHint"),
+        bar = pickEl("pickBar"), quiet = pickEl("pickQuiet"), qid = pickEl("pickQuietId"),
+        disc = pickEl("pickDisc"), shelf = pickEl("pickShelf"), back = pickEl("pickBackRow"),
+        lead = pickEl("pickLead"), list = pickEl("pickList");
+    var other = PICK_MODE === "other";
+    if (other){
+      if (code) code.textContent = "match " + PICK_ID + " not ready";
+      if (title) title.textContent = "Open a different match instead";
+      if (hint) hint.textContent = "The companion is still preparing " + PICK_ID + " and this page keeps asking: it will " +
+        "open by itself when that match is ready. Anything below is a different match.";
+      if (bar) bar.style.display = "none";
+      if (qid) qid.textContent = PICK_ID;
+      if (quiet) quiet.style.display = "";
+      if (disc) disc.style.display = "none";
+      if (shelf) shelf.classList.add("open");          // asked for: the list is the point of this mode
+      if (back) back.style.display = "";
+      PICK_OPEN = true;
+    } else {
+      if (code) code.textContent = "no match id";
+      if (title) title.textContent = "The game has not named this match";
+      if (hint) hint.textContent = "Valve is throttling the post-game page, so its retry card never fills in the id and " +
+        "this page cannot know which match you just played. The panel switches to it by itself the moment the game names " +
+        "it, so if this is the match you just played, wait a moment.";
+      if (bar) bar.style.display = "";
+      if (quiet) quiet.style.display = "none";         // nothing is being waited for by id: the sentence above says it
+      if (disc) disc.style.display = "";
+      if (shelf) shelf.classList.toggle("open", PICK_OPEN);
+      if (back) back.style.display = "none";
+      if (!PICK_OPEN){ if (lead) lead.innerHTML = ""; if (list) list.innerHTML = ""; }
+    }
+    pickDiscLabel();
+  }
+
+  function pickDiscLabel(){
+    var disc = pickEl("pickDisc");
+    if (!disc) return;
+    disc.textContent = "cached matches" + (PICK_COUNT > 0 ? " (" + PICK_COUNT + ")" : "");
+    disc.setAttribute("aria-expanded", PICK_OPEN ? "true" : "false");
+    disc.classList.toggle("open", PICK_OPEN);
+  }
+
+  function showPicker(mode){
+    PICK_MODE = mode === "other" ? "other" : "noid";
+    if (PICK_MODE === "noid") PICK_ID = "";
+    PICK_OPEN = PICK_MODE === "other";
+    var el = pickEl("picker");
+    if (el) el.classList.add("on");
+    var r = pickEl("reason");
+    if (r) r.classList.remove("on");
+    pickChrome();
+    pickCount();                 // the disclosure's own number: one loopback request, no quota
+    if (PICK_OPEN) pickLoad();   // "other" mode wants the rows immediately
+    else { pickSchedule(); recentLoad(); }
+  }
+
+  function hidePicker(){
+    var el = pickEl("picker");
+    if (el) el.classList.remove("on");
+    if (PICK_TIMER){ clearTimeout(PICK_TIMER); PICK_TIMER = 0; }   // closed means closed: no more loopback traffic
+  }
+
+  /* While the card is up it re-reads the companion every 3 s, which costs no network and no quota, so a match the
+     helper finishes fetching appears without a reload. It stops the moment the card closes, and does nothing at all
+     while the list is collapsed. */
+  function pickSchedule(){
+    if (PICK_TIMER){ clearTimeout(PICK_TIMER); PICK_TIMER = 0; }
+    var el = pickEl("picker");
+    if (!el || !el.classList.contains("on")) return;
+    if (!PICK_OPEN) return;                    // nothing on screen to refresh: no timer, no traffic
+    PICK_TIMER = setTimeout(function(){
+      PICK_TIMER = 0;
+      var again = pickEl("picker");
+      if (!again || !again.classList.contains("on")) return;
+      pickLoad();
+    }, 3000);
+  }
+
+  // The picker's hint, with the companion's own gate appended when it reports one (and nothing when it does not).
+  function pickHintText(text){
+    var hint = pickEl("pickHint");
+    if (!hint) return;
+    var gate = companionGate();
+    hint.textContent = text + (gate ? " " + gate : "");
+  }
+  function pickNote(text){
+    var hint = pickEl("pickHint");
+    if (hint) hint.textContent = text;
+    var list = pickEl("pickList"), lead = pickEl("pickLead");
+    if (list) list.innerHTML = "";
+    if (lead) lead.innerHTML = "";
+    pickSchedule();
+  }
+
+  /* ---------------- the match just played, when the game will not say ----------------
+     The pak announces every match it sees to the companion, so the helper knows the newest one even when Valve's page
+     refused to name it: GET /recent answers {id, at, age_s, state, source, cached}. That is the ONLY thing on this
+     path that can support the words "you just played": an id plus an age under two hours. Anything else — an old
+     announcement, or none — falls back to the card with the disclosure, and nothing is ever substituted for a match
+     this page cannot know. One request on open; the 2 s status poll that already exists takes over from there. */
+  var RECENT_MAX_AGE = 2 * 3600;
+
+  function ageWord(sec){
+    var secs = Math.max(0, Math.round(Number(sec) || 0));
+    if (secs < 90) return "under a minute ago";
+    var m = Math.round(secs / 60);
+    if (m < 60) return m + (m === 1 ? " minute ago" : " minutes ago");
+    var h = Math.floor(m / 60), rest = m % 60;
+    return h + (h === 1 ? " hour" : " hours") + (rest ? " " + rest + (rest === 1 ? " minute" : " minutes") : "") + " ago";
+  }
+
+  function pickRecentText(text){
+    var hint = pickEl("pickHint");
+    if (hint) hint.textContent = text;
+  }
+
+  function recentLoad(){
+    probeLocal().then(function(up){
+      if (!up) return false;
+      return fetchIn(LOCAL_BASE + "/recent", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+        "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).then(function(doc){
+        return recentApply(doc);
+      }).catch(function(){ return recentApply(null); });
+    }).catch(function(){ /* nothing to say: pickChrome already said it */ });
+  }
+
+  function recentApply(doc){
+    var card = pickEl("picker");
+    if (!card || !card.classList.contains("on") || PICK_MODE !== "noid") return false;   // the card moved on
+    var id = doc && matchId(doc.id);
+    // an absent age is not an age of zero: null/undefined must not reach the comparison below as 0
+    var hasAge = !!(doc && doc.age_s !== null && doc.age_s !== undefined && isFinite(Number(doc.age_s)));
+    var age = hasAge ? Number(doc.age_s) : NaN;
+    var state = doc ? String(doc.state || "") : "";
+    var source = doc ? String(doc.source || "") : "";
+    var announced = source === "announced";
+    var verb = announced ? "announced" : "recorded";
+    if (!id || !hasAge || age < 0 || age > RECENT_MAX_AGE){
+      // nothing recent enough to offer as "the match you just played"
+      pickRecentText(hasAge
+        ? "The game did not name this match. The companion's newest announcement is " + ageWord(age) +
+          ", which is older than two hours, so it is not offered as the one you played. Valve throttles that page, so " +
+          "its retry card never fills in the id; the panel still switches by itself the moment the game names the match."
+        : "The game did not name this match, and the companion reports nothing recent. Valve throttles that page, so " +
+          "its retry card never fills in the id; the panel still switches by itself the moment the game names the match.");
+      return false;
+    }
+    var who = announced ? "the last match it was told about" : "the last match the helper knows of";
+    var head = "The game did not name this match, so this page is offering " + who + ": " + id + ", " + verb + " " +
+      ageWord(age);
+    if (state === "ready"){
+      pickRecentText(head + ", ready on the companion. It is opening now.");
+      openMatch(id, false);            // the ordinary path; no URL claim the game never made
+      return true;
+    }
+    if (PENDING_STEP[state]){
+      pickRecentText(head + ", and the companion is still preparing it. This page keeps asking and opens it by itself.");
+      openMatch(id, false);            // loadInto shows the waiting card for it, with the same bar and countdown
+      return true;
+    }
+    // a state that is neither ready nor on its way: name it and leave the choice to the disclosure
+    pickRecentText(head + ", but the companion reports it as " + (stateWord(state) || "unknown") +
+      ". It is not opened on its own; pick another match below, or wait for the panel to be told the real id.");
+    return false;
+  }
+
+  // The count behind the disclosure's label: the ids only, no statuses, one request, and only while the card is up.
+  function pickCount(){
+    probeLocal().then(function(up){
+      if (!up){ PICK_COUNT = 0; pickDiscLabel(); return; }
+      return fetch(LOCAL_BASE + "/matches", { mode: "cors", cache: "no-store" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(doc){
+          var ids = [], raw = (doc && doc.match_ids) || [];
+          for (var i = 0; i < raw.length; i++){
+            var one = matchId(raw[i]);
+            if (one && ids.indexOf(one) < 0) ids.push(one);
+          }
+          PICK_COUNT = ids.length;
+          pickDiscLabel();
+        });
+    }).catch(function(){ PICK_COUNT = 0; pickDiscLabel(); });
+  }
+
+  // The list is a convenience, never a requirement: one /matches and one status per id, loopback only.
+  function pickLoad(){
+    probeLocal().then(function(up){
+      if (!up){
+        pickNote("No local companion answered on " + LOCAL_BASE + ", so there is nothing to offer without the network. " +
+          "Paste the id from the game's page or from your match history.");
+        return;
+      }
+      return fetch(LOCAL_BASE + "/matches", { mode: "cors", cache: "no-store" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(doc){
+          var ids = [], raw = (doc && doc.match_ids) || [];
+          for (var i = 0; i < raw.length; i++){
+            var one = matchId(raw[i]);
+            if (one && ids.indexOf(one) < 0) ids.push(one);
+          }
+          PICK_COUNT = ids.length;
+          pickDiscLabel();
+          if (!ids.length){
+            pickNote("The companion is running and has no cached match yet. Paste an id and it will ask the provider.");
+            return;
+          }
+          return pickStatuses(ids);
+        });
+    }).catch(function(){
+      pickNote("The companion did not answer. Paste the id instead.");
+    });
+  }
+
+  // One request per id, in parallel, and no polling of the provider: this is a human-pressed recovery screen.
+  function pickStatuses(ids){
+    var jobs = ids.map(function(id){
+      return fetch(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status", { mode: "cors", cache: "no-store" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(st){ return { id: id, st: st || {} }; })
+        .catch(function(){ return { id: id, st: {} }; });
+    });
+    return Promise.all(jobs).then(function(rows){ pickRender(rows); });
+  }
+
+  /* When the helper last wrote this record — the only time these two endpoints carry. It is labelled "held since", not
+     "played at", because the play time lives in the match metadata and that is exactly what this card does not have. */
+  function heldSince(st){
+    var u = Number((st && st.updated_at) || 0);
+    if (!u || !isFinite(u)) return "";
+    var d = new Date(u * 1000);
+    return "held since " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+
+  function pickRender(rows){
+    rows.sort(function(a, b){
+      var d = Number(b.id) - Number(a.id);                       // newest first, by the id itself
+      if (d) return d;
+      return (Number(b.st.updated_at) || 0) - (Number(a.st.updated_at) || 0);
+    });
+    var lead = pickEl("pickLead"), list = pickEl("pickList");
+    if (!lead || !list) return;
+    var other = PICK_MODE === "other";
+    /* In "other" mode the list is a choice of a DIFFERENT match, so the match being waited for is removed from it
+       rather than being offered with a caption that says it is not itself. */
+    if (other) rows = rows.filter(function(row){ return String(row.id) !== String(PICK_ID); });
+    if (!rows.length){
+      pickNote(other
+        ? "The companion holds no other match yet. Paste an id, or do nothing: " + PICK_ID + " opens by itself when it is ready."
+        : "The companion is running and has no cached match yet. Paste an id and it will ask the provider.");
+      return;
+    }
+    var leadCap = other ? "most recent \u2014 another match, not " + PICK_ID
+                        : "most recent \u2014 probably not the one you just played";
+    var rowCap = other ? "a different match, not " + PICK_ID : "probably not the one you just played";
+
+    function parts(row, cap){
+      var st = row.st || {};
+      var bits = [stateWord(String(st.state || ""))];
+      if (st.cached === true) bits.push("cached");
+      else if (st.cached === false) bits.push("not cached");
+      var when = heldSince(st);
+      var key = st.state ? String(st.state) : "";
+      // the reason card's own words for the same state, when there are any, so a hover says what "absent" means
+      var says = key && STATES[key] ? STATES[key][1] + ". " + STATES[key][2] + " " : "";
+      return { id: row.id, meta: (when ? when + " \u00b7 " : "") + bits.join(" \u00b7 "), title: says + cap };
+    }
+
+    var first = parts(rows[0], leadCap);
+    lead.innerHTML = '<button class="pick lead" data-id="' + esc(first.id) + '" title="' + esc(first.title) + '">' +
+      '<span class="line1"><span class="id">' + esc(first.id) + '</span>' +
+      '<span class="st">' + esc(first.meta) + '</span></span>' +
+      '<span class="cap">' + esc(leadCap) + '</span></button>';
+    list.innerHTML = rows.slice(1, 3).map(function(row){
+      var pt = parts(row, rowCap);
+      return '<button class="pick" data-id="' + esc(pt.id) + '" title="' + esc(pt.title) + '">' +
+        '<span class="line1"><span class="id">' + esc(pt.id) + '</span>' +
+        '<span class="st">' + esc(pt.meta) + '</span></span>' +
+        '<span class="cap">' + esc(rowCap) + '</span></button>';
+    }).join("");
+    Array.prototype.forEach.call(document.querySelectorAll("#picker .pick"), function(btn){
+      btn.addEventListener("click", function(){ openMatch(btn.getAttribute("data-id"), true); });
+    });
+    pickSchedule();
+  }
+
+  // Every way in lands here: the query string, a listed id, a typed id. One load path, no fork.
+  function openMatch(raw, push){
+    var id = matchId(raw);
+    if (!id) return;
+    CURRENT = id;
+    if (push !== false) pushMatchId(id);
+    hidePicker();
+    // the header names the match the page is trying to draw, and the load replaces this with the real duration
+    var line = document.getElementById("matchLine");
+    if (line) line.textContent = "Match " + id + " \u00b7 loading";
+    loadInto(id);
+  }
+
+  /* Keep the panel's own query shape: v stays, m is replaced or added. A CLOCK DOES NOT FOLLOW THE ID: `t=1500` in the
+     address named the match the address named, so switching to another one drops it and the new match starts at 00:00,
+     rather than landing at the end of a shorter match because a stale second was clamped to its duration. */
+  function pushMatchId(id){
+    var search = String(location.search || "").replace(/^[?]/, "");
+    var kept = [], had = false;
+    search.split("&").forEach(function(kv){
+      if (!kv) return;
+      var key = kv.split("=")[0];
+      if (key === "m"){ kept.push("m=" + id); had = true; return; }
+      if (key === "t") return;                       // the old match's clock
+      kept.push(kv);
+    });
+    if (!had) kept.push("m=" + id);
+    HASH.m = id;
+    HASH.t = "";
+    var hash = location.hash || "";
+    if (/^#?m=/.test(hash)) hash = "";               // #m=<id>:<t> named the previous match as well
+    try { history.replaceState(null, "", location.pathname + "?" + kept.join("&") + hash); }
+    catch (e) { /* a host without history: the page still shows the match, the URL just does not say so */ }
+  }
+
+  function seekFromHash(){
+    var m = /^([0-9]+)(?::([0-9]+))?$/.exec(HASH.t || "");
+    if (!m) return;
+    var secs = m[2] !== undefined ? Number(m[1]) * 60 + Number(m[2]) : Number(m[1]);
+    if (!isFinite(secs)) return;
+    setClock(secs);
+  }
+
+  /* ---------------- a match the companion is still preparing ----------------
+     /match/{id}/status is the only thing that knows: `metadata`, `demo` and `partial` mean "not yet, ask again", and it
+     is also the only source asked — the provider is never polled, and never re-asked. Nothing here invents a progress
+     figure: the helper reports none, so the bar is indeterminate and the numbers that do appear are the helper's own. */
+  /* `noted` is the helper's word for "I know the id, nothing is published yet". `demo`/`partial` are only waiting
+     states when there is no record on disk — see recordAvailable() — because everything except the four demo layers
+     draws from metadata alone. */
+  var PENDING_STEP = { noted: "waiting for the provider to publish it", metadata: "reading its metadata",
+    demo: "running the demo", partial: "finishing the parts it has" };
+
+  /* THE INVARIANT: if the match record exists for this id, the map draws. Only the demo layers need the parsed demo,
+     so a failure card is for "no record", never for "no demo". A HEAD on the companion's copy answers this without a
+     body, without a byte of quota and without guessing from a state word. */
+  function recordAvailable(id){
+    return fetchIn(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/metadata.json",
+      { method: "HEAD", mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS, "the local companion")
+      .then(function(r){ return !!r.ok; }).catch(function(){ return false; });
+  }
+  var WAIT = { id: "", timer: 0, polls: 0, tick: 0, until: 0, st: null };
+
+  /* The countdown: the companion's own number, kept in step locally so it moves between polls instead of standing still
+     for two seconds at a time. It is a clock on a number the helper gave, never a progress figure this page made up. */
+  function waitTick(){
+    if (!WAIT.id) return;
+    var left = WAIT.until ? Math.round((WAIT.until - Date.now()) / 1000) : 0;
+    var body = document.getElementById("wBody");
+    if (body && WAIT.st && left > 0){
+      var copy = {}, k;
+      for (k in WAIT.st) if (Object.prototype.hasOwnProperty.call(WAIT.st, k)) copy[k] = WAIT.st[k];
+      copy.retry_after = left;                 // desired: the remaining seconds, not the original estimate
+      delete copy.next_request_in;
+      if (copy.quota){ var q = {}; for (k in copy.quota) if (Object.prototype.hasOwnProperty.call(copy.quota, k)) q[k] = copy.quota[k]; delete q.until; copy.quota = q; }
+      body.textContent = waitBody(copy);
+    }
+    WAIT.tick = setTimeout(waitTick, 1000);
+  }
+  function waitSet(st){
+    WAIT.st = st;
+    var wait = statusWait(st);
+    WAIT.until = wait > 0 ? Date.now() + wait * 1000 : 0;
+    if (WAIT.tick){ clearTimeout(WAIT.tick); WAIT.tick = 0; }
+    if (WAIT.id) WAIT.tick = setTimeout(waitTick, 1000);
+  }
+
+  function statusOf(id){
+    return fetchIn(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status", { mode: "cors", cache: "no-store" },
+      LOCAL_TIMEOUT_MS, "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).catch(function(){ return null; });
+  }
+  function waitBody(st){
+    var state = String((st && st.state) || "");
+    var wait = statusWait(st), bits = [];
+    if (state === "noted"){
+      // the id is known and nothing is published: say what happens, and when the companion will ask again
+      bits.push("The local companion knows this match's id, and nothing is published for it yet.");
+      bits.push("The provider publishes a match 5 to 15 minutes after it ends.");
+      if (wait > 0) bits.push("The next try is in about " + waitWord(wait) + ".");
+      if (isFinite(+st.retry_after) && +st.retry_after > 0 && wait <= 0) bits.push("The provider asked us to wait.");
+      var pulls = Number(st.pulls);
+      if (isFinite(pulls) && pulls > 0) bits.push("It has asked " + pulls + (pulls === 1 ? " time so far." : " times so far."));
+    } else {
+      bits.push("The local companion has this match and is " + (PENDING_STEP[state] || "working on it") + ".");
+      if (wait > 0) bits.push("Its own estimate is about " + waitWord(wait) + ".");
+      var quota = (st && st.quota) || null;
+      if (quota && isFinite(+quota.limit) && isFinite(+quota.period) && +quota.limit > 0 && +quota.period > 0){
+        bits.push("The provider's window is " + Math.round(+quota.limit) + " requests " + periodWord(+quota.period) + ".");
+      }
+    }
+    bits.push("This page asks the companion only, every 2 seconds, and opens the match by itself when it is ready.");
+    return bits.join(" ");
+  }
+  function showWaiting(id, st){
+    WAIT.id = id; WAIT.polls = 0;
+    var card = document.getElementById("waitcard");
+    if (card) card.classList.add("on");
+    var reason = document.getElementById("reason");
+    if (reason) reason.classList.remove("on");
+    hidePicker();
+    var step = document.getElementById("wStep"), body = document.getElementById("wBody");
+    if (step) step.textContent = String((st && st.state) || "waiting");
+    if (body) body.textContent = waitBody(st);
+    waitSet(st);
+    var line = document.getElementById("matchLine");
+    if (line) line.textContent = "Match " + id + " \u00b7 waiting for the companion";
+  }
+  function stopWaiting(quiet){
+    if (WAIT.timer){ clearTimeout(WAIT.timer); WAIT.timer = 0; }
+    if (WAIT.tick){ clearTimeout(WAIT.tick); WAIT.tick = 0; }
+    WAIT.id = ""; WAIT.until = 0; WAIT.st = null;
+    var card = document.getElementById("waitcard");
+    if (card) card.classList.remove("on");
+    if (!quiet){
+      var line = document.getElementById("matchLine");
+      if (line) line.textContent = "Match " + CURRENT + " \u00b7 waiting stopped";
+    }
+  }
+  /* The poll: the companion's status, every 2 s, and nothing else. It stops on dismissal, on a new load, on `ready`
+     (which opens the match through the ordinary path) and on any final state (which leaves today's cards to say so). */
+  function pollWaiting(id, mine){
+    WAIT.timer = setTimeout(function(){
+      WAIT.timer = 0;
+      if (mine !== LOAD_GEN || WAIT.id !== id) return;
+      WAIT.polls++;
+      statusOf(id).then(function(st){
+        if (mine !== LOAD_GEN || WAIT.id !== id) return;
+        var state = String((st && st.state) || "");
+        // the record can land before the demo does: from that moment this match is loadable
+        if (state === "demo" || state === "partial"){
+          return recordAvailable(id).then(function(have){
+            if (mine !== LOAD_GEN || WAIT.id !== id) return;
+            if (have){ stopWaiting(true); startLoad(id, mine); return; }
+            var s2 = document.getElementById("wStep"), b2 = document.getElementById("wBody");
+            if (s2) s2.textContent = state;
+            if (b2) b2.textContent = waitBody(st);
+            waitSet(st);
+            pollWaiting(id, mine);
+          });
+        }
+        if (PENDING_STEP[state]){
+          var step = document.getElementById("wStep"), body = document.getElementById("wBody");
+          if (step) step.textContent = state;
+          if (body) body.textContent = waitBody(st);
+          waitSet(st);
+          pollWaiting(id, mine);
+          return;
+        }
+        stopWaiting(true);
+        var line = document.getElementById("matchLine");
+        if (state === "ready" && line) line.textContent = "Match " + id + " \u00b7 ready from the companion";
+        // ready, silent, or final: the ordinary load path decides what to draw, and it is the path ?m= takes
+        startLoad(id, mine);
+      });
+    }, 2000);
+  }
+  document.getElementById("wStop").addEventListener("click", function(){ stopWaiting(false); });
+
+  /* The way out of a quota wall: the picker, which lists what is already on disk. Offered ONLY for a rate limit and
+     only when the companion answered /health — anywhere else it would be an empty promise. */
+  function canOpenCached(code){ return code === "rate-limited" && !!LOCAL.ok; }
+  function showPickAction(){
+    var btn = document.getElementById("rPick");
+    if (btn) btn.style.display = canOpenCached(document.getElementById("rCode").textContent) ? "" : "none";
+    var gate = canOpenCached("rate-limited") ? companionGate() : "";
+    var body = document.getElementById("rBody");
+    if (gate && body && body.textContent.indexOf(gate) < 0) body.textContent = body.textContent + " " + gate;
+  }
+
+  /* The companion's status for this id may carry its own wait. Ask it once, on the failure path only, and prefer its
+     number — never retry the load, and say nothing if it does not answer. */
+  function preferCompanionWait(id, err){
+    if (!LOCAL.ok || !id) return;
+    fetchIn(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status", { mode: "cors", cache: "no-store" },
+      LOCAL_TIMEOUT_MS, "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).then(function(st){
+        var wait = statusWait(st);
+        if (!(wait > 0)) return;
+        var quota = (err && err.quota) || { limit: 0, period: 0, remaining: null, wait: 0 };
+        var body = document.getElementById("rBody"), panel = document.getElementById("reason");
+        if (!body || !panel || panel.className.indexOf("on") < 0) return;
+        body.textContent = rateLimitedBody({ quota: { limit: quota.limit, period: quota.period,
+          remaining: quota.remaining, wait: wait } }, "companion") +
+          (companionGate() ? " " + companionGate() : "");
+      }).catch(function(){ /* a companion with no opinion changes nothing */ });
+  }
+
+  function failPage(title, body, code){
+    var el = document.getElementById("reason");
+    if (!el) return;
+    hidePicker();              // a card about a match you know replaces the one about a match nobody knows
+    el.classList.add("on");
+    var tag = document.getElementById("rCode"), head = document.getElementById("rTitle"), text = document.getElementById("rBody");
+    if (tag) tag.textContent = code || "no-match";
+    if (head) head.textContent = title;
+    if (text) text.textContent = body;
+    showPickAction();          // the way out appears only where it can work: a quota wall with a companion to ask
+  }
+
+  // There is nothing to fold any more: the readout rows are gone and the band is one fixed block pair, so the
+  // Rows button went with them instead of becoming a switch over an empty box.
+  // The picker owns "we do not know which match". The reason card keeps its own four answers about a match we DO know.
+  var CURRENT = "";
+  // The load generation: a load that is overtaken by a newer one stops quietly instead of painting over it.
+  var LOAD_GEN = 0;
+
+  /* ---------------- the board: the screen our pak replaced ----------------
+     Scoreboard, twelve cards and the money graph, all from the metadata already loaded — nothing here fetches, and a
+     field the record does not carry is left out rather than printed as a zero. The only way out of the board is the
+     MAP button, and the only thing a card does to the map is select that player, which the map already understands. */
+  var VIEW_STORE = CACHE_PREFIX + "view";
+  var VIEW = "map";
+
+  var VIEWS = { map: 1, board: 1, table: 1, player: 1, vs: 1, season: 1 };
+  /* True when at least one player carries a position stream: that, and not the record's presence, is what a map
+     needs. A metadata document alone is twelve rows of numbers with nowhere to put them. */
+  function mapReady(){
+    for (var i = 0; i < players.length; i++){
+      if (players[i] && players[i].path && players[i].path.length > 1) return true;
+    }
+    return false;
+  }
+  /* While there is nothing to draw, the map is not offered: its tab goes, the plot goes, and the header says why.
+     The board, the scoreboard and the dossier are all readable from the record alone, so they stay. */
+  function setMapReady(on){
+    var wrap = document.querySelector(".wrap");
+    if (wrap) wrap.classList.toggle("no-map", !on);
+    var note = document.getElementById("mapNote");
+    if (note){
+      note.textContent = on ? "" : "map needs positions \u00b7 board only";
+      note.title = on ? "" : "The positions for this match have not arrived yet. The scoreboard, the board and the " +
+        "player pages work without them, and the map appears on its own once they do.";
+    }
+    if (!on && VIEW === "map") setView("board", false);
+  }
+
+  function setView(view, remember){
+    VIEW = VIEWS[view] ? view : "map";
+    var noMap = document.querySelector(".wrap");
+    if (view === "map" && noMap && noMap.classList.contains("no-map")){ view = "board"; VIEW = "board"; }
+    var wrap = document.querySelector(".wrap");
+    if (wrap) wrap.setAttribute("data-view", VIEW);
+    Array.prototype.forEach.call(document.querySelectorAll("#views button"), function(b){
+      b.classList.toggle("on", b.getAttribute("data-v") === VIEW);
+    });
+    var who = document.getElementById("dockWho");
+    var fp = playerAt(sel);
+    if (who) who.textContent = fp ? fp.name : "";
+    renderActiveView();
+    // the map is resized by CSS on a view change and the band lives in pixels, so both are re-measured here rather
+    // than waiting for a window resize that will never come. The career tab has neither: its stage and its band are
+    // hidden, so measuring them would hand the plot a floor of 226 px and rebuild forty strips into nodes nobody can
+    // see. Cheap to skip, and the next view change measures everything again.
+    if (VIEW !== "season"){
+      fitPlot();
+      if (MATCH.loaded){
+        buildTimeline();
+        markStrip(activeCol());
+        paintTimeline();
+        paintAll();
+      }
+    }
+    paintMenuScope();          // the menu follows the tab: its own groups, plus the ones every tab needs
+    if (remember !== false) cachePut(VIEW_STORE, VIEW);
+  }
+
+  /* ================= ONE SELECTION, FOUR PANELS =================
+     A row in the scoreboard, a card in the board, a marker on the map, a portrait in the band and a line in the feed
+     are all the same player, and they all call focusSet()/focusToggle(). Nothing keeps its own idea of who is
+     focused, so the timeline, the map, the feed and the panels cannot drift apart: they are one state read five ways.
+     The timeline follows it too - with a player focused the band stops drawing the team lead and draws THAT player's
+     net worth against the player in the same slot on the other team, with his kills above the line and his deaths
+     below. Clicking him again clears the focus and the lead comes back. */
+  function playerAt(i){ return (i === null || i === undefined) ? null : (players[Number(i)] || null); }
+
+  /* ---------------- a Steam account, drawn the way the page draws things ----------------
+     The companion resolves names only, so the avatar is fetched once per account from the provider and kept in this
+     browser for a week; a failure is silent and the mark keeps its place, because a missing picture must not shift a
+     single row. Steam's own blue is the one colour on this page that is not a patron colour, and it is used for the
+     mark alone, so a Steam account reads as an account and never as a team. */
+  var AV_KEY = CACHE_PREFIX + "avatars";
+  var AV = (function(){ try { return JSON.parse(localStorage.getItem(AV_KEY) || "{}") || {}; } catch (e) { return {}; } })();
+  var avAsked = {};
+  function avSave(){ try { localStorage.setItem(AV_KEY, JSON.stringify(AV)); } catch (e) { /* no store */ } }
+  function ensureAvatars(ids){
+    var want = [], seen = {};
+    (ids || []).forEach(function(a){
+      var k = String(a || "");
+      if (!k || seen[k]) return;
+      seen[k] = 1;
+      var rec = AV[k];
+      if (rec && (rec.at || 0) > Date.now() - 7 * 24 * 3600 * 1000) return;
+      if (avAsked[k]) return;
+      avAsked[k] = 1;
+      want.push(k);
+    });
+    if (!want.length) return;
+    var url = API + "/players/steam?account_ids=" + want.slice(0, 100).join(",");
+    fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url)).then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(list){
+      if (!list || !list.length) return;
+      list.forEach(function(x){
+        var id = String(x.account_id || x.accountId || "");
+        if (!id) return;
+        AV[id] = { avatar: x.avatar || x.avatarfull || x.avatarmedium || "", name: x.personaname || "", at: Date.now() };
+      });
+      avSave();
+      if (typeof renderActiveView === "function") renderActiveView();
+    }).catch(function(){ /* the mark stays */ });
+  }
+  function steamChip(account, cls){
+    var id = String(account || "");
+    if (!id) return "";
+    var rec = AV[id] || null;
+    return '<span class="schip' + (cls ? " " + cls : "") + '" title="Steam account ' + esc(id) +
+      (rec && rec.name ? " \u00b7 " + esc(rec.name) : "") + '">' +
+      (rec && rec.avatar ? '<img src="' + esc(rec.avatar) + '" alt="">' : '<i class="dot"></i>') + "</span>";
+  }
+  /* THE BEST OF EACH TEAM, from the record's own mvp_rank (1 is the best). Two players carry it, one per side, and the
+     panels say which they are rather than leaving it to be inferred from a column. */
+  function teamMvps(){
+    var out = { 1: null, 2: null };
+    players.forEach(function(q){
+      var r = Number(q.mvp) || 0;
+      if (!(r > 0)) return;
+      var cur = out[q.team];
+      if (cur === null || r < (Number(players[cur].mvp) || 99)) out[q.team] = q.i;
+    });
+    return out;
+  }
+  function mvpTag(p){
+    if (!p) return "";
+    var m = teamMvps()[p.team];
+    if (m === null || m !== p.i) return "";
+    return '<span class="mk mvp" title="mvp_rank ' + esc(String(p.mvp)) + ' \u00b7 the best player on ' +
+      esc(teamLabel(p.team)) + '">MVP ' + esc(String(p.mvp)) + "</span>";
+  }
+  function focusSet(i){
+    var n = Number(i);
+    sel = (i === null || i === undefined || !isFinite(n) || !playerAt(n)) ? null : n;
+    afterFocus();
+  }
+  function focusToggle(i){
+    var n = Number(i);
+    sel = (sel === n) ? null : (playerAt(n) ? n : null);
+    afterFocus();
+  }
+  function afterFocus(){
+    var p = playerAt(sel), who = document.getElementById("dockWho");
+    if (who) who.textContent = p ? p.name : "";
+    if (VIEW === "vs" && p && VS.a === null) VS.a = p.i;
+    if (VIEW === "player") renderDossier();
+    else if (VIEW === "table") markTableFocus();
+    else if (VIEW === "vs") renderVS();
+    if (DURATION) buildTimeline();
+    paintAll();
+  }
+  /* The player the PLAYER panel opens on: the focused one; else the one the page was told to show (#p=<slot>); else
+     the richest player on team 1, which is the side the map draws at the bottom. Never a guess presented as a fact -
+     the head says which of the three it used. */
+  function defaultPlayer(){
+    var p = playerAt(sel);
+    if (p) return p;
+    /* WHO THE PAGE OPENS ON. `#you=` (or `#p=`) names the local player by ACCOUNT ID, which is what the record
+       carries and what the ingest ledger records - 417558716 on this machine, at slot 5, 7, 9 or 11 depending on the
+       match. A bare slot is still accepted. With neither, the richest player of team 1 stands in, and the head says
+       nothing about being "you" because it is not. */
+    // an explicit "show me this one" wins over the default identity: #p= is a request, #you= is who you are
+    if (HASH.p !== undefined){
+      var asked = players.filter(function(q){ return String(q.slot) === String(HASH.p); })[0];
+      if (asked) return asked;
+    }
+    if (YOU !== null && playerAt(YOU)) return playerAt(YOU);
+    if (YOU_ID){
+      var byId = players.filter(function(q){ return String(q.account || "") === String(YOU_ID); })[0] ||
+                 players.filter(function(q){ return String(q.slot) === String(YOU_ID); })[0];
+      if (byId) return byId;
+    }
+    var t1 = players.filter(function(q){ return q.team === 1; });
+    t1.sort(function(a, b){ return (worthAt(b, clockT) || 0) - (worthAt(a, clockT) || 0); });
+    return t1[0] || players[0] || null;
+  }
+  function renderActiveView(){
+    if (VIEW === "season") renderSeason();
+    else if (VIEW === "board") renderBoard();
+    else if (VIEW === "table") renderTable();
+    else if (VIEW === "player") renderDossier();
+    else if (VIEW === "vs") renderVS();
+  }
+  /* The panels are built from the roster, and the roster arrives after the view is restored. One signature decides
+     whether the open panel still matches what it was built from - the view, the match, how many players, who is
+     focused - so a loaded match rebuilds the panel it found empty, and a normal paint only writes numbers. */
+  var VIEWBUILT = "";
+  function paintActiveView(){
+    if (VIEW === "map" || VIEW === "board") return;
+    var sig = VIEW + "|" + (MATCH.id || "") + "|" + players.length + "|" + (sel === null ? "-" : sel) +
+      "|" + (VIEW === "vs" ? (VS.a + ":" + VS.b) : "");
+    if (sig !== VIEWBUILT){
+      VIEWBUILT = sig;
+      renderActiveView();
+      return;
+    }
+    if (VIEW === "table") paintTableClock();
+    else if (VIEW === "player") paintDossierClock();
+    else if (VIEW === "vs") paintVSClock();
+  }
+
+  /* ---------------- the scoreboard ----------------
+     Twelve rows, one grid, every cell read at the playhead by the same readers the board uses (kdaAt, worthAt,
+     sampleAt), so the two views cannot disagree about a match. A column header sorts; a row focuses; the seek button
+     in the last cell walks that player's deaths, which is the timeline link a scoreboard needs. */
+  var SB_COLS = [
+    { k: "hero", l: "player", cls: "l" },
+    { k: "lvl", l: "lv" },
+    { k: "kda", l: "k / d / a" },
+    { k: "net", l: "souls" },
+    { k: "spm", l: "souls / min" },
+    { k: "lh", l: "last hits" },
+    { k: "dn", l: "denies" },
+    { k: "dmg", l: "dmg" },
+    { k: "heal", l: "heal" },
+    { k: "taken", l: "taken" }
+  ];
+  var SB = { key: "net", dir: -1 };
+  function sbNum(p, key, t){
+    var s = sampleAt(p, t), kda = kdaAt(p, t), w = worthAt(p, t);
+    if (key === "lvl") return levelAt(p, t) || 0;
+    if (key === "kda") return kda.k * 1000000 + kda.d * 1000 + (kda.a === null ? 0 : kda.a);
+    if (key === "net") return w === null ? -1 : w;
+    if (key === "spm") return (w === null || !(t > 60)) ? -1 : w / (t / 60);
+    if (!s) return -1;
+    if (key === "lh") return Number(s.creep_kills) || 0;
+    if (key === "dn") return Number(s.denies) || 0;
+    if (key === "dmg") return Number(s.player_damage) || 0;
+    if (key === "heal") return Number(s.player_healing) || 0;
+    if (key === "taken") return Number(s.player_damage_taken) || 0;
+    return 0;
+  }
+  function sbCell(p, key, t){
+    if (key === "kda") return kdaText(kdaAt(p, t));
+    var v = sbNum(p, key, t);
+    if (key === "lvl") return v ? String(v) : "\u2014";
+    if (v < 0) return "\u2014";
+    return thousands(Math.round(v));
+  }
+  function sbHead(){
+    var note = document.getElementById("sbSort");
+    if (!note) return;
+    var c = SB_COLS.filter(function(x){ return x.k === SB.key; })[0];
+    note.textContent = SB.key === "hero" ? "in team order"
+      : "sorted by " + (c ? c.l : SB.key) + (SB.dir > 0 ? ", ascending" : ", descending");
+  }
+  function markTableFocus(){
+    var host = document.getElementById("sbWrap");
+    if (!host) return;
+    Array.prototype.forEach.call(host.querySelectorAll("tbody tr"), function(tr){
+      tr.classList.toggle("foc", sel !== null && Number(tr.getAttribute("data-i")) === sel);
+    });
+  }
+  function renderTable(){
+    var host = document.getElementById("sbWrap");
+    if (!host) return;
+    sbHead();
+    if (!MATCH.loaded || !players.length){
+      host.innerHTML = '<div class="dempty">no match loaded</div>';
+      return;
+    }
+    var t = clockT, list = players.slice();
+    if (SB.key === "hero"){
+      list.sort(function(a, b){ return (a.team - b.team) || ((a.slot || 0) - (b.slot || 0)); });
+    } else {
+      list.sort(function(a, b){
+        var d = sbNum(a, SB.key, t) - sbNum(b, SB.key, t);
+        return d === 0 ? (a.team - b.team) : SB.dir * d;
+      });
+    }
+    var rows = list.map(function(p){
+      return '<tr data-i="' + p.i + '" class="t' + p.team + (sel === p.i ? " foc" : "") +
+        (YOU !== null && p.i === YOU ? " you" : "") + '">' +
+        SB_COLS.map(function(c){
+          if (c.k === "hero"){
+            return '<td class="l bar"><span class="wid">' + avatar(p) + '<span><span class="hname">' +
+              esc(p.name) + "</span>" + (nameOf(p) ? '<span class="acct">' + esc(nameOf(p)) + "</span>" : "") +
+              (teamMvps()[p.team] === p.i ? '<span class="mvph" title="mvp_rank ' + esc(String(p.mvp)) + '">MVP</span>' : "") +
+              "</span></span></td>";
+          }
+          return '<td data-k="' + c.k + '"' + (c.k === "net" ? ' class="gold"' : c.k === "kda" ? ' class="kda"' : "") +
+            ">" + esc(sbCell(p, c.k, t)) + "</td>";
+        }).join("") +
+        // the triangle is the transport's own glyph: Pulp has no single guillemet, so it drew an empty box
+        '<td class="l"><button class="seek" data-seek="' + p.i + '" title="seek to ' + esc(p.name) +
+          "\u2019s next death\">&#9654;</button></td></tr>";
+    }).join("");
+    host.innerHTML = '<table class="sbt"><thead><tr>' + SB_COLS.map(function(c){
+      return '<th class="' + (c.cls || "") + (SB.key === c.k ? " on" : "") + (SB.dir > 0 ? " up" : "") +
+        '" data-sk="' + c.k + '">' + c.l + "</th>";
+    }).join("") + '<th class="l">&nbsp;</th></tr></thead><tbody>' + rows + "</tbody></table>";
+  }
+  function paintTableClock(){
+    var host = document.getElementById("sbWrap");
+    if (!host || !MATCH.loaded) return;
+    var t = clockT;
+    Array.prototype.forEach.call(host.querySelectorAll("tbody tr"), function(tr){
+      var p = playerAt(tr.getAttribute("data-i"));
+      if (!p) return;
+      Array.prototype.forEach.call(tr.querySelectorAll("td[data-k]"), function(td){
+        var v = sbCell(p, td.getAttribute("data-k"), t);
+        if (td.textContent !== v) td.textContent = v;
+      });
+      tr.classList.toggle("foc", sel !== null && p.i === sel);
+    });
+  }
+  /* Seek to a player's next death, or back to the last one once the clock is past them all. The ping is the map's
+     own: the death position the record carries, not an interpolated marker. */
+  function seekNextDeath(i){
+    var p = playerAt(i);
+    if (!p) return;
+    var mine = deaths.filter(function(d){ return d.slot === p.slot; });
+    if (!mine.length) return;
+    var next = null;
+    for (var k = 0; k < mine.length; k++){ if (mine[k].t > clockT + 1){ next = mine[k]; break; } }
+    var d = next || mine[mine.length - 1];
+    seekTo(d.t);
+    pingAt(d.u, d.v, p.team === 2 ? "var(--sapphire)" : "var(--amber)");
+    focusSet(p.i);
+  }
+
+  /* ---------------- THE SEASON, KEPT ON THIS DISK ----------------
+     Every match the panel opens leaves a compact record in this browser: the fields a "wrapped" needs and nothing
+     more, with a single entry per match id so opening a match twice updates that entry rather than adding a second,
+     and capped so the store cannot grow without bound. The companion's archive stays the full document; this is the
+     index that outlives the provider's retention, because a season summary needs a year of matches and the API's
+     copy is only guaranteed for weeks. */
+  var SEASON_KEY = CACHE_PREFIX + "season";
+  function seasonLoad(){
+    try { var raw = localStorage.getItem(SEASON_KEY); return raw ? JSON.parse(raw) : []; } catch (e) { return []; }
+  }
+  function seasonSave(list){
+    try { localStorage.setItem(SEASON_KEY, JSON.stringify(list.slice(-500))); } catch (e) { /* no store */ }
+  }
+  function seasonRecord(){
+    if (!MATCH.loaded || !players.length || !YOU_ID || !DURATION) return;
+    var me = players.filter(function(q){ return String(q.account) === String(YOU_ID); })[0];
+    if (!me) return;
+    var t = DURATION, kda = kdaAt(me, t), worth = worthAt(me, t), smp = sampleAt(me, t) || {};
+    var win = winnerTeam();
+    var rec = {
+      id: String(MATCH.id), t: Math.round(t), hero: me.hero, slot: me.slot,
+      win: win === me.team ? 1 : 0, team: me.team,
+      k: kda.k, d: kda.d, a: kda.a === null ? 0 : kda.a, souls: Math.round(worth || 0),
+      gpm: Math.round((worth || 0) / (t / 60)),
+      dmg: Number(smp.player_damage) || 0, taken: Number(smp.player_damage_taken) || 0,
+      heal: Number(smp.player_healing) || 0,
+      // the record's last_hits, not stats.creep_kills: they are different counters (291 against 181 on a measured
+      // match, and last_hits can even exceed possible_creeps), so the season must keep the record's own number
+      lh: Number(me.last_hits) || Number(smp.creep_kills) || 0,
+      dn: Number(smp.denies) || Number(me.denies) || 0,
+      mit: Number(smp.damage_mitigated) || 0,          // damage mitigated
+      boss: Number(smp.boss_damage) || 0,              // objective damage
+      mvp: Number(me.mvp) || 0,                        // 1..3, exactly three players per match
+      mode: Number((MI && MI.match_mode) !== undefined ? MI.match_mode : -1),
+      // WHEN THE MATCH WAS PLAYED, not when this browser opened it. Without it a window filter would answer "what did I
+      // look at this week", which is not the question a career asks. Records written before this field fall back to
+      // `at`, and the filter row says which it used rather than pretending the difference away.
+      st: Number((MI && MI.start_time) || 0),
+      at: Date.now(),
+      rank: me.rank ? {
+        d: Number(me.rank.initial_display_rank) || 0,
+        rp: Number(me.rank.final_flat_progress) || 0,
+        rp0: Number(me.rank.initial_flat_progress) || 0,
+        delta: Number(me.rank.desired_progress_change) || 0,
+        streak: Number(me.rank.initial_win_streak) || 0,
+        prot: !!me.rank.consumed_demotion_protection
+      } : null,
+      // the teammates are kept as well, because "who do I win with" cannot be answered from my own line alone
+      mates: players.filter(function(q){ return q.team === me.team && q.i !== me.i; }).map(function(q){
+        var kd = kdaAt(q, t), nm = "";
+        try { nm = nameOf(q) || ""; } catch (e) { nm = ""; }
+        return { a: q.account || "", nm: nm, h: q.hero, k: kd.k, d: kd.d, a: kd.a === null ? 0 : kd.a };
+      })
+    };
+    var list = seasonLoad().filter(function(x){ return x && x.id !== rec.id; });
+    list.push(rec);
+    seasonSave(list);
+    seasonRender();
+    ensureAvatars([YOU_ID].concat(keepLoad().map(function(k){ return k.a; }))
+      .concat((list[list.length - 1] && list[list.length - 1].mates || []).map(function(m){ return m.a; })));
+    // a match you opened is a match this browser can offer to the shared store, if sharing is switched on
+    if (SHARE.on) shareOne(rec.id);
+  }
+  function seasonRender(){
+    // the Player tab's card, NOT the Career section: both used to answer to #pvSeason, so this wrote through whichever
+    // node came first in the document and a third one would have broken it silently
+    var host = document.getElementById("pvSeasonCard"), cap = document.getElementById("pvSeasonCap");
+    if (!host) return;
+    var list = seasonLoad().filter(function(x){ return x && x.id; });
+    if (!list.length){
+      host.innerHTML = '<div class="dempty">nothing recorded for this season yet \u00b7 every match opened here ' +
+        'is added to it once, and that list is what a wrapped is built from</div>';
+      if (cap) cap.textContent = "";
+      return;
+    }
+    var n = list.length, w = 0, k = 0, d = 0, a = 0, souls = 0, best = {}, secs = 0;
+    list.forEach(function(x){
+      w += x.win ? 1 : 0; k += x.k || 0; d += x.d || 0; a += x.a || 0;
+      souls += x.souls || 0; secs += x.t || 0;
+      var hero = x.hero || "unknown";
+      best[hero] = best[hero] || { n: 0, w: 0, k: 0, d: 0 };
+      best[hero].n++; best[hero].w += x.win ? 1 : 0; best[hero].k += x.k || 0; best[hero].d += x.d || 0;
+    });
+    var top = Object.keys(best).sort(function(p1, p2){ return best[p2].n - best[p1].n; }).slice(0, 5);
+    host.innerHTML = '<div class="tiles">' +
+      [["matches", n, "recorded on this machine"],
+       ["won", w + " / " + n, n ? Math.round((w / n) * 100) + "% of them" : ""],
+       ["k / d / a", k + " / " + d + " / " + a, "totals across the season"],
+       ["souls / min", secs ? thousands(Math.round(souls / (secs / 60))) : "\u2014", thousands(souls) + " in total"],
+       ["played", secs >= 5400 ? (Math.round(secs / 360)) / 10 + " h" : Math.round(secs / 60) + " min", "match time"]
+      ].map(function(x){
+        return '<div class="tile"><span>' + x[0] + "</span><b>" + esc(String(x[1])) + "</b><i>" + esc(x[2]) + "</i></div>";
+      }).join("") + "</div>" +
+      '<div style="margin-top:8px">' + top.map(function(h){
+        var b = best[h];
+        return '<div class="drow"><span class="tx">' + esc(h) + '</span><span class="ttk">' +
+          b.n + " played \u00b7 " + b.w + " won \u00b7 " + b.k + "/" + b.d + "</span></div>";
+      }).join("") + "</div>";
+    if (cap) cap.textContent = n + " match" + (n === 1 ? "" : "es") + " \u00b7 kept in this browser";
+  }
+
+  /* ---------------- the season, as a page ----------------
+     The same grammar as every other panel: hairline cards, a micro-label in Pulp, one figure in Reaver. The bars are a
+     share of the busiest agent, not of a score, so they answer "who do I actually play" at a glance. */
+  function seasonGroup(list, pick){
+    var out = {};
+    list.forEach(function(x){
+      var key = pick(x);
+      if (!key) return;
+      out[key] = out[key] || { n: 0, w: 0, k: 0, d: 0, a: 0, souls: 0, secs: 0 };
+      var g = out[key];
+      g.n++; g.w += x.win ? 1 : 0; g.k += x.k || 0; g.d += x.d || 0; g.a += x.a || 0;
+      g.souls += x.souls || 0; g.secs += x.t || 0;
+    });
+    return out;
+  }
+  function seasonBars(groups, what, note){
+    var keys = Object.keys(groups).sort(function(x, y){ return groups[y].n - groups[x].n; }).slice(0, 8);
+    if (!keys.length) return '<div class="dempty">nothing recorded yet</div>';
+    var max = groups[keys[0]].n;
+    return keys.map(function(k){
+      var g = groups[k], pct = max ? Math.round((g.n / max) * 100) : 0;
+      var rate = g.n ? Math.round((g.w / g.n) * 100) : 0;
+      // A teammate's percentage is YOUR result in the matches they turned up in, not theirs: the record carries your
+      // outcome, not theirs. Saying so in the title is the difference between a stat and a misreading.
+      var why = what === "together" ? g.w + " of " + g.n + " won when they were on your team"
+                                    : g.w + " of " + g.n + " won";
+      var howmany = what === "together" ? "matches you opened with them" : "games";
+      return '<div class="sxrow"><span class="h">' + esc(k) + "</span>" +
+        '<span class="b"><i style="width:' + pct + '%"></i></span>' +
+        '<span class="n" title="' + esc(howmany) + '">' + g.n + "</span>" +
+        '<span class="r" title="' + esc(why) + '">' + rate + "%</span>" +
+        '<span class="k" title="kills / deaths / assists across these games">' + g.k + "/" + g.d + "/" + g.a + "</span></div>";
+    }).join("") + (note ? '<div class="dempty" style="margin-top:6px">' + esc(note) + "</div>" : "");
+  }
+  /* ---------------- the career's one filter row ----------------
+     A career that cannot be narrowed is a career nobody can read: "won 1 of 2" and "won 19 of 38 ranked this season"
+     are different answers to the same question, and both are true. Every card below is computed from the rows this
+     returns, and every caption says how many rows it counted.
+
+     The two date constants are the provider's own, not guesses: /v1/patches/big-days puts the last map patch at
+     2026-09-29T20:25:11Z (the streets this page draws) and /v1/assets/ranked-seasons puts Beta Season 2's start at
+     1793908800. They are presets over records already on this disk, not a claim about the live season; a later pass
+     fetches both so they cannot rot. */
+  var SX_FILTER_KEY = CACHE_PREFIX + "sxfilter";
+  var SX_PATCH = 1790713511;                 // 2026-09-29T20:25:11Z, the canonical value from /v1/patches/big-days
+  var SX_SEASON2 = 1793908800;               // 2026-11-05T20:00:00Z, Beta Season 2 interval 2 start
+  var SX_FILTER = (function(){
+    var out = { mode: "all", win: "all", hero: "" };
+    try {
+      var raw = JSON.parse(localStorage.getItem(SX_FILTER_KEY) || "null");
+      if (raw && typeof raw === "object"){
+        if (raw.mode === "ranked" || raw.mode === "standard") out.mode = raw.mode;
+        if (raw.win) out.win = String(raw.win);
+        if (raw.hero) out.hero = String(raw.hero);
+      }
+    } catch (e) { /* no store: the defaults are the honest answer */ }
+    return out;
+  })();
+  function sxSaveFilter(){
+    try { localStorage.setItem(SX_FILTER_KEY, JSON.stringify(SX_FILTER)); } catch (e) { /* no store */ }
+  }
+  /* ranked is the record's own mode where it has one, and the presence of rank data where it does not: a record
+     written before `mode` existed still knows whether the match moved a rank */
+  function sxIsRanked(x){ return Number(x.mode) === 4 || !!(x.rank && x.rank.rp); }
+  function sxWhen(x){
+    // when the match was played; a record written before `st` existed falls back to when it was opened, which is a
+    // different question and is why the filter row states the window rather than assuming it
+    return Number(x.st) || Math.round((x.at || 0) / 1000);
+  }
+  function sxFrom(kind){
+    kind = String(kind || "");
+    // a date picked in the calendar is its own case: "since 27 Nov" is a timestamp, not a preset name
+    if (kind.indexOf("since:") === 0) return Number(kind.slice(6)) || 0;
+    if (kind === "patch") return SX_PATCH;
+    if (kind === "season") return SX_SEASON2;
+    if (kind === "today"){ var d = new Date(); d.setHours(0, 0, 0, 0); return Math.round(d.getTime() / 1000); }
+    if (kind === "7") return Math.round(Date.now() / 1000) - 7 * 86400;
+    if (kind === "30") return Math.round(Date.now() / 1000) - 30 * 86400;
+    return 0;
+  }
+  function sxFromLabel(kind){
+    kind = String(kind || "");
+    if (kind.indexOf("since:") === 0) return "since " + sxDate(Number(kind.slice(6)));
+    var names = { all: "any time", today: "today", "7": "7 days", "30": "30 days", patch: "this patch",
+                  season: "this season" };
+    return names[kind] || kind;
+  }
+  function sxFiltered(list){
+    var from = sxFrom(SX_FILTER.win);
+    return list.filter(function(x){
+      if (SX_FILTER.mode === "ranked" && !sxIsRanked(x)) return false;
+      if (SX_FILTER.mode === "standard" && sxIsRanked(x)) return false;
+      if (SX_FILTER.hero && x.hero !== SX_FILTER.hero) return false;
+      if (from && sxWhen(x) < from) return false;
+      return true;
+    });
+  }
+  function sxPaintFilter(all){
+    var host = document.getElementById("sxFilter");
+    if (!host) return;
+    Array.prototype.forEach.call(host.querySelectorAll("button[data-f]"), function(b){
+      var f = b.getAttribute("data-f"), k = b.getAttribute("data-k");
+      b.classList.toggle("on", String(SX_FILTER[f] || "all") === k);
+    });
+    /* the hero list is what has actually been recorded, not the game's sixty-five heroes: a picker full of heroes this
+       browser has never seen would be a list of empty answers */
+    var sel = document.getElementById("sxHero");
+    if (sel){
+      var heroes = {}, keys = [];
+      (all || []).forEach(function(x){ if (x.hero) heroes[x.hero] = 1; });
+      // the provider's history names heroes this browser has never opened a match with, and the picker must offer them
+      (CAREER.hist || []).forEach(function(r){ if (r) heroes[heroNameOf(r.hero_id)] = 1; });
+      keys = Object.keys(heroes).sort();
+      var sig = keys.join("|");
+      if (sel.getAttribute("data-sig") !== sig){
+        sel.innerHTML = '<option value="">every hero</option>' + keys.map(function(h){
+          return '<option value="' + esc(h) + '">' + esc(h) + "</option>";
+        }).join("");
+        sel.setAttribute("data-sig", sig);
+      }
+      sel.value = heroes[SX_FILTER.hero] ? SX_FILTER.hero : "";
+    }
+    var n = document.getElementById("sxCount");
+    var rb = document.getElementById("sxRangeBtn");
+    if (rb) rb.textContent = sxFromLabel(SX_FILTER.win);
+    if (n){
+      var shown = sxFiltered(all || []).length, bits = [];
+      if (SX_FILTER.mode !== "all") bits.push(SX_FILTER.mode);
+      if (SX_FILTER.win !== "all") bits.push(sxFromLabel(SX_FILTER.win));
+      if (SX_FILTER.hero) bits.push(SX_FILTER.hero);
+      n.innerHTML = "<b>" + shown + "</b> of " + (all || []).length + " match" +
+        ((all || []).length === 1 ? "" : "es") + (bits.length ? " \u00b7 " + esc(bits.join(" \u00b7 ")) : "") +
+        ((CAREER.hist || []).length ? " \u00b7 " + CAREER.hist.length + " recorded from the provider" : "");
+    }
+  }
+  /* ---------------- the window, as a calendar ----------------
+     One button in the header, one small panel behind it: the presets on the left and the month on the right, with a dot
+     under every day this account has a match on. Clicking a date means "since that day", which is the question a range
+     of buttons cannot ask. The month arrows move one month at a time and never scroll anything. */
+  var SX_CAL = { month: null };
+  function sxCalOpen(on){
+    var cal = document.getElementById("sxCal"), btn = document.getElementById("sxRangeBtn");
+    if (!cal) return;
+    cal.classList.toggle("on", !!on);
+    if (btn) btn.setAttribute("aria-expanded", on ? "true" : "false");
+    if (on) sxCalPaint();
+  }
+  function sxCalIsOpen(){
+    var cal = document.getElementById("sxCal");
+    return !!(cal && cal.classList.contains("on"));
+  }
+  function sxDayKey(d){ return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+  /* which days have matches, from BOTH sources and never through the filter: a calendar that hides the days you played
+     because of the window you picked would be useless at exactly the moment you want it */
+  function sxPlayedDays(){
+    var out = {}, seen = {};
+    function add(sec){
+      var t = Number(sec) || 0;
+      if (!t) return;
+      var k = sxDayKey(new Date(t * 1000));
+      out[k] = (out[k] || 0) + 1;
+    }
+    (CAREER.hist || []).forEach(function(r){ if (r) add(r.start_time); });
+    seasonLoad().forEach(function(x){
+      if (!x || !x.id || seen[x.id]) return;
+      seen[x.id] = 1;
+      add(sxWhen(x));
+    });
+    return out;
+  }
+  function sxCalPaint(){
+    var grid = document.getElementById("sxCalGrid"), title = document.getElementById("sxCalTitle"),
+        foot = document.getElementById("sxCalFoot");
+    if (!grid) return;
+    var now = new Date();
+    if (!SX_CAL.month) SX_CAL.month = new Date(now.getFullYear(), now.getMonth(), 1);
+    var first = new Date(SX_CAL.month.getFullYear(), SX_CAL.month.getMonth(), 1);
+    var mon = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+    if (title) title.textContent = mon[first.getMonth()] + " " + first.getFullYear();
+    var played = sxPlayedDays();
+    var todayKey = sxDayKey(now);
+    var win = String(SX_FILTER.win || "");
+    var selKey = win.indexOf("since:") === 0 ? sxDayKey(new Date(Number(win.slice(6)) * 1000)) : "";
+    var html = ["Mo","Tu","We","Th","Fr","Sa","Su"].map(function(d){
+      return '<span class="dw">' + d + "</span>";
+    }).join("");
+    // monday first, because a week that starts on Sunday is a week nobody here means
+    var lead = (first.getDay() + 6) % 7, i, d, dt, k, cls;
+    for (i = 0; i < lead; i++) html += '<button class="gap" disabled></button>';
+    var days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    for (d = 1; d <= days; d++){
+      dt = new Date(first.getFullYear(), first.getMonth(), d);
+      k = sxDayKey(dt);
+      cls = (played[k] ? " played" : "") + (k === todayKey ? " today" : "") + (k === selKey ? " sel" : "");
+      html += '<button class="' + cls.trim() + '" data-day="' + Math.round(dt.getTime() / 1000) + '" title="' +
+        esc(d + " " + mon[first.getMonth()] + (played[k] ? " \u00b7 " + played[k] + " match" + (played[k] === 1 ? "" : "es") : "")) +
+        '">' + d + "</button>";
+    }
+    grid.innerHTML = html;
+    if (foot) foot.innerHTML = "a dot is a day with a match \u00b7 clicking a date means <b>since that day</b>";
+  }
+  function sxCalShift(months){
+    var base = SX_CAL.month || new Date();
+    SX_CAL.month = new Date(base.getFullYear(), base.getMonth() + months, 1);
+    sxCalPaint();
+  }
+  // a click anywhere outside the calendar closes it: one listener on the document, added once
+  document.addEventListener("click", function(ev){
+    if (!sxCalIsOpen()) return;
+    var wrap = document.getElementById("sxRangeWrap");
+    if (wrap && wrap.contains(ev.target)) return;
+    sxCalOpen(false);
+  });
+  function renderSeason(){
+    var all = seasonLoad().filter(function(x){ return x && x.id; });
+    sxPaintFilter(all);
+    // one ask per half hour, in parallel, and it paints itself when it answers; a career whose local record is empty
+    // still gets a page from it, which is the whole point of asking the provider at all
+    careerEnsure();
+    var list = sxFiltered(all);
+    var sum = document.getElementById("sxSummary");
+    if (!sum) return;
+    /* WHOSE CAREER THIS IS. It opens on your account, because a career page that does not say whose it is reads as
+       somebody else's. The name comes from whichever player in the last recorded match carried that account. */
+    var who = document.getElementById("sxWho");
+    if (who){
+      var meName = "", meHero = "", seen = 0;
+      list.forEach(function(x){ if (x.hero) seen++; });
+      if (YOU !== null && players[YOU] && YOU_ID && String(players[YOU].account) === String(YOU_ID)){
+        try { meName = nameOf(players[YOU]) || ""; } catch (e) { meName = ""; }
+        meHero = players[YOU].name || "";
+      }
+      who.innerHTML = '<div class="dhead" style="border-bottom:0;padding-bottom:2px">' +
+        (players[YOU] ? avatar(players[YOU]) : "") +
+        '<div class="id"><b>' + esc(meName || YOU_ID || "nobody named") + "</b>" +
+        '<span class="as">' + (meHero ? "as " + esc(meHero) + " in the last match" : "no match open") + "</span>" +
+        '<span class="acctline">' + (YOU_ID ? steamChip(YOU_ID) + " " + esc(String(YOU_ID)) : "no account id set") +
+        " \u00b7 " + all.length + " match" + (all.length === 1 ? "" : "es") + " recorded</span></div></div>";
+    }
+    /* TWO DIFFERENT EMPTIES, and they must not read the same: nothing recorded at all, or nothing inside the window the
+       reader chose. The second is the filter doing its job, not a fault, so it offers the way back. */
+    if (!list.length){
+      if (all.length){
+        sum.innerHTML = '<div class="dcard"><div class="dempty">no match in this window \u00b7 ' + all.length +
+          (all.length === 1 ? " match is" : " matches are") + ' recorded, and none of them match the filter row. ' +
+          '<button class="mini" id="sxWiden">show every match</button></div></div>';
+      } else {
+        sum.innerHTML = '<div class="dcard"><div class="dempty">nothing recorded yet \u00b7 every match you open here is ' +
+          'added once, and that list is what the career is built from</div></div>';
+      }
+      ["sxAgents", "sxBest", "sxMates", "sxForm", "sxRank"].forEach(function(id){
+        var el = document.getElementById(id); if (el) el.innerHTML = "";
+      });
+      var wid = document.getElementById("sxWiden");
+      if (wid) wid.addEventListener("click", function(){
+        SX_FILTER.mode = "all"; SX_FILTER.win = "all"; SX_FILTER.hero = ""; sxSaveFilter(); renderSeason();
+      });
+      // nothing local, but the provider may still have a hundred matches for this account: paint its cards
+      careerPaint();
+      return;
+    }
+    var n = list.length, w = 0, k = 0, d = 0, a = 0, souls = 0, secs = 0;
+    list.forEach(function(x){
+      w += x.win ? 1 : 0; k += x.k || 0; d += x.d || 0; a += x.a || 0; souls += x.souls || 0; secs += x.t || 0;
+    });
+    var best = list.slice().sort(function(x, y){
+      return (y.souls / Math.max(1, y.t)) - (x.souls / Math.max(1, x.t));
+    })[0];
+    sum.innerHTML = '<div class="tiles">' +
+      [["matches", n, n === all.length ? "recorded" : "of " + all.length + " recorded"],
+       ["won", w + " / " + n, n ? Math.round((w / n) * 100) + "% of them" : ""],
+       ["k / d / a", k + " / " + d + " / " + a, "totals"],
+       ["souls / min", secs ? thousands(Math.round(souls / (secs / 60))) : "\u2014", thousands(souls) + " in total"],
+       ["played", secs >= 5400 ? (Math.round(secs / 360)) / 10 + " h" : Math.round(secs / 60) + " min", "match time"],
+       ["best game", best ? thousands(best.souls) + " souls" : "\u2014", best ? esc(best.hero) : ""]
+      ].map(function(x){
+        return '<div class="tile"><span>' + x[0] + "</span><b>" + esc(String(x[1])) + "</b><i>" + esc(x[2]) + "</i></div>";
+      }).join("") + "</div>";
+
+    var agents = seasonGroup(list, function(x){ return x.hero; });
+    var el;
+    if ((el = document.getElementById("sxAgents"))) el.innerHTML = seasonBars(agents, "played");
+    var cap = document.getElementById("sxAgentCap");
+    if (cap) cap.textContent = Object.keys(agents).length + " agents";
+
+    if ((el = document.getElementById("sxBest"))){
+      var ranked = Object.keys(agents).filter(function(x){ return agents[x].n >= 3; })
+        .sort(function(x, y){
+          var rx = agents[x].w / agents[x].n, ry = agents[y].w / agents[y].n;
+          return (ry - rx) || (agents[y].n - agents[x].n);
+        });
+      var pick = ranked[0] || Object.keys(agents).sort(function(x, y){ return agents[y].n - agents[x].n; })[0];
+      /* THE CARD MUST NOT CONTRADICT ITSELF. With no agent on three games there is no "best by win rate", so the card
+         becomes what it can actually answer - the most played - and its caption says so, instead of printing a 0% win
+         rate under a heading that promised a winner. */
+      var bcap = document.getElementById("sxBestCap");
+      if (bcap) bcap.textContent = ranked.length ? "by win rate, three games or more"
+                                                 : "most played \u00b7 no agent has three games yet";
+      if (!pick){ el.innerHTML = '<div class="dempty">nothing recorded yet</div>'; }
+      else {
+        var g = agents[pick];
+        el.innerHTML = '<div style="display:flex;align-items:baseline;gap:9px">' +
+          '<b style="font-family:var(--f-sans);font-size:17px;color:var(--ink);font-weight:400">' + esc(pick) + "</b>" +
+          '<span class="cap">' + g.n + " games</span></div>" +
+          '<div class="tiles" style="margin-top:7px"><div class="tile"><span>win rate</span><b>' +
+          Math.round((g.w / g.n) * 100) + "%</b><i>" + g.w + " of " + g.n + "</i></div>" +
+          '<div class="tile"><span>k / d / a</span><b>' + g.k + "/" + g.d + "/" + g.a + "</b><i>across them</i></div></div>" +
+          (ranked.length ? "" : '<div class="dempty" style="margin-top:6px">no agent has three games yet \u00b7 ' +
+            'showing the most played instead</div>');
+      }
+    }
+
+    /* TEAMMATES ARE ACCOUNT IDS, NOT HEROES. Grouping by hero merged two different people who happened to play the
+       same one; the record carries each player's account id, so that is the key and the resolved Steam name is the
+       label (with the hero as the fallback while a name has not been resolved yet). */
+    var mates = {}, mateNames = {};
+    list.forEach(function(x){
+      (x.mates || []).forEach(function(m){
+        if (!m) return;
+        var key = m.a || (m.h ? "hero:" + m.h : "");
+        if (!key) return;
+        mates[key] = mates[key] || { n: 0, w: 0, k: 0, d: 0, a: 0 };
+        var g2 = mates[key];
+        g2.n++; g2.w += x.win ? 1 : 0; g2.k += m.k || 0; g2.d += m.d || 0; g2.a += m.a || 0;
+        if (m.nm) mateNames[key] = m.nm;
+        else if (!mateNames[key]) mateNames[key] = m.h || key;
+      });
+    });
+    var byName = {};
+    Object.keys(mates).forEach(function(k){ byName[mateNames[k] || k] = mates[k]; });
+    if ((el = document.getElementById("sxMates"))) el.innerHTML = seasonBars(byName, "together",
+      "grouped by Steam account \u00b7 a name we could not look up shows the hero instead");
+    var mcap = document.getElementById("sxMateCap");
+    if (mcap) mcap.textContent = Object.keys(mates).length + " " +
+      (Object.keys(mates).length === 1 ? "player" : "players") + " \u00b7 by account";
+
+    /* rank: what the badge is, what the last ranked matches moved, and the line they draw */
+    if ((el = document.getElementById("sxRank"))){
+      ensureRanks();
+      var ranked = list.filter(function(x){ return x.rank && x.rank.rp; })
+        .sort(function(x, y){ return (x.at || 0) - (y.at || 0); });
+      if (!ranked.length){
+        el.innerHTML = '<div class="dempty">no ranked match recorded yet \u00b7 ranked results, gains and losses ' +
+          'appear here once one is opened</div>';
+      } else {
+        var last = ranked[ranked.length - 1], first = ranked[0];
+        var total = last.rank.rp - first.rank.rp0;
+        var ups = ranked.filter(function(x){ return (x.rank.delta || 0) > 0; }).length;
+        var downs = ranked.filter(function(x){ return (x.rank.delta || 0) < 0; }).length;
+        el.innerHTML = '<div class="rankrow">' +
+            '<div class="badge" title="the badge you went into that match with \u00b7 the live badge and its picture come ' +
+              'from the provider, which this record does not ask yet">' +
+              "<b>" + esc(String(last.rank.d || "\u2014")) + "</b><span>" +
+              esc(rankLabel(last.rank.d)) + "</span></div>" +
+            '<div class="rpts"><b>' + thousands(last.rank.rp) + "</b><span>rank points</span></div>" +
+            '<div class="rtot ' + (total >= 0 ? "up" : "down") + '"><b>' + (total >= 0 ? "+" : "") + thousands(total) +
+              "</b><span>across " + ranked.length + " ranked</span></div>" +
+            '<div class="rstreak"><b>' + ups + " / " + downs + "</b><span>gained / lost</span></div>" +
+          "</div>" +
+          // ONE POINT IS NOT A LINE. A single ranked match drew a 900 x 64 empty box with a dot in its corner, which
+          // reads as a graph that failed. Say what it is instead; the line appears with the second match.
+          (ranked.length > 1
+            ? sparkline(ranked.map(function(x){ return x.rank.rp; }), 900, 64, total >= 0 ? "#5FE69E" : "#E8920C")
+            : '<div class="dempty" style="margin:4px 0 6px">one ranked match is a point, not a line \u00b7 the graph ' +
+              'appears with the second, and the whole history comes from the provider once this tab asks it</div>') +
+          '<div class="rlist">' + ranked.slice().reverse().slice(0, 8).map(function(x){
+            var d = x.rank.delta || 0;
+            return '<div class="drow"><span class="tx">' + esc(x.hero || "?") + " \u00b7 " +
+              (x.win ? "won" : "lost") + (x.rank.streak ? " \u00b7 streak " + x.rank.streak : "") + '</span>' +
+              '<span class="ttk ' + (d >= 0 ? "up" : "down") + '">' + (d >= 0 ? "+" : "") + thousands(d) +
+              " \u00b7 " + thousands(x.rank.rp) + "</span></div>";
+          }).join("") + "</div>";
+      }
+    }
+    var rcap = document.getElementById("sxRankCap");
+    if (rcap){
+      var rc = list.filter(function(x){ return x.rank && x.rank.rp; }).length;
+      rcap.textContent = rc ? rc + " ranked match" + (rc === 1 ? "" : "es") : "ranked only";
+    }
+
+    /* kept players: who they are, and how often they have turned up in a match you opened */
+    if ((el = document.getElementById("sxKeep"))){
+      var kept = keepLoad(), mateSeen = {};
+      list.forEach(function(x){
+        (x.mates || []).forEach(function(m){ if (m && m.a) mateSeen[m.a] = (mateSeen[m.a] || 0) + 1; });
+      });
+      el.innerHTML = kept.length ? kept.slice().reverse().map(function(k){
+        var n = mateSeen[String(k.a)] || 0;
+        return '<div class="drow"><span class="tx">' + steamChip(k.a) + " " + esc(k.nm || String(k.a)) +
+          '</span><span class="ttk">' + (n ? n + " " + (n === 1 ? "match" : "matches") + " with you"
+            : "not met yet") + '</span><button class="mini unkeep" data-a="' + esc(String(k.a)) + '">drop</button></div>';
+      }).join("") : '<div class="dempty">nobody kept yet \u00b7 open a player on the Player tab and press keep</div>';
+    }
+    var sc = document.getElementById("seasonCount");
+    if (sc) sc.textContent = all.length + " match" + (all.length === 1 ? "" : "es") + " recorded in this browser";
+    var sc2 = document.getElementById("seasonForgetNote");
+    if (sc2) sc2.textContent = all.length + " recorded \u00b7 forget them in Settings";
+    var kcap = document.getElementById("sxKeepCap");
+    if (kcap) kcap.textContent = keepLoad().length + " kept";
+
+    if ((el = document.getElementById("sxForm"))){
+      el.innerHTML = list.slice().sort(function(x, y){ return (y.at || 0) - (x.at || 0); }).slice(0, 24)
+        .map(function(x){
+          return '<span class="sxres ' + (x.win ? "w" : "l") + '" title="' + esc((x.hero || "?") + " \u00b7 " +
+            (x.win ? "won" : "lost") + " \u00b7 " + Math.round((x.t || 0) / 60) + " min \u00b7 " +
+            (x.k || 0) + "/" + (x.d || 0) + "/" + (x.a || 0)) + '">' + (x.win ? "W" : "L") + "</span>";
+        }).join("") || '<div class="dempty">nothing recorded yet</div>';
+    }
+    // the provider's cards go last, so they are never overwritten by the local ones that were just painted
+    careerPaint();
+    sxSetSec(SX_SEC, false);
+  }
+  (function(){
+    var b = document.getElementById("seasonForget");
+    if (b) b.addEventListener("click", function(){
+      try { localStorage.removeItem(SEASON_KEY); } catch (e) { /* no store */ }
+      renderSeason();
+    });
+  })();
+
+  /* the filter row: the chips are static markup, the "show every match" button lives inside the empty state, so one
+     delegated listener covers both. The state is remembered, so the tab opens on the answer you last asked for. */
+  (function(){
+    var host = document.getElementById("sxFilter");
+    if (host) host.addEventListener("click", function(ev){
+      var el = ev.target;
+      while (el && el !== host && !(el.tagName === "BUTTON" && el.getAttribute("data-f"))) el = el.parentNode;
+      if (!el || el === host) return;
+      var f = el.getAttribute("data-f"), k = el.getAttribute("data-k");
+      if (f !== "mode" && f !== "win") return;
+      SX_FILTER[f] = k;
+      sxSaveFilter();
+      if (f === "win") sxCalOpen(false);
+      renderSeason();
+    });
+    var sel = document.getElementById("sxHero");
+    if (sel) sel.addEventListener("change", function(){
+      SX_FILTER.hero = sel.value || "";
+      sxSaveFilter();
+      renderSeason();
+    });
+  })();
+
+  /* ================= THE CAREER, AS THE PROVIDER KNOWS IT =================
+     Everything above sums what this browser happened to open. This block asks api.deadlock-api.com for the account's
+     actual history - the profile, the rank, the region, the matches, the heroes and the teammates - and paints it into
+     the same cards. A career with a hundred matches then reads as well as one with two.
+
+     It is additive and it always falls back. On a quota wall, a flight or a machine with no network every card keeps
+     the local answer it already had, nothing is blanked, and the note under the plate says who spoke. Six requests on a
+     cold open, none of them twice inside half an hour, and never one per frame.
+
+     Nothing here invents a number. A badge is the provider's badge, a date is the match's own start_time, and a win is
+     player_match_outcome, which is 1 for a win and 2 for a loss (0/3/4/5 are not scored, penalised, or invalid). */
+  var TTL_CAREER = 30 * 60 * 1000, TTL_HISTORY = 6 * 3600 * 1000;
+  var CAREER = { id: "", at: 0, histAt: 0, steam: null, rank: null, region: null, hist: null, mates: null,
+                 heroes: null, dist: null, ladder: null, enemies: null, loading: false, err: "" };
+  var SX_SHOW = 24;                       // rows the old scrolling list drew before asking for more
+  var SX_PAGE = 18;                       // rows a section shows: what fits without scrolling the page
+  var SX_HEROES = 12, SX_MATES = 6;       // the same arithmetic for the two list sections
+
+  function careerJSON(url){
+    return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url))
+      .then(function(r){
+        if (!r.ok){ var e = new Error(url.replace(API, "") + " -> HTTP " + r.status); e.status = r.status; throw e; }
+        SOURCE.api++;
+        return r.json();
+      });
+  }
+  /* the cache is three pieces on purpose: a heavy account's match history is megabytes, so it is only stored when it
+     fits and simply refetched when it does not. Every piece is optional, and every card checks its own before painting. */
+  function careerRestore(){
+    var key = CACHE_PREFIX + "career:" + CAREER.id;
+    var small = cacheGet(key, TTL_CAREER);
+    if (small){
+      CAREER.steam = small.steam || null;
+      CAREER.rank = small.rank || null;
+      CAREER.region = small.region || null;
+      CAREER.at = small.at || 0;
+    }
+    var rows = cacheGet(key + ":hist", TTL_HISTORY);
+    if (rows && rows.rows){ CAREER.hist = rows.rows; CAREER.histAt = rows.at || 0; }
+    var agg = cacheGet(key + ":agg", TTL_HISTORY);
+    if (agg){ CAREER.heroes = agg.heroes || null; CAREER.mates = agg.mates || null; }
+  }
+  function careerSave(){
+    var key = CACHE_PREFIX + "career:" + CAREER.id;
+    try {
+      cachePut(key, { at: CAREER.at, steam: CAREER.steam, rank: CAREER.rank, region: CAREER.region });
+      if (CAREER.hist && JSON.stringify(CAREER.hist).length < 1200000)
+        cachePut(key + ":hist", { at: CAREER.histAt, rows: CAREER.hist });
+      cachePut(key + ":agg", { heroes: CAREER.heroes, mates: CAREER.mates });
+    } catch (e) { /* a full store is not a fault: the next open refetches */ }
+  }
+  function careerStale(at, ttl){ return !at || (Date.now() - at) > ttl; }
+  /* THE LADDER IS PUBLISHED PER REGION, AND A DATACENTER IS NOT A REGION. /v1/players/region answers "dpkt-frankfurt",
+     which is where the servers are, not where the player is; this maps the datacenter family onto one of the five boards
+     Valve publishes. Anything unrecognised falls back to Europe rather than guessing a continent. */
+  function lbRegion(){
+    var r = String((CAREER.region && CAREER.region.region) || "").toLowerCase();
+    if (r.indexOf("sao") >= 0 || r.indexOf("s_america") >= 0 || r.indexOf("south") >= 0) return "SAmerica";
+    if (r.indexOf("singapore") >= 0 || r.indexOf("tokyo") >= 0 || r.indexOf("se_asia") >= 0 ||
+        r.indexOf("hongkong") >= 0 || r.indexOf("asia") >= 0) return "Asia";
+    if (r.indexOf("sydney") >= 0 || r.indexOf("oceania") >= 0) return "Oceania";
+    if (r.indexOf("us_") >= 0 || r.indexOf("north") >= 0 || r.indexOf("washington") >= 0 ||
+        r.indexOf("california") >= 0 || r.indexOf("texas") >= 0) return "NAmerica";
+    return "Europe";
+  }
+  /* WHERE MY BADGE SITS AMONG EVERYONE THE DISTRIBUTION COUNTS, stated as the share of players at or below it rather than
+     as a "top N%". Those are the same number said two ways, and only one of them cannot flatter: badge 33 is at the 14th
+     percentile (69 219 of 497 428 players counted), which "top 86%" would dress up as a compliment. Fetched over the
+     provider's default 30-day window, placements excluded, so the caption says 30 days. */
+  function careerPctBelow(){
+    var rows = CAREER.dist, badge = (CAREER.rank && Number(CAREER.rank.badge)) || 0;
+    if (!rows || !rows.length || !badge) return null;
+    var total = 0, below = 0;
+    rows.forEach(function(r){
+      var n = Number(r.players) || 0;
+      total += n;
+      if (Number(r.badge) <= badge) below += n;
+    });
+    if (!total || !below) return null;
+    return Math.round((below / total) * 100);
+  }
+  function careerLadderRank(){
+    var rows = CAREER.ladder, id = Number(YOU_ID) || 0;
+    if (!rows || !id) return null;
+    for (var i = 0; i < rows.length; i++){
+      var ids = rows[i] && rows[i].possible_account_ids;
+      if (ids && ids.indexOf(id) >= 0) return { rank: Number(rows[i].rank) || 0, of: rows.length };
+    }
+    return null;
+  }
+  function careerEnsure(){
+    var id = String(YOU_ID || "").trim();
+    if (!id) return;
+    if (CAREER.id !== id){
+      CAREER.id = id;
+      CAREER.steam = CAREER.rank = CAREER.region = CAREER.hist = CAREER.mates = CAREER.heroes = null;
+      CAREER.at = CAREER.histAt = 0; CAREER.err = "";
+      careerRestore();
+    }
+    if (CAREER.loading) return;
+    var want = [];
+    // the profile, the rank and the region answer together and expire together: one freshness window for three calls
+    if (careerStale(CAREER.at, TTL_CAREER)){
+      want.push(["steam", "/players/steam?account_ids=" + id]);
+      want.push(["rank", "/players/" + id + "/rank"]);
+      want.push(["region", "/players/region?account_ids=" + id]);
+    }
+    if (careerStale(CAREER.histAt, TTL_HISTORY)) want.push(["hist", "/players/" + id + "/match-history"]);
+    if (!CAREER.heroes) want.push(["heroes", "/players/hero-stats?account_ids=" + id]);
+    if (!CAREER.mates) want.push(["mates", "/players/" + id + "/mate-stats?min_matches_played=2"]);
+    // the other side of the same question: who this account keeps meeting, and how that has gone
+    if (!CAREER.enemies) want.push(["enemies", "/players/" + id + "/enemy-stats?min_matches_played=2"]);
+    // how my badge sits in the population, and where I sit on my region's ladder. Both are one call, neither is in a
+    // match record, and both are what every tracker puts on the profile.
+    if (!CAREER.dist) want.push(["dist", "/players/rank/distribution"]);
+    if (!CAREER.ladder) want.push(["ladder", "/leaderboard/" + lbRegion()]);
+    if (!want.length) return;
+    CAREER.loading = true;
+    Promise.all(want.map(function(w){
+      return careerJSON(API + w[1]).then(function(data){ return [w[0], data]; },
+        function(e){
+          // one refused call must not hide the five that answered: keep the reason and carry on
+          if (!CAREER.err) CAREER.err = (e && e.status ? "provider asked us to wait" : "provider unreachable");
+          return [w[0], null];
+        });
+    })).then(function(pairs){
+      pairs.forEach(function(p){
+        var k = p[0], v = p[1];
+        if (v === null || v === undefined) return;
+        if (k === "steam"){ CAREER.steam = (v && v[0]) || null; CAREER.at = Date.now(); }
+        else if (k === "rank") CAREER.rank = v || null;
+        else if (k === "region") CAREER.region = (v && v[0]) || null;
+        else if (k === "hist"){ CAREER.hist = v || []; CAREER.histAt = Date.now(); }
+        else if (k === "heroes") CAREER.heroes = v || [];
+        else if (k === "mates") CAREER.mates = v || [];
+        else if (k === "enemies") CAREER.enemies = v || [];
+        else if (k === "dist") CAREER.dist = v || null;
+        else if (k === "ladder") CAREER.ladder = v && v.entries ? v.entries : null;
+      });
+      CAREER.loading = false;
+      careerSave();
+      // a full repaint, not just the provider's cards: the hero filter and the count both grew a list
+      renderSeason();
+    });
+  }
+  function heroNameOf(id){ return HERO_NAME[id] || HERO_NAME[String(id)] || ("hero " + id); }
+  function heroIconOf(id){ return HERO_ICON[id] || HERO_ICON[String(id)] || ""; }
+  function sxDate(sec){
+    var d = new Date((Number(sec) || 0) * 1000);
+    if (!d.getTime()) return "\u2014";
+    var mon = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()];
+    return d.getDate() + " " + mon;
+  }
+  /* HOW FAR BACK THE RECORD GOES. Not a detail: the provider's history is built from matches observers collected, and
+     an account that is not friends with one of their bots gets only that archive - so "272 matches" is "272 RECORDED",
+     and a match nobody collected never appears at all. Printing a bare total would claim a completeness this data does
+     not have, which is exactly the overclaim the whole page is written to avoid. */
+  function sxOldest(){
+    var rows = CAREER.hist || [], oldest = 0;
+    rows.forEach(function(r){
+      var t = Number(r && r.start_time) || 0;
+      if (t && (!oldest || t < oldest)) oldest = t;
+    });
+    return oldest;
+  }
+  /* the provider's rows, narrowed by the same filter row as the local ones: a career card that ignored the filter above
+     it would be answering a question nobody asked */
+  function sxHistRows(){
+    var from = sxFrom(SX_FILTER.win), out = [];
+    (CAREER.hist || []).forEach(function(r){
+      if (!r) return;
+      if (SX_FILTER.mode === "ranked" && Number(r.match_mode) !== 4) return;
+      if (SX_FILTER.mode === "standard" && Number(r.match_mode) === 4) return;
+      if (SX_FILTER.hero && heroNameOf(r.hero_id) !== SX_FILTER.hero) return;
+      if (from && Number(r.start_time) < from) return;
+      out.push(r);
+    });
+    out.sort(function(a, b){ return b.start_time - a.start_time; });
+    return out;
+  }
+  function sxRankRows(){
+    return sxHistRows().filter(function(r){ return Number(r.ranked_display_badge) > 0; })
+      .sort(function(a, b){ return a.start_time - b.start_time; });
+  }
+  /* ---------------- the plate: who this is ---------------- */
+  function careerPaintPlate(){
+    var host = document.getElementById("sxPlate");
+    if (!host) return;
+    var st = CAREER.steam, rk = CAREER.rank, reg = CAREER.region;
+    if (!st && !rk && !reg){ host.innerHTML = ""; return; }
+    var name = (st && st.personaname) || "";
+    var av = (st && (st.avatarfull || st.avatarmedium || st.avatar)) || "";
+    var cc = (st && st.countrycode) || "";
+    var region = (reg && reg.region) || "";
+    var badge = (rk && Number(rk.badge)) || 0;
+    var m30 = (st && st.matches_played_last_30d);
+    var friends = (st && st.friends) ? st.friends.length : 0;
+    var pts = (rk && rk.last_match && Number(rk.last_match.player_rank_final_flat_progress)) || 0;
+    var bits = [];
+    /* A REGION IS NOT A COUNTRY AND A DATACENTER IS NOT A REGION. /v1/players/region answers with the server you play on
+       most this month ("dpkt-frankfurt", with eight other EU datacenters behind it), so it is labelled as what it is and
+       never dressed up as where somebody lives. A country comes only from Steam, and only when that profile publishes it. */
+    if (region) bits.push("usually on " + region);
+    bits.push(badge ? rankLabel(badge) : "unranked");
+    if (friends) bits.push(friends + " Steam friends");
+    // where this account sits on its region's board: Valve publishes names only, so the entry is found by the account id
+    // in possible_account_ids and the number is its place, nothing more
+    var lad = careerLadderRank();
+    if (lad) bits.push("#" + lad.rank + " " + lbRegion() + " ladder");
+    var pctBelow = careerPctBelow();
+    host.innerHTML = '<div class="plate">' +
+        (av ? '<span class="av"><img src="' + esc(av) + '" alt=""></span>' : "") +
+        '<div class="who"><b>' + esc(name || String(YOU_ID || "")) + "</b>" +
+          '<span class="sub">' + (cc ? '<span class="flag">' + esc(cc) + "</span>" : "") +
+          esc(bits.join(" \u00b7 ")) + "</span></div>" +
+        '<div class="rfigs">' +
+          (pts ? '<div class="rfig"><b>' + thousands(pts) + "</b><span>rank points</span></div>" : "") +
+          (m30 === 0 || m30 ? '<div class="rfig"><b>' + m30 + "</b><span>in 30 days</span></div>" : "") +
+          (pctBelow !== null ? '<div class="rfig" title="share of the players the provider counted by badge in the last 30 ' +
+            'days who sit at or below this badge \u00b7 placements excluded"><b>' + pctBelow + "%</b><span>you beat</span></div>" : "") +
+        "</div>" +
+        '<img class="rbadge' + (badge ? "" : " missing") + '" alt="" src="' +
+          esc(API + "/players/" + CAREER.id + "/rank/image?format=png") + '">' +
+      "</div>" +
+      '<div class="srcnote">' + esc("profile, badge and region from api.deadlock-api.com" +
+        (sxOldest() ? " \u00b7 history recorded since " + sxDate(sxOldest()) + " \u00b7 matches nobody collected are missing" : "") +
+        (CAREER.err ? " \u00b7 " + CAREER.err : "")) + "</div>";
+    // the provider's card says who this is better than the local head can, so the local one steps aside
+    var who = document.getElementById("sxWho");
+    if (who && (name || badge)) who.innerHTML = "";
+  }
+  /* ---------------- the rank history: a step line, because a badge changes at a match ---------------- */
+  function rankGraphSVG(rows, width){
+    var n = rows.length;
+    if (!n) return "";
+    /* The viewBox is the card's own width, measured, not a fixed 1000: with preserveAspectRatio="none" a mismatch
+       stretches every label horizontally, and the dates read as if the page had been pulled sideways. */
+    var w = Math.max(360, Math.round(Number(width) || 1000)), h = 104;
+    var padL = 62, padR = 14, padT = 14, padB = 20;
+    var t0 = Number(rows[0].start_time), t1 = Number(rows[n - 1].start_time), span = (t1 - t0) || 1;
+    var bs = rows.map(function(r){ return Number(r.ranked_display_badge); });
+    var lo = Math.min.apply(null, bs), hi = Math.max.apply(null, bs);
+    function yOf(b){ return hi === lo ? h / 2 : padT + (1 - (b - lo) / (hi - lo)) * (h - padT - padB); }
+    function xOf(t){ return padL + ((Number(t) - t0) / span) * (w - padL - padR); }
+    var d = "", dots = "", i, x, y;
+    /* A MINIMUM GAP BETWEEN MATCHES, or two games a few minutes apart draw a vertical line. The axis is still time - a
+       month across the card - but no two points may sit closer than a few pixels, so a climb is always a visible
+       diagonal and never a 90 degree step that reads as a rendering fault. */
+    var gaps = Math.min(16, (w - padL - padR) / Math.max(1, n - 1));
+    var xs = [], prevX = -1e9;
+    for (i = 0; i < n; i++){
+      var raw = xOf(rows[i].start_time);
+      var px = Math.max(raw, prevX + gaps);
+      xs.push(px);
+      prevX = px;
+    }
+    var over = xs[n - 1] - (w - padR);
+    if (over > 0) for (i = 0; i < n; i++) xs[i] -= over;
+    d = "M" + xs[0].toFixed(1) + " " + yOf(bs[0]).toFixed(1);
+    for (i = 1; i < n; i++){
+      d += " L" + xs[i].toFixed(1) + " " + yOf(bs[i]).toFixed(1);
+    }
+    for (i = 0; i < n; i++){
+      x = xs[i].toFixed(1);
+      y = yOf(bs[i]).toFixed(1);
+      var dl = Number(rows[i].ranked_delta) || 0;
+      var col = dl > 0 ? "#5FE69E" : dl < 0 ? "#E8920C" : "rgba(255,239,215,.35)";
+      dots += '<circle cx="' + x + '" cy="' + y + '" r="2.6" fill="' + col + '">' +
+        "<title>" + esc(sxDate(rows[i].start_time) + " \u00b7 " + heroNameOf(rows[i].hero_id) + " \u00b7 " +
+          (Number(rows[i].player_match_outcome) === 1 ? "won" : "lost") + " \u00b7 " +
+          (dl > 0 ? "+" : "") + thousands(dl) + " \u00b7 " + rankLabel(bs[i])) + "</title></circle>";
+    }
+    var area = d + " L" + xs[n - 1].toFixed(1) + " " + (h - padB) + " L" + xs[0].toFixed(1) + " " + (h - padB) + " Z";
+    var lbl = 'fill="rgba(255,239,215,.32)" font-size="9" font-family="Pulp" letter-spacing=".6"';
+    return '<svg class="sxgraph" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none" role="img" ' +
+        'aria-label="rank over time">' +
+        '<path d="' + area + '" fill="rgba(95,230,158,.08)"/>' +
+        '<path d="' + d + '" fill="none" stroke="#5FE69E" stroke-width="1.6" stroke-linejoin="round" ' +
+          'vector-effect="non-scaling-stroke"/>' +
+        dots +
+        '<text x="4" y="' + (yOf(hi) + 3).toFixed(1) + '" ' + lbl + ">" + esc(rankLabel(hi)) + "</text>" +
+        (hi === lo ? "" : '<text x="4" y="' + (yOf(lo) + 3).toFixed(1) + '" ' + lbl + ">" +
+          esc(rankLabel(lo)) + "</text>") +
+        '<text x="' + (padL + 2) + '" y="' + (h - 5) + '" ' + lbl + ">" + esc(sxDate(t0)) + "</text>" +
+        '<text x="' + (w - padR) + '" y="' + (h - 5) + '" text-anchor="end" ' + lbl + ">" +
+          esc(sxDate(t1)) + "</text>" +
+      "</svg>";
+  }
+  function careerPaintHistory(){
+    var host = document.getElementById("sxRankHist"), host2 = document.getElementById("sxRankHist2");
+    if (!host && !host2) return;
+    var cap = document.getElementById("sxRankHistCap"), cap2 = document.getElementById("sxRankHistCap2");
+    var rows = sxRankRows();
+    if (!rows.length){
+      var nothing = '<div class="dempty">' + (CAREER.hist
+        ? "no ranked match in this window"
+        : "ranked history comes from the provider and has not answered yet") + "</div>";
+      if (host) host.innerHTML = nothing;
+      if (host2) host2.innerHTML = nothing;
+      if (cap) cap.textContent = "from the provider";
+      if (cap2) cap2.textContent = "from the provider";
+      return;
+    }
+    var last = rows[rows.length - 1], peak = rows[0], moved = 0, ups = 0, downs = 0;
+    rows.forEach(function(r){
+      var dl = Number(r.ranked_delta) || 0;
+      moved += dl; if (dl > 0) ups++; if (dl < 0) downs++;
+      if (Number(r.ranked_display_badge) > Number(peak.ranked_display_badge)) peak = r;
+    });
+    var legend = '<div class="sxlegend" title="' + esc("peak badge: the highest badge after a ranked match in this " +
+        "window. Eternus divisions are Valve's daily percentile cuts and are shown without a subrank") + '">' +
+      "<b>" + esc(rankLabel(last.ranked_display_badge)) + "</b> now" +
+      '<span class="sp"></span>' + esc("peak badge " + rankLabel(peak.ranked_display_badge)) +
+      " \u00b7 " + (moved >= 0 ? "+" : "") + thousands(moved) + " in this window" +
+      " \u00b7 " + ups + " gained, " + downs + " lost" +
+      " \u00b7 " + rows.length + " ranked recorded" + "</div>";
+    // two sections show this line at their own width, so it is drawn per host rather than stretched from one
+    [host, host2].forEach(function(h){
+      if (h) h.innerHTML = legend + rankGraphSVG(rows, h.clientWidth || 1000);
+    });
+    if (cap) cap.textContent = rows.length + " ranked \u00b7 provider";
+    if (cap2) cap2.textContent = rows.length + " ranked \u00b7 provider";
+    /* the results that moved the line, newest first: a delta with the badge it landed on, which is what a rank chart is
+       actually asked about */
+    var list = document.getElementById("sxRankList");
+    if (list){
+      list.innerHTML = rows.slice().reverse().slice(0, 12).map(function(r){
+        var dl = Number(r.ranked_delta) || 0;
+        return '<div class="drow"><span class="tx">' + esc(sxDate(r.start_time)) + " \u00b7 " +
+            esc(heroNameOf(r.hero_id)) + " \u00b7 " + (Number(r.player_match_outcome) === 1 ? "won" : "lost") +
+            "</span><span class=\"ttk " + (dl > 0 ? "up" : dl < 0 ? "down" : "") + '">' +
+            (dl > 0 ? "+" : "") + thousands(dl) + " \u2192 " + esc(rankLabel(r.ranked_display_badge)) + "</span></div>";
+      }).join("");
+      var lcap = document.getElementById("sxRankListCap");
+      if (lcap) lcap.textContent = Math.min(12, rows.length) + " of " + rows.length + " ranked, newest first";
+    }
+  }
+  /* ---------------- the match list: the provider's history, one row a match, a way to its map ---------------- */
+  function careerPaintMatches(){
+    var host = document.getElementById("sxMatches");
+    if (!host) return;
+    var cap = document.getElementById("sxMatchCap");
+    var rows = sxHistRows();
+    if (!rows.length){
+      host.innerHTML = '<div class="dempty">' + (CAREER.hist
+        ? "no match in this window"
+        : "the provider has not answered yet \u00b7 the list appears when it does") + "</div>";
+      if (cap) cap.textContent = CAREER.hist ? "provider \u00b7 nothing in this window" : "from the provider";
+      return;
+    }
+    var shown = rows.slice(0, SX_PAGE);
+    host.innerHTML = shown.map(matchRow).join("") + (rows.length > shown.length
+      ? '<div class="sxmore"><button class="mini" data-all="matches">all ' + rows.length +
+        " matches</button></div>"
+      : "");
+    if (cap) cap.textContent = shown.length + " of " + rows.length + " recorded \u00b7 provider";
+    var allBtn = host.querySelector("button[data-all]");
+    if (allBtn) allBtn.addEventListener("click", function(){ sxWinOpen("all matches \u00b7 " + rows.length, matchRowsAll()); });
+  }
+  /* one row per match, used by the section and by the window that holds all of them. THE ROW IS THE BUTTON: a 26px
+     "map" chip at the end of a row that already means "this match" was something to aim at instead of something to
+     click. A button element, so it is focusable and Enter works, with the page's own font and no chrome. */
+  function matchRow(r){
+    var outcome = Number(r.player_match_outcome);
+    var win = outcome === 1, loss = outcome === 2;
+    var dl = Number(r.ranked_delta) || 0;
+    var ranked = Number(r.ranked_display_badge) > 0;
+    var icon = heroIconOf(r.hero_id);
+    return '<button class="sxm ' + (win ? "w" : loss ? "l" : "") + '" data-open="' + r.match_id + '" ' +
+        'title="' + esc("open this match on the map \u00b7 " + sxDate(r.start_time) + " \u00b7 " +
+          heroNameOf(r.hero_id) + " \u00b7 " + (win ? "won" : loss ? "lost" : "not scored")) + '">' +
+        '<span class="d">' + esc(sxDate(r.start_time)) + "</span>" +
+        '<span class="hi">' + (icon ? '<img src="' + esc(icon) + '" alt="">' : "") + "</span>" +
+        '<span class="h">' + esc(heroNameOf(r.hero_id)) + "</span>" +
+        '<span class="res">' + (win ? "won" : loss ? "lost" : "not scored") + "</span>" +
+        '<span class="md">' + (ranked ? "ranked" : "std") + "</span>" +
+        '<span class="k">' + (r.player_kills || 0) + " / " + (r.player_deaths || 0) + " / " + (r.player_assists || 0) + "</span>" +
+        '<span class="lv" title="hero level">' + (r.hero_level || 0) + "</span>" +
+        '<span class="lv" title="last hits">' + (r.last_hits || 0) + "</span>" +
+        '<span class="s">' + thousands(r.net_worth) + "</span>" +
+        '<span class="t">' + Math.round((Number(r.match_duration_s) || 0) / 60) + " m</span>" +
+        '<span class="dl ' + (dl > 0 ? "up" : dl < 0 ? "down" : "") + '">' +
+          (ranked ? (dl > 0 ? "+" : "") + thousands(dl) : "") + "</span>" +
+      "</button>";
+  }
+  function matchRowsAll(){
+    var rows = sxHistRows();
+    return '<div class="sxlegend">' + esc(rows.length + " matches in this window \u00b7 newest first \u00b7 map opens " +
+      "any of them here") + "</div>" + rows.map(matchRow).join("");
+  }
+  /* Opening a past match goes through the loader the page already has: same provenance checks, same waiting card, same
+     everything. The one thing that can surprise is the map era - a match played before 2026-09-29 draws on streets this
+     page's art does not have - so the tab says so on the way in rather than drawing the wrong city. */
+  function openFromCareer(id){
+    id = String(id || "").trim();
+    if (!id) return;
+    setView("map", true);
+    if (typeof openMatch === "function") openMatch(id, false);
+  }
+  /* ---------------- heroes: the provider's per-hero totals, every match, not just the opened ones ---------------- */
+  function careerPaintHeroes(){
+    var host = document.getElementById("sxHeroes");
+    if (!host) return;
+    var list = (CAREER.heroes || []).slice().sort(function(a, b){
+      return (Number(b.matches_played) || 0) - (Number(a.matches_played) || 0);
+    });
+    if (!list.length){ host.innerHTML = '<div class="dempty">the provider has not answered yet</div>'; return; }
+    var max = Number(list[0].matches_played) || 1;
+    var allGames = 0, allWins = 0;
+    list.forEach(function(hd){ allGames += Number(hd.matches_played) || 0; allWins += Number(hd.wins) || 0; });
+    host.innerHTML = '<div class="sxlegend">' + esc(list.length + " heroes \u00b7 " + allGames + " games \u00b7 " +
+        (allGames ? Math.round((allWins / allGames) * 100) : 0) + "% won \u00b7 every match the provider holds, whatever " +
+        "the filter row says") + "</div>" +
+      list.slice(0, SX_HEROES).map(function(hd){ return heroRow(hd, max); }).join("") +
+      '<div class="dempty" style="margin-top:6px">games, win rate, k / d / a, souls per minute \u00b7 every ' +
+      'match the provider holds for this account</div>' +
+      (list.length > SX_HEROES
+        ? '<div class="sxmore"><button class="mini" data-all="heroes">all ' + list.length + " heroes</button></div>"
+        : "");
+    var cap = document.getElementById("sxHeroCap");
+    if (cap) cap.textContent = Math.min(list.length, SX_HEROES) + " of " + list.length + " heroes \u00b7 provider";
+    var allBtn = host.querySelector("button[data-all]");
+    if (allBtn) allBtn.addEventListener("click", function(){ sxWinOpen("all " + list.length + " heroes", heroRowsAll()); });
+  }
+  function heroRow(hd, max){
+    var games = Number(hd.matches_played) || 0, wins = Number(hd.wins) || 0;
+    var wr = games ? Math.round((wins / games) * 100) : 0;
+    var icon = heroIconOf(hd.hero_id);
+    var spm = Number(hd.networth_per_min) || 0;
+    return '<div class="sxrow"><span class="h">' +
+        (icon ? '<img src="' + esc(icon) + '" alt="">' : "") + esc(heroNameOf(hd.hero_id)) + "</span>" +
+      '<span class="b"><i style="width:' + Math.round((games / (max || 1)) * 100) + '%"></i></span>' +
+      '<span class="n">' + games + "</span>" +
+      '<span class="r" title="' + esc(wins + " of " + games + " won") + '">' + wr + "%</span>" +
+      '<span class="k" title="kills / deaths / assists">' + (hd.kills || 0) + "/" + (hd.deaths || 0) + "/" +
+        (hd.assists || 0) + "</span>" +
+      '<span class="k" title="souls per minute">' + thousands(spm) + "</span>" +
+      '<span class="mvp" title="first-place MVP finishes across these games">' +
+        (Number((hd.mvp_rank_counts || [])[0]) ? "mvp " + Number(hd.mvp_rank_counts[0]) : "") + "</span></div>";
+  }
+  function heroRowsAll(){
+    var list = (CAREER.heroes || []).slice().sort(function(a, b){
+      return (Number(b.matches_played) || 0) - (Number(a.matches_played) || 0);
+    });
+    var max = Number(list[0] && list[0].matches_played) || 1;
+    return '<div class="sxlegend">' + esc(list.length + " heroes \u00b7 games, win rate, k / d / a, souls per minute") +
+      "</div>" + list.map(function(hd){ return heroRow(hd, max); }).join("");
+  }
+  /* ---------------- teammates: who they played with, and whether that person is a friend ---------------- */
+  function careerPaintMates(){
+    var host = document.getElementById("sxMates"), host2 = document.getElementById("sxMates2");
+    if (!host && !host2) return;
+    var list = (CAREER.mates || []).slice().sort(function(a, b){
+      return (Number(b.matches_played) || 0) - (Number(a.matches_played) || 0);
+    });
+    if (!list.length) return;                 // the local card already has an answer; leave it alone
+    var friends = {};
+    ((CAREER.steam && CAREER.steam.friends) || []).forEach(function(f){
+      if (f && f.account_id) friends[String(f.account_id)] = f.friend_since || "";
+    });
+    ensureAvatars(list.slice(0, 24).map(function(m){ return m.mate_id; }));
+    var max = Number(list[0].matches_played) || 1;
+    function rows(howmany){
+      return list.slice(0, howmany).map(function(m){
+        var games = Number(m.matches_played) || 0, wins = Number(m.wins) || 0;
+        var wr = games ? Math.round((wins / games) * 100) : 0;
+        var id = String(m.mate_id);
+        var av = AV[id] || {};
+        var nm = av.name || id;
+        return '<div class="sxrow"><span class="h">' +
+            (av.avatar ? '<span class="mateav"><img src="' + esc(av.avatar) + '" alt=""></span>' : "") +
+            esc(nm) + (friends[id] ? ' <span class="friend">friend</span>' : "") + "</span>" +
+          '<span class="b"><i style="width:' + Math.round((games / max) * 100) + '%"></i></span>' +
+          '<span class="n" title="matches played together">' + games + "</span>" +
+          '<span class="r" title="' + esc(wins + " of " + games + " won together") + '">' + wr + "%</span>" +
+          '<span class="k"></span></div>';
+      }).join("");
+    }
+    var note = '<div class="dempty" style="margin-top:6px">games together and how many you won \u00b7 a name and a ' +
+      'picture from Steam, the tick from your own friend list</div>';
+    if (host) host.innerHTML = rows(SX_MATES) + note;
+    if (host2) host2.innerHTML = rows(list.length) + note;
+    var cap = document.getElementById("sxMateCap");
+    if (cap) cap.textContent = Math.min(SX_MATES, list.length) + " of " + list.length + " \u00b7 provider";
+    var cap2 = document.getElementById("sxMateCap2");
+    if (cap2) cap2.textContent = list.length + " players \u00b7 provider";
+  }
+  /* ---------------- the numbers behind the list, so the column beside it is not empty ----------------
+     Streaks are counted oldest-first because a streak has a direction, everything else is a plain sum over the rows the
+     filter row selected. Nothing here is extrapolated: a window with one match says one match. */
+  function careerPaintMath(){
+    var host = document.getElementById("sxMath");
+    if (!host) return;
+    var cap = document.getElementById("sxMathCap");
+    var rows = sxHistRows();
+    if (!rows.length){
+      host.innerHTML = '<div class="dempty">no match in this window</div>';
+      if (cap) cap.textContent = "this window";
+      return;
+    }
+    var wins = 0, k = 0, d = 0, a = 0, secs = 0, souls = 0, best = null, ranked = 0, moved = 0;
+    var bestW = 0, bestL = 0, run = 0, runWin = null;
+    rows.slice().reverse().forEach(function(r){
+      var oc = Number(r.player_match_outcome);
+      if (oc !== 1 && oc !== 2) return;
+      var win = oc === 1;
+      run = (runWin === win) ? run + 1 : 1;
+      runWin = win;
+      if (win && run > bestW) bestW = run;
+      if (!win && run > bestL) bestL = run;
+    });
+    rows.forEach(function(r){
+      if (Number(r.player_match_outcome) === 1) wins++;
+      k += Number(r.player_kills) || 0; d += Number(r.player_deaths) || 0; a += Number(r.player_assists) || 0;
+      secs += Number(r.match_duration_s) || 0; souls += Number(r.net_worth) || 0;
+      if (!best || Number(r.net_worth) > Number(best.net_worth)) best = r;
+      if (Number(r.ranked_display_badge) > 0){ ranked++; moved += Number(r.ranked_delta) || 0; }
+    });
+    var n = rows.length;
+    var tile = function(label, value, note){
+      return '<div class="tile"><span>' + esc(label) + "</span><b>" + esc(String(value)) + "</b><i>" +
+        esc(note || "") + "</i></div>";
+    };
+    host.innerHTML = '<div class="tiles">' +
+        tile("matches", n, ranked ? ranked + " ranked" : "all standard") +
+        tile("won", wins + " / " + n, n ? Math.round((wins / n) * 100) + "% of them" : "") +
+        tile("k / d / a", Math.round(k / n) + " / " + Math.round(d / n) + " / " + Math.round(a / n), "per match") +
+        tile("souls", secs ? thousands(Math.round(souls / (secs / 60))) : "\u2014", "per minute") +
+      "</div>" +
+      '<div style="margin-top:8px">' +
+        '<div class="drow"><span class="tx">longest win streak</span><span class="ttk up">' + bestW + "</span></div>" +
+        '<div class="drow"><span class="tx">longest loss streak</span><span class="ttk down">' + bestL + "</span></div>" +
+        '<div class="drow"><span class="tx">average length</span><span class="ttk">' +
+          Math.round(secs / n / 60) + " min</span></div>" +
+        (ranked ? '<div class="drow"><span class="tx">rank points moved</span><span class="ttk ' +
+          (moved >= 0 ? "up" : "down") + '">' + (moved >= 0 ? "+" : "") + thousands(moved) + "</span></div>" : "") +
+        (best ? '<div class="drow"><span class="tx">best game</span><span class="ttk">' + thousands(best.net_worth) +
+          " souls \u00b7 " + esc(heroNameOf(best.hero_id)) + "</span></div>" : "") +
+      "</div>";
+    if (cap) cap.textContent = n + " matches in this window";
+  }
+  /* the pool: what the provider's per-hero table says about which heroes are actually carrying */
+  /* the days it happened on: newest first, wins as a share of the day, rank points beside it when the day was ranked */
+  function careerPaintDay(){
+    var host = document.getElementById("sxDay");
+    if (!host) return;
+    var rows = sxHistRows(), byDay = {}, order = [];
+    rows.forEach(function(r){
+      var key = String(Number(r.start_time) ? sxDate(r.start_time) : "\u2014");
+      if (!byDay[key]){
+        byDay[key] = { key: key, w: 0, l: 0, n: 0, moved: 0, t: Number(r.start_time) || 0 };
+        order.push(key);
+      }
+      var g = byDay[key];
+      g.n++;
+      if (Number(r.player_match_outcome) === 1) g.w++;
+      else if (Number(r.player_match_outcome) === 2) g.l++;
+      g.moved += Number(r.ranked_delta) || 0;
+    });
+    order.sort(function(a, b){ return byDay[b].t - byDay[a].t; });
+    if (!order.length){
+      host.innerHTML = '<div class="dempty">no match in this window</div>';
+      var c0 = document.getElementById("sxDayCap"); if (c0) c0.textContent = "this window";
+      return;
+    }
+    host.innerHTML = order.slice(0, 10).map(function(k){
+      var g = byDay[k], max = Math.max(1, g.w + g.l);
+      return '<div class="sxrow"><span class="h">' + esc(g.key) + "</span>" +
+        '<span class="b"><i style="width:' + Math.round((g.w / max) * 100) + '%"></i></span>' +
+        '<span class="n" title="matches that day">' + g.n + "</span>" +
+        '<span class="r">' + g.w + "w" + (g.l ? " " + g.l + "l" : "") + "</span>" +
+        (g.moved ? '<span class="k ' + (g.moved > 0 ? "up" : "down") + '">' + (g.moved > 0 ? "+" : "") +
+          thousands(g.moved) + "</span>" : '<span class="k"></span>') + "</div>";
+    }).join("") + '<div class="dempty" style="margin-top:6px">the bar is the share of that day you won, the number is ' +
+      'matches, the last column is rank points moved</div>';
+    var cap = document.getElementById("sxDayCap");
+    if (cap) cap.textContent = order.length + " days \u00b7 this window";
+  }
+  /* ================= FOCUS: WHERE THIS PLAYER ACTUALLY STANDS =================
+     Three requests per hero: my own distribution, the distribution of everyone in my badge tier, and the top one per cent
+     (badges 105 and up). The provider returns avg, std and percentiles 1..99 per metric over single matches, so "my
+     average against their median" is the comparison and "the percentile my average lands in" is the sentence. Nothing is
+     extrapolated: a metric the provider does not report is left out, never drawn as a zero. */
+  var FOCUS_METRICS = [
+    ["net_worth_per_min", "souls / min", 1, "int"],
+    ["player_damage_per_min", "hero dmg / min", 1, "int"],
+    ["last_hits", "last hits", 1, "dec"],
+    ["denies", "denies", 1, "dec"],
+    ["deaths", "deaths", -1, "dec"],
+    ["kda", "kda", 1, "dec2"],
+    ["accuracy", "accuracy", 1, "pct"],
+    ["crit_shot_rate", "crit rate", 1, "pct"]
+  ];
+  var FOCUS = { hero: 0, key: "", mine: null, bracket: null, top: null, items: null, abilities: null,
+                loading: false, err: "", asked: "" };
+  function focusBadge(){
+    var b = (CAREER.rank && Number(CAREER.rank.badge)) || 0;
+    return b > 0 ? b : 0;
+  }
+  /* the bracket is the same tier: badge 33 means 31..36, which is "the people I am actually queued with" */
+  function focusBracket(){
+    var b = focusBadge();
+    if (!b) return [0, 0];
+    var tier = Math.floor(b / 10);
+    if (tier >= 11) return [110, 116];
+    return [tier * 10 + 1, tier * 10 + 6];
+  }
+  function focusFrom(){
+    var from = sxFrom(SX_FILTER.win);
+    return from || (Math.round(Date.now() / 1000) - 90 * 86400);
+  }
+  function focusUrl(extra){
+    // the filter row governs this too: a comparison that quietly ignored the mode above it would answer a question
+    // nobody asked, and "standard" and "ranked" are different games
+    var mode = SX_FILTER.mode === "ranked" ? "&match_mode=ranked"
+      : SX_FILTER.mode === "standard" ? "&match_mode=unranked" : "";
+    return API + "/analytics/player-stats/metrics?hero_ids=" + FOCUS.hero + mode +
+      "&min_unix_timestamp=" + focusFrom() + (extra || "");
+  }
+  function focusModeLabel(){
+    return SX_FILTER.mode === "ranked" ? "ranked" : SX_FILTER.mode === "standard" ? "standard" : "all modes";
+  }
+  /* the two routes that answer "what does the crowd buy and level", with the same hero, mode, window and badge window */
+  function focusMetaUrl(route, br, ranked){
+    var mode = SX_FILTER.mode === "ranked" ? "&match_mode=ranked"
+      : SX_FILTER.mode === "standard" ? "&match_mode=unranked" : "";
+    var badge = ranked && br[0] ? "&min_average_badge=" + br[0] + "&max_average_badge=" + br[1] : "";
+    return API + "/analytics/" + route + "?hero_id=" + FOCUS.hero + mode + badge +
+      "&min_unix_timestamp=" + focusFrom();
+  }
+  function focusEnsure(){
+    var heroes = (CAREER.heroes || []).slice().sort(function(a, b){
+      return (Number(b.matches_played) || 0) - (Number(a.matches_played) || 0);
+    });
+    if (!FOCUS.hero && heroes.length) FOCUS.hero = Number(heroes[0].hero_id) || 0;
+    if (!FOCUS.hero || !YOU_ID) return;
+    var br = focusBracket();
+    var ranked = SX_FILTER.mode === "ranked";
+    var key = FOCUS.hero + "|" + focusFrom() + "|" + br[0] + "-" + br[1] + "|" + SX_FILTER.mode;
+    if (FOCUS.key === key && (FOCUS.loading || FOCUS.mine)) return;
+    FOCUS.key = key;
+    FOCUS.loading = true;
+    FOCUS.err = "";
+    var get = function(url){
+      return careerJSON(url).catch(function(e){
+        if (!FOCUS.err) FOCUS.err = (e && e.status === 429) ? "provider asked us to wait" : "provider unreachable";
+        return null;
+      });
+    };
+    /* BADGE BUCKETS ARE A RANKED THING. Asking for "standard, lobby badge 31-36" returns nothing, which is what an
+       empty column looks like: so with the mode on standard or all, the comparison is against everyone playing that
+       mode, and the header says "everyone" instead of pretending a bracket exists. */
+    Promise.all([
+      get(focusUrl("&account_ids=" + String(YOU_ID))),
+      ranked && br[0] ? get(focusUrl("&min_average_badge=" + br[0] + "&max_average_badge=" + br[1]))
+                      : get(focusUrl("")),
+      ranked ? get(focusUrl("&min_average_badge=105")) : Promise.resolve(null),
+      // what the bracket actually buys and levels: the same hero, the same window, the same crowd
+      get(focusMetaUrl("item-stats", br, ranked)),
+      get(focusMetaUrl("ability-max-first-stats", br, ranked))
+    ]).then(function(res){
+      FOCUS.mine = res[0];
+      FOCUS.bracket = res[1];
+      FOCUS.top = res[2];
+      FOCUS.items = res[3];
+      FOCUS.abilities = res[4];
+      FOCUS.loading = false;
+      focusPaint();
+    });
+  }
+  function focusPct(val, dist, dir){
+    if (!dist || val === null || val === undefined || isNaN(val)) return null;
+    var marks = [1, 5, 10, 25, 50, 75, 90, 95, 99], at = 0, i;
+    for (i = 0; i < marks.length; i++){
+      var v = dist["percentile" + marks[i]];
+      if (v === null || v === undefined) continue;
+      if (val >= Number(v)) at = marks[i];
+    }
+    return dir < 0 ? 100 - at : at;
+  }
+  function focusFmt(v, how){
+    if (v === null || v === undefined || isNaN(Number(v))) return "\u2014";
+    var n = Number(v);
+    if (how === "int") return thousands(Math.round(n));
+    if (how === "pct") return Math.round(n * 100) + "%";
+    if (how === "dec2") return (Math.round(n * 100) / 100).toFixed(2);
+    return (Math.round(n * 10) / 10).toFixed(1);
+  }
+  function focusBracketLabel(){
+    var br = focusBracket();
+    return SX_FILTER.mode === "ranked" && br[0] ? "badge " + br[0] + "-" + br[1] : "everyone";
+  }
+  /* WHAT THE BRACKET BUYS, and which ability it maxes first. Two aggregates over the same crowd as the table above, so a
+     reader can put "my souls are p25" next to "these are the items the p75 player has". The win rate is confounded and
+     says so: winners finish more items, so the purchase time sits beside it. */
+  function focusAbilitiesLine(){
+    var rows = (FOCUS.abilities || []).filter(function(r){ return r && r.ability_id; });
+    if (!rows.length) return "";
+    var total = 0;
+    rows.forEach(function(r){ total += Number(r.matches) || 0; });
+    var top = rows.slice().sort(function(a, b){
+      return (Number(b.matches) || 0) - (Number(a.matches) || 0);
+    }).slice(0, 3);
+    return '<div class="sxlegend" style="margin-top:8px"><b>maxed first</b><span class="sp"></span>' +
+      top.map(function(r){
+        var known = ITEM_BY_ID[r.ability_id] || null;
+        var share = total ? Math.round((Number(r.matches) / total) * 100) : 0;
+        return esc((known ? known.name : "ability " + r.ability_id) + " " + share + "%");
+      }).join(" \u00b7 ") + "</div>";
+  }
+  function focusPaintItems(){
+    var host = document.getElementById("sxFocusItems");
+    if (!host) return;
+    var cap = document.getElementById("sxItemsCap");
+    var list = (FOCUS.items || []).filter(function(r){
+      return r && (Number(r.matches) || 0) >= 200;
+    }).map(function(r){
+      var m = Number(r.matches) || 0, w = Number(r.wins) || 0;
+      return { id: r.item_id, matches: m, wr: m ? w / m : 0, buy: Number(r.avg_buy_time_s) || 0 };
+    }).sort(function(a, b){ return (b.wr - a.wr) || (b.matches - a.matches); });
+    if (!list.length){
+      host.innerHTML = '<div class="dempty">the provider has not answered yet</div>';
+      if (cap) cap.textContent = "";
+      return;
+    }
+    var max = 0;
+    list.forEach(function(x){ if (x.matches > max) max = x.matches; });
+    host.innerHTML = list.slice(0, 14).map(function(x){
+      var known = ITEM_BY_ID[x.id] || null;
+      return '<div class="sxrow"><span class="h">' +
+          (known && known.icon ? '<img src="' + esc(known.icon) + '" alt="">' : "") +
+          esc(known ? known.name : "item " + x.id) + "</span>" +
+        '<span class="b"><i style="width:' + Math.round((x.matches / (max || 1)) * 100) + '%"></i></span>' +
+        '<span class="n" title="matches this item was bought in">' + thousands(x.matches) + "</span>" +
+        '<span class="r" title="' + esc(Math.round(x.wr * 100) + "% of those matches were won") + '">' +
+          Math.round(x.wr * 100) + "%</span>" +
+        '<span class="k" title="average time it is bought">' + (x.buy ? fmt(x.buy) : "\u2014") + "</span></div>";
+    }).join("") + focusAbilitiesLine() +
+      '<div class="dempty" style="margin-top:6px">bought by ' + esc(heroNameOf(FOCUS.hero)) + " in " +
+      esc(focusBracketLabel()) + ', best win rate first among items with 200+ matches \u00b7 an item\u2019s win rate is ' +
+      'confounded (winners finish more items), so read it beside the purchase time rather than instead of it</div>';
+    if (cap) cap.textContent = list.length + " items \u00b7 " + focusBracketLabel();
+  }
+  /* ================= WHERE THE TIME GOES =================
+     Positions exist in exactly one place - match_paths, inside each match's own metadata - so "my routes" can only be built
+     from matches already on this disk. That is why this reads the COMPANION only: a 404 costs nothing, while asking the
+     provider for twelve documents costs 36 units and might hand back nothing new. The grid is eight by eight districts
+     (2 688 world units a side), because that is the resolution at which a player's dwell share is stable; finer and it is
+     sampling noise, coarser and every route looks the same.
+
+     The right-hand grid is NOT the same quantity: it is the provider's kill/death raster for my badge tier, downsampled
+     onto the same districts. Where a bracket DIES is not where it WALKS, and the caption says so rather than letting two
+     grids side by side imply a comparison the data does not support. */
+  var ROUTE_CELLS = 8, ROUTE_CELL = 2688, ROUTE_HALF = 10752;
+  var ROUTE = { key: "", mine: null, bracket: null, n: 0, loading: false, err: "", asked: "" };
+  function routeCell(x, y){
+    var cx = Math.floor((x + ROUTE_HALF) / ROUTE_CELL), cy = Math.floor((y + ROUTE_HALF) / ROUTE_CELL);
+    if (cx < 0 || cy < 0 || cx >= ROUTE_CELLS || cy >= ROUTE_CELLS) return -1;
+    return cy * ROUTE_CELLS + cx;
+  }
+  function routeAccumulate(doc, acc){
+    var mi = doc && doc.match_info, mp = mi && mi.match_paths, paths = mp && mp.paths;
+    if (!paths || !paths.length) return 0;
+    var me = (mi.players || []).filter(function(p){ return String(p.account_id) === String(YOU_ID); })[0];
+    if (!me) return 0;
+    var path = paths.filter(function(p){ return p && p.player_slot === me.player_slot; })[0];
+    if (!path || !path.x_pos || path.x_pos.length < 60) return 0;
+    var xs = path.x_pos, ys = path.y_pos, hp = path.health || [];
+    var x0 = path.x_min, x1 = path.x_max, y0 = path.y_min, y1 = path.y_max;
+    var used = 0, k, c;
+    for (k = 0; k < xs.length; k++){
+      // a dead player is parked at its own quantisation corner; counting those invents a hotspot nobody stood on
+      if (hp.length && !((hp[k] || 0) > 0)) continue;
+      c = routeCell(x0 + (xs[k] / 16383) * (x1 - x0), y0 + (ys[k] / 16383) * (y1 - y0));
+      if (c < 0) continue;
+      acc[c] = (acc[c] || 0) + 1;
+      used++;
+    }
+    return used;
+  }
+  function routeEnsure(){
+    if (!FOCUS.hero || !YOU_ID) return;
+    var ranked = SX_FILTER.mode === "ranked", br = focusBracket();
+    var key = FOCUS.hero + "|" + focusFrom() + "|" + (ranked && br[0] ? br[0] + "-" + br[1] : "all") + "|" + SX_FILTER.mode;
+    if (ROUTE.key === key && (ROUTE.loading || ROUTE.mine)) return;
+    ROUTE.key = key;
+    ROUTE.loading = true;
+    ROUTE.err = "";
+    var acc = {}, ids = [], seen = {};
+    (CAREER.hist || []).forEach(function(r){
+      if (!r || !r.match_id) return;
+      if (SX_FILTER.hero && heroNameOf(r.hero_id) !== SX_FILTER.hero) return;
+      var t = Number(r.start_time) || 0;
+      if (focusFrom() && t < focusFrom()) return;
+      var id = String(r.match_id);
+      if (seen[id]) return;
+      seen[id] = 1;
+      ids.push(id);
+    });
+    ids = ids.slice(0, 14);
+    var got = 0, tried = 0;
+    function next(){
+      if (tried >= ids.length){
+        ROUTE.mine = got ? acc : null;
+        ROUTE.n = got;
+        // the bracket's deaths: one analytics call, the only population-scale positional data the provider publishes.
+        // It is billed by the compressed bytes ClickHouse reads, so the window is a WEEK rather than the whole filter
+        // window: a quarter-year of a badge tier is a multi-gigabyte read and gets shed, which looks like a fault.
+        var rasterFrom = Math.round(Date.now() / 1000) - 7 * 86400;
+        careerJSON(API + "/analytics/kill-death-stats?match_mode=ranked&min_unix_timestamp=" + rasterFrom +
+          (ranked && br[0] ? "&min_average_badge=" + br[0] + "&max_average_badge=" + br[1] : ""))
+          .then(function(rows){
+            var cells = {}, max = 0;
+            (rows || []).forEach(function(r){
+              var c = routeCell(Number(r.position_x), Number(r.position_y));
+              if (c < 0) return;
+              var v = (Number(r.deaths) || 0);
+              cells[c] = (cells[c] || 0) + v;
+              if (cells[c] > max) max = cells[c];
+            });
+            ROUTE.bracket = Object.keys(cells).length ? { cells: cells, max: max } : null;
+          }, function(e){ if (!ROUTE.err) ROUTE.err = "the bracket raster was refused"; })
+          .then(function(){
+            ROUTE.loading = false;
+            routePaint();
+          });
+        return;
+      }
+      var id = ids[tried++];
+      // the companion answers from disk or 404s; either way this costs no provider units
+      fetch(LOCAL_BASE + "/match/" + id + "/metadata.json", { mode: "cors", cache: "no-store" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(doc){ if (doc && routeAccumulate(doc, acc)) got++; })
+        .catch(function(){ /* a miss is normal: a half-filled cache */ })
+        .then(next);
+    }
+    next();
+  }
+  function routeGridSVG(cells, max, colour, label){
+    var side = ROUTE_CELLS, out = "", i, cx, cy, v, a;
+    if (!max) max = 1;
+    for (i = 0; i < side * side; i++){
+      cx = i % side; cy = Math.floor(i / side);
+      v = cells[i] || 0;
+      a = v ? Math.max(0.08, Math.min(1, v / max)) : 0;
+      out += '<rect x="' + (cx * 21) + '" y="' + (cy * 21) + '" width="20" height="20" fill="' +
+        (a ? colour : "rgba(255,239,215,.03)") + '" fill-opacity="' + (a || 1) + '"><title>' + esc(label(cx, cy, v)) +
+        "</title></rect>";
+    }
+    return '<svg viewBox="0 0 168 168" role="img" aria-label="' + esc(label(-1, -1, 0)) + '">' + out + "</svg>";
+  }
+  function routePaint(){
+    var host = document.getElementById("sxRoute");
+    if (!host) return;
+    var cap = document.getElementById("sxRouteCap");
+    if (!ROUTE.mine && !ROUTE.loading){
+      host.innerHTML = '<div class="dempty">no match on this disk carries positions for ' + esc(heroNameOf(FOCUS.hero)) +
+        " in this window \u00b7 open a few matches so the companion holds them and this fills in</div>";
+      if (cap) cap.textContent = "";
+      return;
+    }
+    var mine = ROUTE.mine || {}, total = 0, i;
+    for (i = 0; i < ROUTE_CELLS * ROUTE_CELLS; i++) total += mine[i] || 0;
+    var maxMine = 0;
+    for (i = 0; i < ROUTE_CELLS * ROUTE_CELLS; i++) if ((mine[i] || 0) > maxMine) maxMine = mine[i] || 0;
+    var shared = function(cx, cy, v){
+      var name = "district " + (cy + 1) + "-" + (cx + 1);
+      if (cx < 0) return "8 by 8 districts of 2 688 world units";
+      return name + (v ? " \u00b7 " + thousands(v) + (total ? " \u00b7 " + Math.round((v / total) * 100) + "% of my time" : "") : " \u00b7 nothing recorded here");
+    };
+    var brk = ROUTE.bracket;
+    host.innerHTML = '<div class="rgrids">' +
+      '<div class="rgrid">' + routeGridSVG(mine, maxMine || 1, "#5FE69E", shared) +
+        '<span class="cap2">where I was \u00b7 ' + ROUTE.n + " match" + (ROUTE.n === 1 ? "" : "es") +
+        " from this disk</span></div>" +
+      (brk ? '<div class="rgrid">' +
+          routeGridSVG(brk.cells, brk.max, "#E8920C", function(cx, cy, v){
+            var name = "district " + (cy + 1) + "-" + (cx + 1);
+            return cx < 0 ? "8 by 8 districts of 2 688 world units" : name + " \u00b7 " + thousands(v) + " deaths";
+          }) +
+          '<span class="cap2">where my bracket dies \u00b7 ' + esc(focusBracketLabel()) +
+          " \u00b7 provider raster, last 7 days</span></div>" : "") +
+      '<div class="rnote">Left is where I actually stood, sampled at 1 Hz with the dead seconds dropped: a cell with nothing ' +
+        "in it means no sample landed there, not that I never went. Right is where my bracket <em>died</em>, which is a " +
+        "different quantity \u2014 it is the only positional data the provider publishes for a whole population, and it is " +
+        "deaths, not visits. " + esc(ROUTE.err || "") + "</div>" +
+      "</div>";
+    if (cap) cap.textContent = (ROUTE.n || 0) + " of my matches \u00b7 8\u00d78 districts";
+  }
+  function focusPaint(){
+    var host = document.getElementById("sxFocus"), worst = document.getElementById("sxFocusWorst");
+    if (!host) return;
+    var heroes = (CAREER.heroes || []).slice().sort(function(a, b){
+      return (Number(b.matches_played) || 0) - (Number(a.matches_played) || 0);
+    });
+    if (!heroes.length){
+      host.innerHTML = '<div class="dempty">the hero table has not arrived yet \u00b7 this section compares one hero at a time</div>';
+      if (worst) worst.innerHTML = "";
+      var none = document.getElementById("sxFocusItems");
+      if (none) none.innerHTML = "";
+      return;
+    }
+    var picker = '<div class="sxfocusHead"><label class="cap">hero</label><select id="sxFocusHero">' +
+      heroes.map(function(hd){
+        return '<option value="' + hd.hero_id + '"' + (Number(hd.hero_id) === FOCUS.hero ? " selected" : "") + ">" +
+          esc(heroNameOf(hd.hero_id) + " \u00b7 " + (hd.matches_played || 0) + " games") + "</option>";
+      }).join("") + "</select>" +
+      '<span class="cap" id="sxFocusNote">' + esc(FOCUS.loading ? "asking the provider" : "") + "</span></div>";
+    if (!FOCUS.mine){
+      host.innerHTML = picker + '<div class="dempty">' + esc(FOCUS.err ||
+        "asking the provider for this hero's distribution") + "</div>";
+      if (worst) worst.innerHTML = "";
+      focusPaintItems();
+      return;
+    }
+    var br = focusBracket();
+    var rankedMode = SX_FILTER.mode === "ranked";
+    var head = '<div class="fxrow head"><span class="m">metric</span><span class="v">me</span>' +
+      '<span class="v">' + (rankedMode ? "badge " + (br[0] || "?") + "-" + (br[1] || "?") : "everyone") + '</span>' +
+      '<span class="v" title="matches whose LOBBY average badge is 105 or more, which is the top one per cent of ranked ' +
+        'players; the bucket is small, so treat a wild number here as a small sample">top 1%</span>' +
+      '<span class="v" style="text-align:left">' +
+        (rankedMode ? "percentile in my bracket" : "percentile of everyone") + '</span></div>';
+    var rows = FOCUS_METRICS.map(function(m){
+      var key = m[0], label = m[1], dir = m[2], how = m[3];
+      var mineSet = FOCUS.mine[key] || null, brSet = FOCUS.bracket ? FOCUS.bracket[key] : null,
+          topSet = FOCUS.top ? FOCUS.top[key] : null;
+      var myAvg = mineSet ? Number(mineSet.avg) : null;
+      var pct = focusPct(myAvg, brSet, dir);
+      if (myAvg === null && !brSet && !topSet) return "";
+      return '<div class="fxrow"><span class="m">' + esc(label) + "</span>" +
+        '<span class="v me">' + focusFmt(myAvg, how) + "</span>" +
+        '<span class="v">' + focusFmt(brSet ? brSet.percentile50 : null, how) + "</span>" +
+        '<span class="v">' + focusFmt(topSet ? topSet.percentile50 : null, how) + "</span>" +
+        '<span class="v" style="text-align:left"><span class="fxb"><i style="width:' +
+          (pct === null ? 0 : pct) + '%"></i></span>' + (pct === null ? "" : " p" + pct) + "</span></div>";
+    }).join("");
+    host.innerHTML = picker + head + rows +
+      '<div class="dempty" style="margin-top:6px">my average per match against the median of everyone in my badge tier ' +
+      'and of the top one per cent \u00b7 the provider ranks single matches, so the percentile is where my average lands ' +
+      'among theirs' + (FOCUS.err ? " \u00b7 " + esc(FOCUS.err) : "") + "</div>";
+    var cap = document.getElementById("sxFocusCap");
+    if (cap) cap.textContent = heroNameOf(FOCUS.hero) + " \u00b7 " + focusModeLabel() + " \u00b7 " + sxFromLabel(SX_FILTER.win);
+    var sel = document.getElementById("sxFocusHero");
+    if (sel) sel.addEventListener("change", function(){
+      FOCUS.hero = Number(sel.value) || FOCUS.hero;
+      FOCUS.key = "";
+      FOCUS.mine = FOCUS.bracket = FOCUS.top = null;
+      FOCUS.items = FOCUS.abilities = null;
+      focusEnsure();
+      focusPaint();
+    });
+    /* THE BOTTOM THREE. Sorted by where I stand, worst first, in the direction each metric is good; a metric with no
+       distribution is not ranked at all rather than being guessed into a place. */
+    if (worst){
+      var scored = FOCUS_METRICS.map(function(m){
+        var my = FOCUS.mine[m[0]] ? Number(FOCUS.mine[m[0]].avg) : null;
+        var p = focusPct(my, FOCUS.bracket ? FOCUS.bracket[m[0]] : null, m[2]);
+        return { label: m[1], pct: p, v: my, how: m[3], dir: m[2] };
+      }).filter(function(x){ return x.pct !== null && !isNaN(x.v); })
+        .sort(function(a, b){ return a.pct - b.pct; }).slice(0, 3);
+      worst.innerHTML = scored.length ? scored.map(function(x){
+        return '<div class="drow"><span class="tx">' + esc(x.label) + "</span>" +
+          '<span class="ttk ' + (x.pct < 50 ? "down" : "up") + '">' + focusFmt(x.v, x.how) + " \u00b7 p" + x.pct +
+          "</span></div>";
+      }).join("") + '<div class="dempty" style="margin-top:6px">the three metrics where you sit lowest against your own ' +
+        'badge tier, lower is a place to look' + (scored.length < 3 ? " \u00b7 only " + scored.length + " could be placed" : "") +
+        "</div>" : '<div class="dempty">no distribution to place you in yet</div>';
+    }
+    focusPaintItems();
+    routeEnsure();
+    routePaint();
+  }
+  /* ================= PATCH: WHO MOVED =================
+     Two populations, one subtraction. The same hero table over the last fourteen days and the fourteen before it, so a
+     row says "this hero won 3.2 points more often in the last fortnight than in the one before" and nothing else. It is
+     not a tier list and it is not a prediction: a win rate shift can be a patch, a meta, or who happened to queue.
+     Heroes under 200 games on either side are left out rather than ranked on noise. */
+  var PATCH = { a: null, b: null, key: "", loading: false, err: "" };
+  function patchWindows(){
+    var now = Math.round(Date.now() / 1000), day = 86400;
+    return { a: [now - 14 * day, now], b: [now - 28 * day, now - 14 * day] };
+  }
+  function patchEnsure(){
+    var w = patchWindows(), key = w.a[0] + "-" + w.a[1];
+    if (PATCH.key === key && (PATCH.loading || PATCH.a)) return;
+    PATCH.key = key;
+    PATCH.loading = true;
+    var mode = SX_FILTER.mode === "standard" ? "&match_mode=unranked"
+      : SX_FILTER.mode === "ranked" ? "&match_mode=ranked" : "";
+    function url(win){
+      return API + "/analytics/hero-stats?min_unix_timestamp=" + win[0] + "&max_unix_timestamp=" + win[1] + mode;
+    }
+    Promise.all([
+      careerJSON(url(w.a)).catch(function(){ PATCH.err = "the provider asked us to wait"; return null; }),
+      careerJSON(url(w.b)).catch(function(){ return null; })
+    ]).then(function(res){
+      PATCH.a = res[0];
+      PATCH.b = res[1];
+      PATCH.loading = false;
+      patchPaint();
+    });
+  }
+  function patchPaint(){
+    var host = document.getElementById("sxPatch"), note = document.getElementById("sxPatchNote");
+    if (!host) return;
+    if (!PATCH.a || !PATCH.b){
+      host.innerHTML = '<div class="dempty">' + esc(PATCH.err || "asking the provider for both windows") + "</div>";
+      if (note) note.innerHTML = "";
+      return;
+    }
+    var byA = {}, byB = {}, rows = [];
+    (PATCH.a || []).forEach(function(r){ if (r) byA[r.hero_id] = r; });
+    (PATCH.b || []).forEach(function(r){ if (r) byB[r.hero_id] = r; });
+    Object.keys(byA).forEach(function(h){
+      var a = byA[h], b = byB[h];
+      if (!a || !b) return;
+      var ma = Number(a.matches) || 0, mb = Number(b.matches) || 0;
+      if (ma < 200 || mb < 200) return;
+      var ra = (Number(a.wins) || 0) / ma, rb = (Number(b.wins) || 0) / mb;
+      rows.push({ hero: Number(h), now: ra, before: rb, games: ma, delta: (ra - rb) * 100 });
+    });
+    if (!rows.length){
+      host.innerHTML = '<div class="dempty">no hero had 200 games in both windows yet</div>';
+      return;
+    }
+    rows.sort(function(x, y){ return Math.abs(y.delta) - Math.abs(x.delta); });
+    var mine = {};
+    (CAREER.heroes || []).forEach(function(h){ mine[Number(h.hero_id)] = true; });
+    host.innerHTML = rows.slice(0, 14).map(function(r){
+      var icon = heroIconOf(r.hero);
+      var up = r.delta >= 0;
+      return '<div class="sxrow"><span class="h">' +
+          (icon ? '<img src="' + esc(icon) + '" alt="">' : "") + esc(heroNameOf(r.hero)) +
+          (mine[r.hero] ? ' <span class="friend">yours</span>' : "") + "</span>" +
+        '<span class="b"><i style="width:' + Math.round(Math.abs(r.delta) * 12) + "%;background:" +
+          (up ? "var(--brand)" : "var(--warn)") + '"></i></span>' +
+        '<span class="n" title="games in the last 14 days">' + thousands(r.games) + "</span>" +
+        '<span class="r" title="win rate now, then">' + Math.round(r.now * 100) + "%</span>" +
+        '<span class="k ' + (up ? "up" : "down") + '" title="' + esc("against " + Math.round(r.before * 100) +
+          "% in the 14 days before") + '">' + (up ? "+" : "") + (Math.round(r.delta * 10) / 10) + " pp</span></div>";
+    }).join("");
+    var w = patchWindows();
+    var cap = document.getElementById("sxPatchCap");
+    if (cap) cap.textContent = sxDate(w.a[0]) + " to " + sxDate(w.a[1]) + " against the 14 before";
+    if (note) note.innerHTML = '<div class="dempty">the bar is the size of the move, the number is games in the newer ' +
+      "window, the four figure is its win rate now, and the last column is points of win rate against the window " +
+      "before. A shift can be a patch, a meta, or who queued; heroes under 200 games in either window are left out. " +
+      esc(PATCH.err || "") + "</div>";
+  }
+  /* ================= SEASON FIGHTS, AS A MAP LAYER =================
+     The provider's kill/death raster for a whole badge tier, bucketed onto 512-unit squares and drawn under the trails.
+     It is the only positional fact the API publishes for a population, and it is DEATHS, not visits — the settings row,
+     the title on every square and the layer's own note all say so, because a heat map of deaths read as a heat map of
+     movement would be a lie with a nice gradient. Fetched once, the first time the layer is switched on. */
+  var SEASON = { rows: null, cells: null, max: 0, loading: false, err: "" };
+  var SEASON_CELL = 512, SEASON_N = 42;
+  function seasonUrl(){
+    var br = focusBracket(), ranked = SX_FILTER && SX_FILTER.mode === "ranked";
+    return API + "/analytics/kill-death-stats?match_mode=ranked&min_unix_timestamp=" +
+      (Math.round(Date.now() / 1000) - 7 * 86400) +
+      (ranked && br[0] ? "&min_average_badge=" + br[0] + "&max_average_badge=" + br[1] : "");
+  }
+  function seasonEnsure(){
+    if (SEASON.rows || SEASON.loading) return;
+    SEASON.loading = true;
+    careerJSON(seasonUrl()).then(function(rows){
+      var cells = {}, max = 0;
+      (rows || []).forEach(function(r){
+        var x = Number(r.position_x), y = Number(r.position_y);
+        if (!isFinite(x) || !isFinite(y)) return;
+        var cx = Math.floor((x + MAP_RADIUS) / SEASON_CELL), cy = Math.floor((y + MAP_RADIUS) / SEASON_CELL);
+        if (cx < 0 || cy < 0 || cx >= SEASON_N || cy >= SEASON_N) return;
+        var k = cy * SEASON_N + cx, v = Number(r.deaths) || 0;
+        if (!v) return;
+        cells[k] = (cells[k] || 0) + v;
+        if (cells[k] > max) max = cells[k];
+      });
+      SEASON.rows = rows || [];
+      SEASON.cells = cells;
+      SEASON.max = max;
+      SEASON.loading = false;
+      paintSeason();
+    }, function(){
+      SEASON.loading = false;
+      SEASON.err = "the provider asked us to wait";
+      paintSeason();
+    });
+  }
+  function paintSeason(){    var g = document.getElementById("gSeason");
+    if (!g) return;
+    if (!SEASON.cells || !SEASON.max){ g.innerHTML = ""; return; }
+    var size = 1000 * SEASON_CELL / MAP_SPAN, out = [], k, cx, cy, v, a, wx, wy;
+    Object.keys(SEASON.cells).forEach(function(kk){
+      k = Number(kk); v = SEASON.cells[kk];
+      cx = k % SEASON_N; cy = Math.floor(k / SEASON_N);
+      // a square root, not a linear share: one lane cell holds most of the deaths, and a linear ramp leaves every other
+      // square invisible. Every cell with a death in it gets at least 0.14 of amber, so "no shading" means "no deaths".
+      a = Math.min(0.8, 0.14 + 0.66 * Math.sqrt(v / SEASON.max));
+      wx = -MAP_RADIUS + cx * SEASON_CELL;
+      wy = -MAP_RADIUS + cy * SEASON_CELL;
+      out.push('<rect x="' + plotX(wx).toFixed(1) + '" y="' + plotY(wy + SEASON_CELL).toFixed(1) +
+        '" width="' + size.toFixed(1) + '" height="' + size.toFixed(1) + '" fill="#E8920C" fill-opacity="' +
+        a.toFixed(2) + '"><title>' + thousands(v) + " deaths in this square, badge tier, last 7 days</title></rect>");
+    });
+    g.innerHTML = out.join("");
+  }
+  /* the layer can be linked: `#season=1` switches it on and builds it, which is both how a screenshot of it can be
+     reproduced and how a player can send someone the map they are talking about */
+  function setSeasonLayer(on){
+    var sw = document.querySelector('.sw[data-layer="season"]');
+    var isOn = !!(sw && sw.classList.contains("on"));
+    if (sw && isOn !== !!on){ sw.click(); return; }
+    var g = document.getElementById("gSeason");
+    if (g) g.style.display = on ? "" : "none";
+    if (on){ seasonEnsure(); paintSeason(); }
+    uixSave();                       // a link that switched it on is also a choice worth keeping
+  }
+  /* ================= SHARING: THE CLIENT HALF =================
+     Opt-in, off by default, and inert until a store address exists. What would be sent is the provider's own public
+     document for the match — the same JSON anybody can fetch from api.deadlock-api.com — so a store built on it can only
+     ever answer "the provider has not ingested this yet", never "here is a different opinion about a match it has". The
+     twelve players' account ids are inside that document; that is the cost of the feature, and the settings row says so
+     in as many words rather than hiding it behind "anonymous".
+     Content-addressed: the sha256 goes first as a HEAD, and bytes the store already holds are never sent twice. No
+     identifying header, no token, no name. */
+  var SHARE_URL = "";                      // the store's base address; empty means the switch does nothing
+  var SHARE_KEY = CACHE_PREFIX + "share";
+  var SHARE = (function(){
+    try { return JSON.parse(localStorage.getItem(SHARE_KEY) || "null") || { on: false, sent: 0 }; }
+    catch (e) { return { on: false, sent: 0 }; }
+  })();
+  function shareSave(){ try { localStorage.setItem(SHARE_KEY, JSON.stringify(SHARE)); } catch (e) { /* no store */ } }
+  function shareNote(txt){
+    var el = document.getElementById("shareNote");
+    if (el) el.textContent = txt;
+  }
+  function shareDigest(text){
+    /* sha256 when the page is a secure context (https in game, loopback in preview). The fallback is still content
+       addressed — a collision there would cost one redundant upload, never a wrong document. */
+    var bytes = new TextEncoder().encode(text);
+    if (typeof crypto !== "undefined" && crypto.subtle && crypto.subtle.digest){
+      return crypto.subtle.digest("SHA-256", bytes).then(function(buf){
+        return Array.prototype.map.call(new Uint8Array(buf), function(b){
+          return ("0" + b.toString(16)).slice(-2);
+        }).join("");
+      });
+    }
+    var h = 0;
+    for (var i = 0; i < bytes.length; i++) h = (h * 31 + bytes[i]) | 0;
+    return Promise.resolve("len" + bytes.length + "-" + (h >>> 0).toString(16));
+  }
+  function shareOne(id){
+    if (!SHARE.on || !SHARE_URL || !id) return Promise.resolve(false);
+    var doc = cacheGet(CACHE_PREFIX + API + "/matches/" + String(id) + "/metadata", Infinity);
+    if (!doc) return Promise.resolve(false);
+    var text = JSON.stringify(doc);
+    return shareDigest(text).then(function(hash){
+      return fetch(SHARE_URL + "/blob/" + hash, { method: "HEAD", cache: "no-store" }).then(function(r){
+        if (r && r.ok) return false;                      // the store has these bytes already
+        return fetch(SHARE_URL + "/blob/" + hash, {
+          method: "PUT", cache: "no-store", headers: { "content-type": "application/json" }, body: text
+        }).then(function(r2){
+          if (!r2 || !r2.ok) return false;
+          SHARE.sent = (SHARE.sent || 0) + 1;
+          shareSave();
+          paintShare();
+          return true;
+        });
+      });
+    }).catch(function(){ return false; });
+  }
+  function paintShare(){
+    var sw = document.getElementById("swShare");
+    if (sw) sw.classList.toggle("on", !!SHARE.on);
+    if (!SHARE_URL){
+      shareNote(SHARE.on
+        ? "on, but no store address is configured \u00b7 nothing is being sent"
+        : "no store address is configured \u00b7 nothing leaves this machine, and this switch does nothing yet");
+      return;
+    }
+    shareNote(SHARE.on
+      ? (SHARE.sent || 0) + " match document" + (SHARE.sent === 1 ? "" : "s") + " sent \u00b7 the provider's own JSON"
+      : "off \u00b7 nothing leaves this machine");
+  }
+  (function(){
+    var sw = document.getElementById("swShare");
+    if (!sw) return;
+    sw.addEventListener("click", function(){
+      SHARE.on = !SHARE.on;
+      shareSave();
+      paintShare();
+      // the match already on screen goes first, so the switch has a visible effect the moment it is turned on
+      if (SHARE.on && SHARE_URL && MATCH && MATCH.id) shareOne(MATCH.id);
+    });
+    paintShare();
+  })();
+  /* the other side of the same question: who this account keeps meeting, and how that has gone */
+  function careerPaintEnemies(){
+    var host = document.getElementById("sxEnemies");
+    if (!host) return;
+    var list = (CAREER.enemies || []).slice().sort(function(a, b){
+      return (Number(b.matches_played) || 0) - (Number(a.matches_played) || 0);
+    });
+    if (!list.length){
+      host.innerHTML = '<div class="dempty">' + (CAREER.loading ? "asking the provider"
+        : "no opponent has met this account twice in the record the provider holds") + "</div>";
+      var c0 = document.getElementById("sxEnemyCap");
+      if (c0) c0.textContent = "";
+      return;
+    }
+    ensureAvatars(list.slice(0, 12).map(function(m){ return m.enemy_id; }));
+    var max = Number(list[0].matches_played) || 1;
+    host.innerHTML = list.slice(0, 8).map(function(m){
+      var games = Number(m.matches_played) || 0, w = Number(m.wins) || 0, l = Math.max(0, games - w);
+      var id = String(m.enemy_id), av = AV[id] || {};
+      return '<div class="sxrow"><span class="h">' +
+          (av.avatar ? '<span class="mateav"><img src="' + esc(av.avatar) + '" alt=""></span>' : "") +
+          esc(av.name || id) + "</span>" +
+        '<span class="b"><i style="width:' + Math.round((games / (max || 1)) * 100) + '%"></i></span>' +
+        '<span class="n" title="matches against them">' + games + "</span>" +
+        '<span class="r" title="your record against them">' + w + "\u2013" + l + "</span>" +
+        '<span class="k"></span></div>';
+    }).join("") + '<div class="dempty" style="margin-top:6px">games against them and your record in them \u00b7 ' +
+      'a meeting is any match both accounts were in, on either side</div>';
+    var cap = document.getElementById("sxEnemyCap");
+    if (cap) cap.textContent = list.length + " players \u00b7 provider";
+  }
+  function careerPaint(){
+    careerPaintPlate();
+    careerPaintHistory();
+    careerPaintMatches();
+    careerPaintMath();
+    careerPaintDay();
+    careerPaintHeroes();
+    careerPaintMates();
+    careerPaintEnemies();
+  }
+
+  /* ---------------- sections, and the one small window ----------------
+     The rail switches a section; a section is what fits the panel; and the only thing that scrolls in this tab is the
+     window that holds a list too long to fit - opened by a click, closed by a click, never scrolling on its own. */
+  var SX_SEC_KEY = CACHE_PREFIX + "sxsec";
+  var SX_SECS = ["overview", "matches", "focus", "patch"];
+  var SX_SEC = (function(){
+    var v = "";
+    try { v = localStorage.getItem(SX_SEC_KEY) || ""; } catch (e) { v = ""; }
+    return SX_SECS.indexOf(v) >= 0 ? v : "overview";
+  })();
+  function sxSetSec(name, remember){
+    SX_SEC = SX_SECS.indexOf(name) >= 0 ? name : "overview";
+    var rail = document.getElementById("sxRail");
+    if (rail) Array.prototype.forEach.call(rail.querySelectorAll(".nav"), function(b){
+      b.classList.toggle("on", b.getAttribute("data-sec") === SX_SEC);
+    });
+    var pane = document.getElementById("pvSeason");
+    if (pane) Array.prototype.forEach.call(pane.querySelectorAll(".sxsec"), function(s){
+      s.classList.toggle("on", s.getAttribute("data-sec") === SX_SEC);
+    });
+    if (remember !== false){ try { localStorage.setItem(SX_SEC_KEY, SX_SEC); } catch (e) { /* no store */ } }
+    /* the graph is drawn at the width it is displayed at, so a section that has just become visible is redrawn: a
+       line measured while its host was display:none is a line at the fallback width, which looks stretched */
+    if (SX_SEC === "matches"){ careerPaintMatches(); careerPaintMath(); careerPaintDay(); }
+    else if (SX_SEC === "focus"){ focusEnsure(); focusPaint(); }
+    else if (SX_SEC === "patch"){ patchEnsure(); patchPaint(); }
+  }
+  function sxWinOpen(title, html){
+    var win = document.getElementById("sxWin"), body = document.getElementById("sxWinBody"),
+        t = document.getElementById("sxWinTitle");
+    if (!win || !body) return;
+    if (t) t.textContent = title;
+    body.innerHTML = html;
+    win.classList.add("on");
+  }
+  function sxWinClose(){
+    var win = document.getElementById("sxWin");
+    if (win) win.classList.remove("on");
+  }
+  /* one delegated listener for the whole tab: the rail, every "all N" button, and the map button in every row that gets
+     repainted. Delegation is the point - nothing has to be bound again after a paint. */
+  (function(){
+    var pane = document.getElementById("pvSeason");
+    if (!pane) return;
+    pane.addEventListener("click", function(ev){
+      var el = ev.target, hit = null;
+      while (el && el !== pane){
+        if (el.getAttribute && (el.getAttribute("data-sec") || el.getAttribute("data-all") ||
+            el.getAttribute("data-open") || el.getAttribute("data-cal") || el.getAttribute("data-day") ||
+            el.id === "sxWinX" || el.id === "sxRangeBtn")){ hit = el; break; }
+        el = el.parentNode;
+      }
+      if (!hit) return;
+      if (hit.id === "sxWinX"){ sxWinClose(); return; }
+      if (hit.id === "sxRangeBtn"){ sxCalOpen(!sxCalIsOpen()); return; }
+      if (hit.getAttribute("data-cal")){ sxCalShift(Number(hit.getAttribute("data-cal")) || 0); return; }
+      if (hit.getAttribute("data-day")){
+        SX_FILTER.win = "since:" + hit.getAttribute("data-day");
+        sxSaveFilter();
+        sxCalOpen(false);
+        renderSeason();
+        return;
+      }
+      var sec = hit.getAttribute("data-sec");
+      if (sec){ sxSetSec(sec); return; }
+      var open = hit.getAttribute("data-open");
+      if (open){ sxWinClose(); openFromCareer(open); return; }
+      var all = hit.getAttribute("data-all");
+      if (all === "matches") sxWinOpen("all matches \\u00b7 " + sxHistRows().length, matchRowsAll());
+      else if (all === "heroes") sxWinOpen("all heroes", heroRowsAll());
+    });
+  })();
+
+  /* ---------------- players you keep an eye on ----------------
+     A kept player is an account id in this browser, nothing more: the page cannot follow someone who has not been in a
+     match you opened, and it does not pretend to. What it can do is remember the people you have met and say how often
+     they turned up. */
+  var KEEP_KEY = CACHE_PREFIX + "kept";
+  function keepLoad(){
+    try { var raw = localStorage.getItem(KEEP_KEY); return raw ? JSON.parse(raw) : []; } catch (e) { return []; }
+  }
+  function keepSave(list){
+    try { localStorage.setItem(KEEP_KEY, JSON.stringify(list.slice(-60))); } catch (e) { /* no store */ }
+  }
+  function keepToggle(p){
+    if (!p || !p.account) return;
+    var list = keepLoad(), id = String(p.account);
+    var at = -1;
+    list.forEach(function(x, i){ if (String(x.a) === id) at = i; });
+    var nm = "";
+    try { nm = nameOf(p) || ""; } catch (e) { nm = ""; }
+    if (at >= 0) list.splice(at, 1);
+    else list.push({ a: id, nm: nm || p.name, h: p.hero, at: Date.now() });
+    keepSave(list);
+    renderDossier();
+    renderSeason();
+  }
+  function isKept(p){ return !!p && keepLoad().some(function(x){ return String(x.a) === String(p.account); }); }
+
+  /* ---------------- the window on top ----------------
+     The figures that are worth reading once and never fit on a card. Everything here is computed from the record
+     already in memory: no request, and nothing invented. Distance is summed along the position stream; the engine's
+     own unit is close enough to an inch that the map (21 504 units across) reads as about 550 m, which is the size of
+     this map, so metres are shown with that conversion stated in the title rather than assumed. */
+  function metresWalked(p){
+    var path = p.path || [], total = 0;
+    for (var i = 1; i < path.length; i++){
+      var dx = path[i][0] - path[i - 1][0], dy = path[i][1] - path[i - 1][1];
+      total += Math.sqrt(dx * dx + dy * dy);
+    }
+    // path points are in plot units, 1000 across a map that is 21 504 world units wide, and one world unit is
+    // treated as an inch (the engine's convention) - stated, not hidden
+    return { plot: total, m: total * 21.504 * 0.0254 };
+  }
+  function xRow(label, value, note){
+    return '<div class="xrow"><span class="l">' + esc(label) + '</span><span class="v">' + esc(String(value)) +
+      '</span><span class="n">' + esc(note || "") + "</span></div>";
+  }
+  function openExtras(p){
+    var win = document.getElementById("xwin"), body = document.getElementById("xBody");
+    var title = document.getElementById("xTitle"), sub = document.getElementById("xSub");
+    if (!win || !body || !p) return;
+    var nm = "";
+    try { nm = nameOf(p) || ""; } catch (e) { nm = ""; }
+    if (title) title.textContent = (nm || p.name) + " \u00b7 " + p.name;
+    if (sub) sub.textContent = "everything below is worked out from this match";
+    var t = DURATION || 1, d = metresWalked(p), kda = kdaAt(p, t), worth = worthAt(p, t) || 0;
+    var smp = sampleAt(p, t) || {};
+    // time spent dead, from the 1 Hz health stream
+    var dead = 0, hp = p.hp || [];
+    for (var i = 0; i < hp.length; i++) if ((hp[i] || 0) <= 0) dead++;
+    var deadPct = hp.length ? Math.round((dead / hp.length) * 100) : 0;
+    var items = (p.items || []);
+    var buys = items.filter(function(x){ return (Number(x.game_time_s) || 0) > 0; });
+    var sold = items.filter(function(x){ return (Number(x.sold_time_s) || 0) > 0; });
+    var firstBuy = buys.length ? buys.map(function(x){ return Number(x.game_time_s) || 0; })
+      .sort(function(a, b){ return a - b; })[0] : 0;
+    var kills = deaths.filter(function(x){ return x.killer === p.slot; }).length;
+    var myDeaths = deaths.filter(function(x){ return x.slot === p.slot; });
+    body.innerHTML =
+      '<div class="xsec">Movement</div>' +
+      xRow("distance walked", thousands(Math.round(d.m)) + " m", "summed from your position every second") +
+      xRow("per minute", thousands(Math.round(d.m / (t / 60))) + " m/min", "over " + fmt(t) + " of match time") +
+      xRow("time dead", deadPct + " %", Math.round(dead * (t / (hp.length || 1))) + " s in " + myDeaths.length + " deaths") +
+      '<div class="xsec">Purchases</div>' +
+      xRow("items and upgrades", String(items.length), buys.length + " dated purchases" + (sold.length ? ", " + sold.length + " sold" : "")) +
+      xRow("first purchase", firstBuy ? fmt(firstBuy) : "\u2014", "the minute it was bought") +
+      '<div class="xsec">Output</div>' +
+      xRow("damage per soul", worth ? (Number(smp.player_damage || 0) / worth).toFixed(2) : "\u2014", "damage per soul earned") +
+      xRow("mitigated", thousands(Number(smp.damage_mitigated) || 0), "damage you prevented") +
+      xRow("objective damage", thousands(Number(smp.boss_damage) || 0), "damage dealt to objectives") +
+      '<div class="xsec">Lane</div>' +
+      xRow("last hits", thousands(Number(p.lastHits || 0)), "lane and neutral last hits") +
+      xRow("denies", thousands(Number(smp.denies) || 0), "by " + fmt(t)) +
+      xRow("kills / deaths", kills + " / " + myDeaths.length, "exact, from the death list");
+    win.classList.add("on");
+  }
+  (function(){
+    var c = document.getElementById("xClose"), w = document.getElementById("xwin");
+    if (c) c.addEventListener("click", function(){ if (w) w.classList.remove("on"); });
+    if (w) w.addEventListener("click", function(ev){ if (ev.target === w) w.classList.remove("on"); });
+    document.addEventListener("keydown", function(ev){
+      if (ev.key === "Escape" && w && w.classList.contains("on")) w.classList.remove("on");
+    });
+  })();
+  document.addEventListener("click", function(ev){
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var keep = t.closest("#pvKeep");
+    if (keep){ ev.stopPropagation(); keepToggle(playerAt(Number(keep.getAttribute("data-i")))); return; }
+    var more = t.closest("#pvMore");
+    if (more){ ev.stopPropagation(); openExtras(playerAt(Number(more.getAttribute("data-i")))); return; }
+    var un = t.closest("#sxKeep .unkeep");
+    if (un){
+      var list = keepLoad().filter(function(x){ return String(x.a) !== String(un.getAttribute("data-a")); });
+      keepSave(list); renderSeason(); return;
+    }
+  });
+
+  /* ---------------- the player's own page ---------------- */
+  function dRow(t, who, extra, seekTo2){
+    return '<div class="drow" data-t="' + (Number(t) || 0) + '"' +
+      (seekTo2 ? ' data-tx="' + esc(String(seekTo2)) + '"' : "") +
+      '><span class="t">' + fmt(t) + "</span><span class=\"tx\">" + who + "</span>" +
+      (extra ? '<span class="ttk">' + extra + "</span>" : "") + "</div>";
+  }
+  function renderDossier(){
+    var p = defaultPlayer();
+    var head = document.getElementById("pvHead");
+    if (!head) return;
+    if (!p){
+      head.innerHTML = '<div class="dempty">no match loaded</div>';
+      ["pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "pvPick"].forEach(function(id){
+        var el = document.getElementById(id); if (el) el.innerHTML = "";
+      });
+      return;
+    }
+    var t = clockT, kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t), nm = nameOf(p);
+    /* THE PERSON, THEN HIS HERO. The head used to lead with the hero and bury the player's name in a caption; it now
+       reads "Greamos as Lash", with the Steam account beside it, because the dossier is about a person who played a
+       hero, not about the hero. A player whose name has not resolved says so instead of showing the hero twice. */
+    head.innerHTML = '<div class="dhead">' + avatar(p) +
+      '<div class="id"><b>' + esc(nm || p.name) + "</b>" +
+      '<span class="as">' + (nm ? "as " + esc(p.name) : "hero " + esc(p.name)) + "</span>" +
+      '<span class="acctline">' + (p.account ? steamChip(p.account) + " " + esc(String(p.account))
+        : "no account id in the record") + " \u00b7 " +
+      esc(teamLabel(p.team)) + " \u00b7 slot " + esc(String(p.slot)) + "</span>" +
+      '<span class="acctline" title="' + esc(cardTitle(p, t)) + '">' + esc(kdaText(kda)) + " \u00b7 " +
+      (worth === null ? "\u2014" : thousands(worth)) + " souls</span></div>" +
+      '<div class="lvl">level<b>' + (lvl || "\u2014") + "</b></div>" + mvpTag(p) + marksOf(p) +
+      '<button class="mini keep" id="pvKeep" data-i="' + p.i + '">keep</button>' +
+      '<button class="mini" id="pvMore" data-i="' + p.i + '">more</button>' + "</div>";
+    // the picker: twelve portraits, so the page can be read for any player without going back to the map
+    var pick = document.getElementById("pvPick");
+    if (pick){
+      pick.innerHTML = players.slice().sort(function(a, b){ return (a.team - b.team) || (a.slot - b.slot); })
+        .map(function(q){
+          return '<button data-i="' + q.i + '" class="' + (q.i === p.i ? "on" : "") + '" title="' +
+            esc(q.name + (nameOf(q) ? " \u00b7 " + nameOf(q) : "")) + '">' + avatar(q) + "<b>" + esc(q.name) + "</b>" +
+          (teamMvps()[q.team] === q.i ? '<i class="mvp" title="best of ' + esc(teamLabel(q.team)) + '">\u2605</i>' : "") +
+          "</button>";
+        }).join("");
+    }
+    var s = sampleAt(p, t), farm = farmAt(p, t), ds = damageSplit(p, t);
+    var tiles = [
+      ["souls", worth === null ? "\u2014" : thousands(worth), "net worth at the clock"],
+      ["souls / min", (worth === null || !(t > 60)) ? "\u2014" : thousands(Math.round(worth / (t / 60))), "souls per minute"],
+      ["kills", kda.k, "kills by " + fmt(t)],
+      ["deaths", kda.d, "deaths by " + fmt(t)],
+      ["assists", kda.a === null ? "\u2014" : kda.a, "as of the latest sample"],
+      ["lvl", lvl || "\u2014", "level"],
+      ["lh", s ? thousands(Number(s.creep_kills) || 0) : "\u2014", "lane creep kills"],
+      ["dn", s ? thousands(Number(s.denies) || 0) : "\u2014", "denies"],
+      ["dmg", s ? thousands(Number(s.player_damage) || 0) : "\u2014", "player damage"],
+      ["taken", s ? thousands(Number(s.player_damage_taken) || 0) : "\u2014", "damage taken"],
+      ["heal", s ? thousands(Number(s.player_healing) || 0) : "\u2014", "player healing"],
+      ["mit", s ? thousands(Number(s.damage_mitigated) || 0) : "\u2014", "damage mitigated"]
+    ];
+    var host = document.getElementById("pvTiles");
+    if (host){
+      host.innerHTML = tiles.map(function(x){
+        return '<div class="tile" data-k="' + x[0] + '"><span>' + x[0] + "</span><b>" + esc(String(x[1])) +
+          "</b><i>" + esc(x[2]) + "</i></div>";
+      }).join("");
+    }
+    // deaths and kills, each row a seek; a death also says how long it took and who got it
+    var mineD = deaths.filter(function(d){ return d.slot === p.slot; });
+    var mineK = deaths.filter(function(d){ return d.killer === p.slot; });
+    var dh = document.getElementById("pvDeaths");
+    if (dh){
+      dh.innerHTML = mineD.length ? mineD.map(function(d){
+        return dRow(d.t, "killed by <b>" + esc(d.kName || "unknown") + "</b>",
+          (Math.abs(d.ttk) > 0 ? Math.abs(d.ttk).toFixed(1) + "s" : "") , d.t);
+      }).join("") : '<div class="dempty">no deaths in this record</div>';
+      Array.prototype.forEach.call(dh.querySelectorAll(".drow"), function(row){
+        row.addEventListener("click", function(){
+          var d = mineD.filter(function(x){ return x.t === Number(row.getAttribute("data-t")); })[0];
+          seekTo(Number(row.getAttribute("data-t")));
+          if (d) pingAt(d.u, d.v, "var(--bad)");
+        });
+      });
+    }
+    var kh = document.getElementById("pvKills");
+    if (kh){
+      kh.innerHTML = mineK.length ? mineK.map(function(d){
+        return dRow(d.t, "killed <b>" + esc(d.vName || "unknown") + "</b>",
+          Math.abs(d.ttk) > 0 ? Math.abs(d.ttk).toFixed(1) + "s" : "", d.t);
+      }).join("") : '<div class="dempty">no kills in this record</div>';
+      Array.prototype.forEach.call(kh.querySelectorAll(".drow"), function(row){
+        row.addEventListener("click", function(){
+          var d = mineK.filter(function(x){ return x.t === Number(row.getAttribute("data-t")); })[0];
+          seekTo(Number(row.getAttribute("data-t")));
+          if (d) pingAt(d.u, d.v, "var(--amber)");
+        });
+      });
+    }
+    var fh = document.getElementById("pvFarm");
+    if (fh){
+      fh.innerHTML = farm && farm.parts.length
+        ? stackBar(farm.parts, "souls") + '<div style="margin-top:7px">' + farm.parts.map(function(x){
+            return '<div class="drow"><span class="tx">' + esc(x.label) + '</span><span class="ttk">' +
+              thousands(x.v) + "</span></div>";
+          }).join("") + "</div>"
+        : '<div class="dempty">no stats row at or before ' + fmt(t) + "</div>";
+      var cap = document.getElementById("pvFarmCap");
+      if (cap) cap.textContent = farm ? "at " + fmt(t) + " \u00b7 named counters " + thousands(farm.sum) +
+        " of " + (farm.net === null ? "\u2014" : thousands(farm.net)) : "";
+    }
+    var gh = document.getElementById("pvDmg");
+    if (gh){
+      if (ds){
+        var parts = [
+          { label: "bullet", v: ds.bullet, colour: "#E8920C" },
+          { label: "headshot", v: ds.headshot, colour: "#FFED79" },
+          { label: "melee", v: ds.melee, colour: "#AEAA94" },
+          { label: "ability", v: ds.ability, colour: "#CE90FF" }
+        ].filter(function(x){ return x.v > 0; });
+        gh.innerHTML = stackBar(parts, "damage") + '<div style="margin-top:7px">' + parts.map(function(x){
+          return '<div class="drow"><span class="tx">' + x.label + '</span><span class="ttk">' +
+            thousands(Math.round(x.v)) + "</span></div>";
+        }).join("") + (ds.top && ds.top.length ? '<div class="drow"><span class="tx">biggest sources: ' +
+          ds.top.map(function(x){ return esc(x.name) + " " + thousands(Math.round(x.v)); }).join(", ") +
+          "</span></div>" : "") + "</div>";
+        var dcap = document.getElementById("pvDmgCap");
+        if (dcap) dcap.textContent = "sample at " + fmt(ds.sampleT);
+      } else {
+        gh.innerHTML = '<div class="dempty">no damage sample at or before ' + fmt(t) + "</div>";
+      }
+    }
+    var kit = document.getElementById("pvKit");
+    if (kit){
+      kit.innerHTML = '<div class="dkit">' + (kitIcons(p, DURATION, "b") || "") + "</div>" +
+        '<div class="dkit" style="opacity:.8">' + (kitIcons(p, DURATION, "ab") || "") + "</div>";
+      var kcap = document.getElementById("pvKitCap");
+      if (kcap) kcap.textContent = "final build \u00b7 " + kitTitle(p, "b").split(" \u00b7 ").length + " items";
+      paintDossierClock();
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("#pvPick button"), function(b){
+      b.classList.toggle("on", Number(b.getAttribute("data-i")) === p.i);
+    });
+    seasonRender();
+    // one batched ask for the twelve on screen, so every Steam mark on this page can become a face
+    ensureAvatars(players.map(function(q){ return q.account; }));
+  }
+  function paintDossierClock(){
+    var p = defaultPlayer();
+    if (!p) return;
+    var t = clockT, kda = kdaAt(p, t), worth = worthAt(p, t), s = sampleAt(p, t);
+    var vals = {
+      souls: worth === null ? "\u2014" : thousands(worth),
+      spm: (worth === null || !(t > 60)) ? "\u2014" : thousands(Math.round(worth / (t / 60))),
+      kills: String(kda.k), deaths: String(kda.d), assists: kda.a === null ? "\u2014" : String(kda.a),
+      lvl: String(levelAt(p, t) || "\u2014"),
+      lh: s ? thousands(Number(s.creep_kills) || 0) : "\u2014",
+      dn: s ? thousands(Number(s.denies) || 0) : "\u2014",
+      dmg: s ? thousands(Number(s.player_damage) || 0) : "\u2014",
+      taken: s ? thousands(Number(s.player_damage_taken) || 0) : "\u2014",
+      heal: s ? thousands(Number(s.player_healing) || 0) : "\u2014",
+      mit: s ? thousands(Number(s.damage_mitigated) || 0) : "\u2014"
+    };
+    Array.prototype.forEach.call(document.querySelectorAll("#pvTiles .tile"), function(el){
+      var b = el.querySelector("b"), k = el.getAttribute("data-k");
+      if (b && k in vals) setText(b, vals[k]);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#pvDeaths .drow, #pvKills .drow"), function(row){
+      row.classList.toggle("off", Number(row.getAttribute("data-t")) > t);
+      row.style.opacity = Number(row.getAttribute("data-t")) > t ? ".38" : "";
+    });
+  }
+
+  /* ---------------- player vs player ----------------
+     Two players, one row per stat, the longer bar wins, and the timeline under the panel draws the gap between the
+     two of them instead of the team lead. Everything is read at the playhead like the rest of the page. */
+  var VS_ROWS = [
+    { k: "net", l: "souls" }, { k: "spm", l: "souls / min" }, { k: "k", l: "kills" }, { k: "d", l: "deaths" },
+    { k: "a", l: "assists" }, { k: "lvl", l: "level" }, { k: "lh", l: "last hits" }, { k: "dn", l: "denies" },
+    { k: "dmg", l: "damage" }, { k: "taken", l: "taken" }, { k: "heal", l: "healing" }, { k: "mit", l: "mitigated" }
+  ];
+  function vsNum(p, k, t){    if (!p) return -1;
+    var s = sampleAt(p, t), kda = kdaAt(p, t), w = worthAt(p, t);
+    if (k === "net") return w === null ? -1 : w;
+    if (k === "spm") return (w === null || !(t > 60)) ? -1 : w / (t / 60);
+    if (k === "k") return kda.k;
+    if (k === "d") return kda.d;
+    if (k === "a") return kda.a === null ? -1 : kda.a;
+    if (k === "lvl") return levelAt(p, t) || -1;
+    if (!s) return -1;
+    if (k === "lh") return Number(s.creep_kills) || 0;
+    if (k === "dn") return Number(s.denies) || 0;
+    if (k === "dmg") return Number(s.player_damage) || 0;
+    if (k === "taken") return Number(s.player_damage_taken) || 0;
+    if (k === "heal") return Number(s.player_healing) || 0;
+    if (k === "mit") return Number(s.damage_mitigated) || 0;
+    return 0;
+  }
+  /* THE SECOND SLOT IS A FAIR FIGHT, NOT A FIXTURE. With you in the first slot the obvious opponent is the player in
+     the same slot on the other team, but the interesting one is whoever is closest to you on souls right now - so the
+     enemy within the nearest few by net worth is picked, and the pick is seeded on the match and on you so it does not
+     jump to a different name every time the panel repaints. */
+  function closeEnemy(a){
+    if (!a) return null;
+    var mine = worthAt(a, clockT) || 0;
+    var rivals = players.filter(function(q){ return q.team !== a.team; })
+      .map(function(q){ return { p: q, gap: Math.abs((worthAt(q, clockT) || 0) - mine) }; })
+      .sort(function(x, y){ return x.gap - y.gap; });
+    if (!rivals.length) return null;
+    var pool = rivals.slice(0, Math.min(3, rivals.length));
+    var seed = String(MATCH.id || "") + ":" + a.i;
+    var h = 0;
+    for (var i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 9973;
+    return pool[h % pool.length].p;
+  }
+  function vsPair(){
+    if (!players.length) return { a: null, b: null };
+    var a = playerAt(VS.a), b = playerAt(VS.b);
+    if (!a) a = (YOU !== null && playerAt(YOU)) || playerAt(sel) || defaultPlayer();
+    if (!b || (a && b.i === a.i)) b = closeEnemy(a) || oppositeOf(a);
+    if (!b) b = players.filter(function(q){ return a && q.team !== a.team; })[0] || null;
+    if (a){ VS.a = a.i; }
+    VS.b = b ? b.i : null;
+    return { a: a, b: b };
+  }
+  function pickButtons(list, side, chosen){
+    return list.map(function(q){
+      return '<button data-side="' + side + '" data-i="' + q.i + '" class="' + (chosen === q.i ? "on" : "") +
+        '" title="' + esc(q.name + (nameOf(q) ? " \u00b7 " + nameOf(q) : "")) + '">' + avatar(q) + "<b>" +
+        esc(q.name) + "</b></button>";
+    }).join("");
+  }
+  function renderVS(){
+    var host = document.getElementById("vsPick");
+    if (!host) return;
+    var pair = vsPair(), a = pair.a, b = pair.b;
+    var wa = a ? (worthAt(a, clockT) || 0) : 0, wb = b ? (worthAt(b, clockT) || 0) : 0;
+    function sideBox(p, side, cls){
+      var ahead = side === "a" ? wa > wb : wb > wa;
+      if (!p) return '<div class="vsside" data-side="' + side + '"><div class="who"><b>pick a player</b>' +
+        '<span>' + cls + "</span></div></div>";
+      return '<div class="vsside ' + side + (sel === p.i ? " on" : "") + '" data-side="' + side +
+        '" data-i="' + p.i + '">' + avatar(p) + '<div class="who"><b>' + esc(p.name) + "</b><span>" +
+        esc(teamLabel(p.team)) + (nameOf(p) ? " \u00b7 " + esc(nameOf(p)) : "") + '</span></div>' +
+        '<div class="souls' + (ahead ? " win" : "") + '">' +
+        (worthAt(p, clockT) === null ? "\u2014" : thousands(worthAt(p, clockT))) + "</div></div>";
+    }
+    var t1 = players.filter(function(q){ return q.team === 1; }).sort(function(x, y){ return x.slot - y.slot; });
+    var t2 = players.filter(function(q){ return q.team === 2; }).sort(function(x, y){ return x.slot - y.slot; });
+    host.innerHTML = '<div class="vscards">' + sideBox(a, "a", "left") + sideBox(b, "b", "right") + "</div>" +
+      '<div class="vschips"><span class="grp dpicks t1">' + pickButtons(t1, "a", a ? a.i : null) + "</span>" +
+      '<i class="vsdiv"></i><span class="grp dpicks t2">' + pickButtons(t2, "b", b ? b.i : null) + "</span></div>";
+    var rows = document.getElementById("vsRows");
+    if (!rows) return;
+    if (!a || !b){
+      rows.innerHTML = '<div class="dempty">two players are needed for a comparison</div>';
+      return;
+    }
+    rows.innerHTML = '<div class="vsbody">' + VS_ROWS.map(function(r){
+        /* NUMBER, BAR, LABEL, BAR, NUMBER. The two fills start at the label and run outward, so what the eye compares
+           is a pair of bars sitting next to each other instead of two bars at opposite ends of the panel. */
+        return '<div class="vsrow" data-k="' + r.k + '">' +
+          '<span class="n a"></span><span class="bar a"><i></i></span>' +
+          '<span class="lbl">' + r.l + "</span>" +
+          '<span class="bar b"><i></i></span><span class="n b"></span></div>';
+      }).join("") +
+      '<div class="vssum"><span class="a"><b class="na"></b></span>' +
+      '<span class="lbl">rows led</span><span class="b"><b class="nb"></b></span></div></div>';
+    paintVSClock();
+    paintVsMode();
+  }
+  function paintVSClock(){
+    var rows = document.getElementById("vsRows");
+    if (!rows || !MATCH.loaded) return;
+    var pair = vsPair(), a = pair.a, b = pair.b;
+    if (!a || !b) return;
+    var t = clockT, won = { a: 0, b: 0 };
+    Array.prototype.forEach.call(rows.querySelectorAll(".vsrow"), function(row){
+      var k = row.getAttribute("data-k");
+      var va = vsSideVal("a", k, t), vb = vsSideVal("b", k, t);
+      var max = Math.max(va, vb);
+      var na = row.querySelector(".n.a"), nb = row.querySelector(".n.b");
+      var ba = row.querySelector(".bar.a i"), bb = row.querySelector(".bar.b i");
+      var fmtV = function(v){
+        if (v < 0) return "\u2014";
+        return k === "spm" ? thousands(Math.round(v)) : thousands(Math.round(v));
+      };
+      if (na) na.textContent = fmtV(va);
+      if (nb) nb.textContent = fmtV(vb);
+      if (na) na.classList.toggle("win", va > vb);
+      if (nb) nb.classList.toggle("win", vb > va);
+      var sa = row.querySelector(".bar.a"), sb = row.querySelector(".bar.b");
+      if (sa) sa.classList.toggle("win", va > vb);
+      if (sb) sb.classList.toggle("win", vb > va);
+      /* A TUG OF WAR, NOT TWO RACES. Scaled against the pair, the two bars always add up to the full width, so the
+         gap IS the comparison at every moment - at 363 against 439 the reader sees 45/55 instead of two bars that both
+         look full because the maximum early in a match is a few hundred souls. */
+      var sum = Math.max(0, va) + Math.max(0, vb), has = sum > 0;
+      if (ba) ba.style.width = has ? ((Math.max(0, va) / sum) * 100).toFixed(1) + "%" : "0%";
+      if (bb) bb.style.width = has ? ((Math.max(0, vb) / sum) * 100).toFixed(1) + "%" : "0%";
+      row.classList.toggle("nodata", !has);
+      if (va > vb) won.a++; else if (vb > va) won.b++;
+    });
+    /* THE CARDS READ THE SAME CLOCK AS THE ROWS. They used to be written only when the panel was rebuilt, so a match
+       that had moved on showed one pair of figures in the cards and another in the rows underneath them. */
+    var wA = worthAt(a, t), wB = worthAt(b, t);
+    Array.prototype.forEach.call(document.querySelectorAll("#vsPick .vsside"), function(card){
+      var p = playerAt(card.getAttribute("data-i"));
+      if (!p) return;
+      var el = card.querySelector(".souls"), w = worthAt(p, t);
+      var other = card.getAttribute("data-side") === "a" ? wB : wA;
+      if (el) setText(el, w === null ? "\u2014" : thousands(w));
+      if (el) el.classList.toggle("win", w !== null && other !== null && w > other);
+    });
+    var na2 = rows.querySelector(".vssum .na"), nb2 = rows.querySelector(".vssum .nb");
+    if (na2) na2.textContent = won.a + " / " + VS_ROWS.length;
+    if (nb2) nb2.textContent = won.b + " / " + VS_ROWS.length;
+  }
+
+  /* One delegated listener for everything the new panels draw, so a rebuilt panel never leaves a dead button behind:
+     the target is looked up at click time, exactly like the view switch. */
+  document.addEventListener("click", function(ev){
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var th = t.closest(".sbt thead th[data-sk]");
+    if (th){
+      var k = th.getAttribute("data-sk");
+      if (SB.key === k) SB.dir = -SB.dir;
+      else { SB.key = k; SB.dir = (k === "hero" || k === "dn" || k === "deaths") ? 1 : -1; }
+      renderTable();
+      return;
+    }
+    var seekBtn = t.closest(".sbt .seek");
+    if (seekBtn){ ev.stopPropagation(); seekNextDeath(Number(seekBtn.getAttribute("data-seek"))); return; }
+    var tr = t.closest(".sbt tbody tr");
+    if (tr){ focusSet(Number(tr.getAttribute("data-i"))); return; }
+    var pick = t.closest(".dpicks button");
+    if (pick){
+      var i = Number(pick.getAttribute("data-i")), side = pick.getAttribute("data-side");
+      if (side === "a") VS.a = i; else if (side === "b") VS.b = i;
+      if (side) renderVS();
+      focusSet(i);
+      return;
+    }
+    var vside = t.closest(".vsside[data-i]");
+    if (vside){ focusSet(Number(vside.getAttribute("data-i"))); return; }
+  });
+
+  function winnerTeam(){
+    var w = Number(MI && MI.winning_team);
+    if (!isFinite(w) || MI.winning_team === null || MI.winning_team === undefined) return 0;
+    return w === 0 ? 1 : w === 1 ? 2 : 0;
+  }
+  /* ---------------- the board reads the clock ----------------
+     Everything on the board is a value AT clockT, not a total for the match. Three sources, kept apart on purpose:
+       - kills and deaths come from `deaths`, one entry per death carrying the killer's slot: exact to the second;
+       - assists, damage, healing and level come from `stats[]`, the record's ~3-minute samples, so the nearest
+         sample at or before clockT is used and the card's title says exactly that;
+       - souls are `stats[].net_worth` interpolated by worthAt, the same helper the band's blocks read.
+     Nothing is invented: before the first sample the sampled fields read an em dash rather than 0, and at the end of
+     the clock every one of them lands on the record's own last row, so the board's last state IS the scoreboard. */
+  function sampleAt(p, t){
+    var rows = p.stats || [], best = null, bestT = -Infinity;
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i], ts = r ? Number(r.time_stamp_s) : NaN;
+      if (!isFinite(ts) || ts > t || ts < bestT) continue;
+      best = r; bestT = ts;
+    }
+    return best;
+  }
+  function kdaAt(p, t){
+    var k = 0, d = 0;
+    for (var i = 0; i < deaths.length; i++){
+      var dd = deaths[i];
+      if (dd.t > t) continue;
+      if (dd.killer === p.slot) k++;
+      if (dd.slot === p.slot) d++;
+    }
+    var s = sampleAt(p, t);
+    return { k: k, d: d, a: s && isFinite(+s.assists) ? +s.assists : null };
+  }
+  function teamKillsAt(team, t){
+    var n = 0;
+    for (var i = 0; i < deaths.length; i++) if (deaths[i].t <= t && deaths[i].kTeam === team) n++;
+    return n;
+  }
+  function worthSum(list, t){
+    var w = 0, known = 0;
+    list.forEach(function(p){ var v = worthAt(p, t); if (v === null) return; w += v; known++; });
+    return { w: w, known: known };
+  }
+  function sampleBits(s){
+    var bits = [];
+    if (!s) return bits;
+    if (isFinite(+s.player_damage)) bits.push(thousands(+s.player_damage) + " dmg");
+    if (isFinite(+s.player_healing)) bits.push(thousands(+s.player_healing) + " heal");
+    if (isFinite(+s.player_damage_taken)) bits.push(thousands(+s.player_damage_taken) + " taken");
+    return bits;
+  }
+  function levelAt(p, t){
+    var s = sampleAt(p, t);
+    return s && isFinite(+s.level) ? +s.level : 0;
+  }
+  /* THE BUILD AND THE ABILITIES ARE TWO ROWS, the way the game's own screen draws them. Measured on match 153386736,
+     players[].items holds 229 entries of type "upgrade" and 188 of type "ability" — ability upgrades are purchases too,
+     with their own game_time_s — so one purchase-ordered row reads as "nothing but abilities". Split by type:
+       BUILD      type "upgrade" (and "weapon" if it ever appears) — the item build, primary row, 15px icons;
+       ABILITIES  type "ability" — a second, smaller row (13px), dimmed more, same titles.
+     An id the table cannot type is drawn with the build, which is where it was before the split. */
+  function kitKind(it){
+    var known = ITEM_BY_ID[it.item_id] || null;
+    var kind = known && known.type ? known.type : "";
+    return kind === "ability" ? "ab" : "b";
+  }
+  /* The whole of one row, in that row's title: every item, when it was bought, when it was sold. */
+  function kitTitle(p, kind){
+    return (p.items || []).filter(function(it){ return kitKind(it) === kind; }).map(function(it){
+      var known = ITEM_BY_ID[it.item_id] || null;
+      var sold = (Number(it.sold_time_s) || 0) > 0;
+      return (known ? known.name : "item " + it.item_id) + " @ " + fmt(Number(it.game_time_s) || 0) +
+        (sold ? " (sold " + fmt(Number(it.sold_time_s)) + ")" : "");
+    }).join(" \u00b7 ");
+  }
+  /* One row AS OWNED at clockT: something bought later is not on the card yet, and something sold by then stays on it,
+     dimmed, because it was part of the build and the record says when it left. At the end of the clock this is the
+     final row the card has always shown. */
+  function kitIcons(p, t, kind){
+    var items = p.items || [], out = [];
+    for (var i = 0; i < items.length && out.length < 14; i++){
+      var it = items[i], bought = Number(it.game_time_s) || 0;
+      if (bought > t) continue;
+      if (kitKind(it) !== kind) continue;
+      var soldAt = Number(it.sold_time_s) || 0;
+      var sold = soldAt > 0 && soldAt <= t;
+      var known = ITEM_BY_ID[it.item_id] || null;
+      var title = (known ? known.name : "item " + it.item_id) + " \u00b7 bought " + fmt(bought) +
+        (soldAt > 0 ? " \u00b7 sold " + fmt(soldAt) : "");
+      out.push(known && known.icon
+        ? '<i class="it' + (sold ? " sold" : "") + '" title="' + esc(title) + '" style="background:' +
+          esc(known.tint || "rgba(255,239,215,.72)") + ";-webkit-mask-image:url(" + esc(known.icon) +
+          ");mask-image:url(" + esc(known.icon) + ')"></i>'
+        : '<span class="ph' + (sold ? " sold" : "") + '" title="' + esc(title) + '"></span>');
+    }
+    return out.join("");
+  }
+  /* The row is drawn even when it is empty: a card with one purchase would otherwise be two lines shorter than its
+     neighbours, and the icon rows would step up and down the panel instead of lining up across it. */
+  function kitRow(p, t, kind, label){
+    var icons = kitIcons(p, t, kind);
+    return '<span class="krow ' + kind + '"><b>' + label + "</b>" +
+      '<span class="bk" title="' + esc(kitTitle(p, kind) || "nothing bought") + '">' +
+      (icons || '<span class="none">&mdash;</span>') + "</span></span>";
+  }
+  function kitHtml(p, t){
+    return kitRow(p, t, "b", "build") + kitRow(p, t, "ab", "abilities");
+  }
+  /* Rebuilding fourteen item images sixty times a second is not free, so the build is only re-made when the owned
+     set actually changes: this is the signature of that set. */
+  function buildSig(p, t){
+    var parts = [];
+    (p.items || []).forEach(function(it){
+      var bought = Number(it.game_time_s) || 0;
+      if (bought > t) return;
+      var soldAt = Number(it.sold_time_s) || 0;
+      parts.push(it.item_id + (soldAt > 0 && soldAt <= t ? "s" : ""));
+    });
+    return parts.join(",");
+  }
+  /* The card's own sentence about where its numbers come from. It is long because the difference matters: kills and
+     deaths are exact, assists / damage / healing / level are the record's ~3-minute samples, souls are interpolated. */
+  function cardTitle(p, t){
+    var s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
+    var head = [p.name, lvl ? "LV " + lvl : "", kdaText(kda),
+      worth === null ? "souls \u2014" : thousands(worth) + " souls"].concat(sampleBits(s));
+    var ab = (p.abilities || []).slice().sort(function(a, b){
+      return (Number(b.ability_value) || 0) - (Number(a.ability_value) || 0);
+    })[0];
+    if (ab && ITEM_BY_ID[ab.ability_id]){
+      head.push("top ability " + ITEM_BY_ID[ab.ability_id].name + " (" + ab.ability_value + ") over the whole match");
+    }
+    head.push("at " + fmt(t) + ". Souls are spelled out between samples; damage, healing, level and assists are as of the latest sample at or before this time" +
+      (kda.a === null ? " (no sample yet, so assists read \u2014)" : ""));
+    return head.join(" \u00b7 ");
+  }
+  /* AWARDS BY NAME. The record gives `accolade_id` and a value, which is a decoder ring, and the tooltip was printing
+     every one of them: twenty-odd "accolade 9 = 33 (threshold 1)" lines in a box. The names come from the game's own
+     table, fetched once and kept with the other assets; until it lands the badge just says how many there are. */
+  var ACC_NAME = {};
+  var accAsked = false;
+  var RANK_NAME = {};
+  var rankAsked = false;
+  function ensureRanks(){
+    if (rankAsked) return;
+    rankAsked = true;
+    getJSON(API + "/assets/ranks", TTL_ASSET).then(function(list){
+      (Array.isArray(list) ? list : []).forEach(function(r){
+        if (!r) return;
+        var nm = r.name || r.rank_name || "";
+        if (!nm) return;
+        [r.id, r.tier, r.display_rank, r.rank].forEach(function(k){
+          if (k !== undefined && k !== null) RANK_NAME[String(k)] = nm;
+        });
+      });
+      if (MATCH.loaded) renderActiveView();
+    }).catch(function(){ /* the number still reads */ });
+  }
+  /* A BADGE IS A RANK AND A SUBRANK, NOT AN INDEX: the game stores ten times the rank plus the subrank, so 33 is rank
+     3 subrank 3, and the tier table names rank 3 "Acolyte". The handoff left this open because the mapping was not
+     documented; /v1/players/{id}/rank answers it in one call ({"badge":33,"rank":3,"subrank":3}), and badge 33 for this
+     account is "Acolyte III" on every tracker that shows it. Until the table lands the number still reads, which is the
+     same honesty the awards have. */
+  var SUBRANK = { 1: "I", 2: "II", 3: "III", 4: "IV", 5: "V", 6: "VI" };
+  function rankLabel(n){
+    var b = Number(n) || 0;
+    if (!b) return "unranked";
+    var tier = Math.floor(b / 10), sub = b % 10;
+    var nm = RANK_NAME[String(tier)] || RANK_NAME[String(b)] || "";
+    if (!nm) return "rank " + b;
+    // ETERNUS HAS NO HONEST SUBRANK. Its divisions are percentile cuts Valve recomputes daily, so they move without a
+    // match being played; printing "Eternus IV" would claim a standing the data cannot support. The tier is the fact.
+    if (tier === 11) return nm;
+    return nm + (SUBRANK[sub] ? " " + SUBRANK[sub] : "");
+  }
+  /* a small line in the page's own ink: one point per ranked match, area under it, a dot per result */
+  function sparkline(points, w, h, colour){
+    if (!points.length) return "";
+    var lo = Math.min.apply(null, points), hi = Math.max.apply(null, points);
+    var span = (hi - lo) || 1, pad = 3;
+    var step = points.length > 1 ? (w - pad * 2) / (points.length - 1) : 0;
+    var xy = points.map(function(v, i){
+      var y = h - pad - ((v - lo) / span) * (h - pad * 2);
+      return [pad + i * step, y];
+    });
+    var line = xy.map(function(q, i){ return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join(" ");
+    var area = "M" + xy[0][0].toFixed(1) + " " + (h - pad) + " L" +
+      xy.map(function(q){ return q[0].toFixed(1) + " " + q[1].toFixed(1); }).join(" L") +
+      " L" + xy[xy.length - 1][0].toFixed(1) + " " + (h - pad) + " Z";
+    return '<svg class="spark" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none">' +
+      '<path d="' + area + '" fill="' + colour + '" opacity=".14"/>' +
+      '<path d="' + line + '" fill="none" stroke="' + colour + '" stroke-width="1.6"/>' +
+      xy.map(function(q){
+        return '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="1.8" fill="' + colour + '"/>';
+      }).join("") + "</svg>";
+  }
+  function ensureAccolades(){
+    if (accAsked) return;
+    accAsked = true;
+    getJSON(API + "/assets/accolades", TTL_ASSET).then(function(list){
+      (Array.isArray(list) ? list : []).forEach(function(a){
+        if (!a) return;
+        var id = a.id !== undefined ? a.id : a.accolade_id;
+        var nm = a.name || a.friendly_name || a.display_name || "";
+        if (id !== undefined && nm) ACC_NAME[String(id)] = nm;
+      });
+      var b = document.querySelector("#pvHead .mk:not(.mvp)");
+      if (b) paintEvents();
+      if (MATCH.loaded) renderActiveView();
+    }).catch(function(){ /* the count is still true */ });
+  }
+  function marksOf(p){
+    var out = [];
+    if (p.mvp) out.push('<span class="mk" title="mvp_rank ' + esc(p.mvp) + ' from this match">MVP ' + esc(p.mvp) + "</span>");
+    var ac = p.accolades || [];
+    if (ac.length){
+      ensureAccolades();
+      // the three he earned hardest first, by name, then a count: a badge says what it is worth, not the whole ledger
+      var named = ac.slice().sort(function(x, y){
+        return (Number(y.accolade_threshold_achieved) || 0) - (Number(x.accolade_threshold_achieved) || 0);
+      }).map(function(a){
+        var nm = ACC_NAME[String(a.accolade_id)];
+        var val = Number(a.accolade_stat_value) || 0;
+        return nm ? nm + (val ? " \u00b7 " + val : "") : "";
+      }).filter(Boolean);
+      var title = named.length
+        ? named.slice(0, 3).join(" \u00b7 ") + (named.length > 3 ? " and " + (named.length - 3) + " more awards" : "")
+        : ac.length + (ac.length === 1 ? " award" : " awards") + " this match";
+      out.push('<span class="mk" title="' + esc(title) + '">' + ac.length + " awards</span>");
+    }
+    return out.length ? '<span class="marks">' + out.join("") + "</span>" : "";
+  }
+  /* ---------------- three things a row can show ----------------
+     The original board — Detailed PostGame, merged into QOLLOCK as pg_board.js — turns each row through a FAMILY of
+     stats on a click of the row's name, because inside the client it can only read the stock graph panels: SOULS ->
+     SOULS/MIN, KILLS -> KDA, DEATHS -> DAMAGE TAKEN -> TAKEN/LIFE, ASSISTS -> KILL PARTICIPATION, PLAYER DAMAGE ->
+     DAMAGE/MIN -> DAMAGE/LIFE -> BULLET -> HEADSHOT -> ABILITY -> MELEE, OBJECTIVE DAMAGE -> /MIN, HEALING -> HEALING
+     ONLY -> BARRIERS. This page has the whole record instead of twelve graphs, so the same families are one switch,
+     and the two the client could never show are here: souls BY SOURCE, and damage BY SOURCE — which ability did it.
+     Everything is read at the clock, so a row answers "by minute 20" as well as "at the end". */
+  var BVIEW = "items";
+  /* these three live HERE, above every function that reads them, because bindBoardView() runs at parse time and a `var`
+     assigned further down the file is `undefined` when that call happens — which is exactly how the board died with
+     "BSORT_LABEL is undefined" the first time it was wired. */
+  var BSORT_KEY = CACHE_PREFIX + "bsort";
+  var BSORT = (function(){
+    var v = "";
+    try { v = localStorage.getItem(BSORT_KEY) || ""; } catch (e) { v = ""; }
+    return ["slot", "souls", "kda", "level", "damage", "deaths", "name"].indexOf(v) >= 0 ? v : "slot";
+  })();
+  var BSORT_LABEL = {
+    slot: "slot", souls: "souls", kda: "k / d / a", level: "level", damage: "damage", deaths: "deaths", name: "name"
+  };
+  var BVIEW_NOTE = {
+    items: "Purchases up to the clock \u00b7 build \u00b7 ability upgrades",
+    farm: "Souls by source, stats[] up to the clock \u00b7 the named counters are not all of net worth",
+    damage: "Damage dealt by source, damage_matrix up to the clock \u00b7 headshot is split out of bullet"
+  };
+  /* stats[] carries eight gold counters per ~4-minute row. They are NOT a partition of net_worth: on match 153386736
+     they sum 2.3k-7.4k short of it, so what they do not account for is drawn as its own slice and said so, never
+     folded into a real one. */
+  var FARM_SRC = [
+    ["gold_lane_creep", "lane creeps", "#FFED79"],
+    ["gold_lane_creep_orbs", "lane orbs", "rgba(255,237,121,.52)"],
+    ["gold_neutral_creep", "neutrals", "#5FE69E"],
+    ["gold_boss", "bosses", "rgba(95,230,158,.45)"],
+    ["gold_player", "hero kills", "#CE90FF"],
+    ["gold_treasure", "treasure", "#AEAA94"],
+    ["gold_denied", "denies", "rgba(255,239,215,.42)"]
+  ];
+  function farmAt(p, t){
+    var s = sampleAt(p, t);
+    if (!s) return null;
+    var parts = [], sum = 0, i;
+    for (i = 0; i < FARM_SRC.length; i++){
+      var v = Number(s[FARM_SRC[i][0]]) || 0;
+      sum += v;
+      if (v > 0) parts.push({ label: FARM_SRC[i][1], v: v, colour: FARM_SRC[i][2] });
+    }
+    var net = worthAt(p, t);
+    var other = net === null ? 0 : Math.round(net) - sum;
+    if (other > 0) parts.push({ label: "not in a named counter", v: other, colour: "rgba(255,239,215,.22)" });
+    return { parts: parts, sum: sum, other: other > 0 ? other : 0, net: net, loss: Number(s.gold_death_loss) || 0,
+      kills: Number(s.creep_kills) || 0, neutrals: Number(s.neutral_kills) || 0, denies: Number(s.denies) || 0,
+      possible: Number(s.possible_creeps) || 0, rowT: Number(s.time_stamp_s) || 0 };
+  }
+  /* damage_matrix keeps cumulative damage per (dealer, source, target) at ~15 samples, and its arrays are
+     right-aligned (see killSource), so a sample's value is (arr[a2] - arr[a2-1]) summed over targets. Grouped into the
+     four things the original board's family names — bullet (crit split out), headshot, melee, ability — by source
+     name, which is how the client grouped its graph rows too. Mitigation and crowd-control nodes are not damage. */
+  function damageSplit(p, t){
+    if (!DMG || !DMG.pairs) return null;
+    var times = DMG.times, n = times.length, idx = -1, i;
+    for (i = 0; i < n; i++) if (times[i] <= t) idx = i;
+    if (idx < 0) return null;
+    if (p._ds && p._ds.idx === idx) return p._ds.val;
+    var out = { bullet: 0, headshot: 0, melee: 0, ability: 0, byName: {}, sampleT: times[idx] }, byName = out.byName;
+    var mine = String(p.slot) + ">";
+    Object.keys(DMG.pairs).forEach(function(k){
+      if (k.indexOf(mine) !== 0) return;
+      DMG.pairs[k].forEach(function(src){
+        var arr = src.arr || [], L = arr.length, a2 = idx - (n - L);
+        if (a2 < 0) return;
+        var v = (Number(arr[a2]) || 0) - (a2 > 0 ? (Number(arr[a2 - 1]) || 0) : 0);
+        if (!(v > 0)) return;
+        var nm = String(src.name || ""), low = nm.toLowerCase();
+        if (!nm) return;
+        byName[nm] = (byName[nm] || 0) + v;
+        if (low.indexOf("mitigation") >= 0 || low.indexOf("crowdcontrol") >= 0 || low === "misc" ||
+            low.indexOf("resist") >= 0 || low.indexOf("immunity") >= 0) return;
+        if (low.indexOf("_crit") >= 0) out.headshot += v;
+        else if (low.indexOf("melee") >= 0) out.melee += v;
+        else if (low.indexOf("weapon") >= 0 || low === "bullet" || low.indexOf("bullet") >= 0) out.bullet += v;
+        else out.ability += v;
+      });
+    });
+    var top = Object.keys(byName).map(function(k){ return { name: k, v: byName[k] }; })
+      .sort(function(a, b){ return b.v - a.v; }).slice(0, 4);
+    out.top = top;
+    p._ds = { idx: idx, val: out };
+    return out;
+  }
+  function stackBar(parts, what){
+    var total = 0, i;
+    for (i = 0; i < parts.length; i++) total += parts[i].v;
+    if (!(total > 0)) return '<span class="mbar"></span>';
+    return '<span class="mbar">' + parts.map(function(x){
+      var share = total > 0 ? Math.round((x.v / total) * 100) : 0;
+      return '<i style="width:' + ((x.v / total) * 100).toFixed(1) + '%;background:' + x.colour + '" title="' +
+        esc(x.label + " \u00b7 " + thousands(x.v) + " " + what + " \u00b7 " + share + "% of the bar") + '"></i>';
+    }).join("") + "</span>";
+  }
+  /* What the row is showing, in one sentence, for the parts of the row that are not a number themselves: the gaps
+     between the bar and the labels used to fall through to the card's own paragraph, which reads as a wall. */
+  function modeHint(kind, t){
+    if (kind === "farm") return "Souls by source at " + fmt(t) + ". Each slice is one of the game's own soul counters, largest first, and " +
+      "whatever they do not account for is the last, grey slice. Hover a slice for its number and share, the line " +
+      "for the whole list, the figure for the rate.";
+    return "Damage at " + fmt(t) + ". Each slice is a kind of damage (headshots split out of bullet, so the bar adds up) " +
+      "and the figure is damage per minute. Hover a slice for its number, the line for damage taken, healing and " +
+      "your biggest abilities.";
+  }
+  /* Before a player's first stats[] row there is nothing to read, and saying so with the time it starts is better than
+     an empty row: every field in this mode is a sampled one. */
+  function rowGap(p, what){
+    var rows = (p && p.stats) || [], first = rows.length ? Number(rows[0].time_stamp_s) || 0 : 0;
+    return "no " + what + " yet" + (first ? " \u00b7 the record's first row is " + fmt(first) : "");
+  }
+  function modeHtml(p, t){
+    if (BVIEW === "farm"){
+      var f = farmAt(p, t);
+      if (!f) return '<span class="mtx">' + esc(rowGap(p, "sample")) + "</span>";
+      var spm = t > 0 && f.net !== null ? f.net / (t / 60) : null;
+      // THE SHARE, NOT JUST THE AMOUNT. "lane creeps 2 849" says nothing about whether that is most of the bar; the
+      // percentage is the whole point of a stacked bar, and it sat in a tooltip where nobody reads it.
+      var barTotal = 0;
+      f.parts.forEach(function(x){ barTotal += x.v; });
+      var shareOf = function(x){ return barTotal > 0 ? " (" + Math.round((x.v / barTotal) * 100) + "%)" : ""; };
+      var labels = f.parts.slice(0, 3).map(function(x){
+        return x.label + " " + thousands(x.v) + shareOf(x);
+      }).join(" \u00b7 ");
+      if (f.parts.length > 3) labels += " \u00b7 +" + (f.parts.length - 3) + " more";
+      var farmTitle = "Souls by source at " + fmt(t) + " (stats[] row at " + fmt(f.rowT) + "), largest first: " +
+        f.parts.map(function(x){
+          return x.label + " " + thousands(x.v) +
+            (f.net ? " (" + Math.round((x.v / Math.max(1, f.net)) * 100) + "% of net worth)" : "");
+        }).join(" \u00b7 ") +
+        ". The named counters total " + thousands(f.sum) + " of " + (f.net === null ? "\u2014" : thousands(Math.round(f.net))) +
+        " net worth" + (f.other ? "; " + thousands(f.other) + " is not in a named counter" : "") +
+        (f.loss ? "; " + thousands(f.loss) + " was also lost on death, which no counter above includes" : "") +
+        ". Farm to this point: " + f.kills + " lane creeps, " + f.neutrals + " neutrals, " + f.denies + " denies" +
+        (f.possible ? " of " + f.possible + " possible" : "") + ". Net worth is interpolated between the record's samples.";
+      return stackBar(f.parts, "souls") + '<span class="mtx" title="' + esc(farmTitle) + '">' + esc(labels) + "</span>" +
+        '<span class="mnum" title="' + esc("Net worth at " + fmt(t) + " divided by the minutes played so far: " +
+          (f.net === null ? "no sample yet" : thousands(Math.round(f.net)) + " souls in " + (t / 60).toFixed(1) + " min") +
+          ". Souls are stats[].net_worth, the only per-time economy the record carries, interpolated between its samples.") +
+        '">' + (spm === null ? "\u2014" : thousands(Math.round(spm))) + "<small>souls / min</small></span>";
+    }
+    if (BVIEW === "damage"){
+      var s = sampleAt(p, t), d = damageSplit(p, t);
+      if (!s) return '<span class="mtx">' + esc(rowGap(p, "sample")) + "</span>";
+      var pd = Number(s.player_damage) || 0, tk = Number(s.player_damage_taken) || 0;
+      var hl = Number(s.player_healing) || 0, mit = Number(s.damage_mitigated) || 0;
+      var parts = [];
+      if (d){
+        [["bullet", "bullet", "#E58A00"], ["headshot", "headshot", "#FFD18D"],
+         ["melee", "melee", "#C98B4B"], ["ability", "ability", "#CE90FF"]].forEach(function(x){
+          if (d[x[0]] > 0) parts.push({ label: x[1], v: d[x[0]], colour: x[2] });
+        });
+      }
+      var dmgTitle = "Damage at " + fmt(t) + ": " + thousands(pd) + " dealt, " + thousands(tk) + " taken, " +
+        thousands(hl) + " healed, " + thousands(mit) + " mitigated. Dealt splits into " +
+        (parts.length ? parts.map(function(x){ return x.label + " " + thousands(x.v); }).join(" \u00b7 ") : "nothing yet") +
+        ", and the totals are the nearest stats[] sample at or before this second while the split is damage_matrix " +
+        "sample " + fmt(d ? d.sampleT : 0) + "." +
+        (d && d.top.length ? " Biggest single sources: " +
+          d.top.map(function(x){ return x.name + " " + thousands(x.v); }).join(", ") + "." : "");
+      var perMin = t > 0 ? pd / (t / 60) : null;
+      var dTotal = 0;
+      parts.forEach(function(x){ dTotal += x.v; });
+      var dShare = function(x){ return dTotal > 0 ? " (" + Math.round((x.v / dTotal) * 100) + "%)" : ""; };
+      var labels = "dealt " + thousands(pd) +
+        (parts.length ? " \u00b7 " + parts.slice(0, 3).map(function(x){
+          return x.label + " " + thousands(x.v) + dShare(x);
+        }).join(" \u00b7 ") : "");
+      if (parts.length > 3) labels += " \u00b7 +" + (parts.length - 3) + " more";
+      return stackBar(parts, "damage") + '<span class="mtx" title="' + esc(dmgTitle) + '">' +
+        esc(labels) + "</span>" +
+        '<span class="mnum" title="' + esc("Player damage dealt at " + fmt(t) + " (" + thousands(pd) + ") divided by " +
+          "the minutes played so far. Over the whole match this is " + thousands(pd) + " in " + (t / 60).toFixed(1) +
+          " min; per life it is " + thousands(Math.round(pd / Math.max(1, kdaAt(p, t).d))) + " over " +
+          Math.max(1, kdaAt(p, t).d) + " deaths.") + '">' +
+        (perMin === null ? "\u2014" : thousands(Math.round(perMin))) + "<small>dmg / min</small></span>";
+    }
+    return "";
+  }
+  /* THE KEY TO THE BARS. Eight slices in a 200px bar, repeated twelve times down the board, with the meaning only in a
+     tooltip is a chart for the person who wrote it. One legend, per mode, at the top of the board, naming every colour
+     the rows use — and the rows then carry their own share, so no number is hover-only. */
+  function boardLegendRows(){
+    if (BVIEW === "farm"){
+      var out = FARM_SRC.map(function(x){ return { label: x[1], colour: x[2] }; });
+      out.push({ label: "not a named counter", colour: "rgba(255,239,215,.22)" });
+      return out;
+    }
+    if (BVIEW === "damage"){
+      return [{ label: "bullet", colour: "#E58A00" }, { label: "headshot", colour: "#FFD18D" },
+              { label: "melee", colour: "#C98B4B" }, { label: "ability", colour: "#CE90FF" }];
+    }
+    return [];
+  }
+  function paintBoardLegend(){
+    var host = document.getElementById("bLegend");
+    if (!host) return;
+    var rows = boardLegendRows();
+    if (!rows.length){ host.innerHTML = ""; return; }
+    host.innerHTML = rows.map(function(r){
+      return '<span><i style="background:' + esc(r.colour) + '"></i>' + esc(r.label) + "</span>";
+    }).join("") + '<span class="tail">' + esc(BVIEW === "farm"
+      ? "the bar is the named soul counters, the grey slice is the rest of net worth"
+      : "headshot is split out of bullet, so the bar adds up") + "</span>";
+  }
+  function bindBoardView(){
+    var btn = document.getElementById("bMenuBtn"), menu = document.getElementById("bMenu");
+    var note = document.getElementById("bviewNote"), board = document.getElementById("board");
+    if (!btn || !menu) return;
+    function paint(){
+      btn.textContent = BVIEW + (BSORT === "slot" ? "" : " \u00b7 " + BSORT_LABEL[BSORT]);
+      if (note) note.textContent = BVIEW_NOTE[BVIEW] || "";
+      if (board){
+        board.classList.toggle("bv-farm", BVIEW === "farm");
+        board.classList.toggle("bv-damage", BVIEW === "damage");
+      }
+      Array.prototype.forEach.call(menu.querySelectorAll("button"), function(b){
+        var bv = b.getAttribute("data-bv"), bs = b.getAttribute("data-bs");
+        b.classList.toggle("on", !!(bv && bv === BVIEW) || !!(bs && bs === BSORT));
+      });
+      paintBoardLegend();
+    }
+    btn.addEventListener("click", function(){
+      var open = menu.classList.toggle("on");
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    menu.addEventListener("click", function(ev){
+      var b = ev.target;
+      while (b && b !== menu && b.tagName !== "BUTTON") b = b.parentNode;
+      if (!b || b === menu) return;
+      var bv = b.getAttribute("data-bv"), bs = b.getAttribute("data-bs");
+      if (bv) BVIEW = bv;
+      else if (bs){
+        BSORT = bs;
+        try { localStorage.setItem(BSORT_KEY, BSORT); } catch (e) { /* no store */ }
+      } else return;
+      menu.classList.remove("on");
+      paint();
+      renderBoard();
+    });
+    // a click anywhere outside the menu closes it
+    document.addEventListener("click", function(ev){
+      if (!menu.classList.contains("on")) return;
+      var wrap = document.getElementById("bMenuWrap");
+      if (wrap && wrap.contains(ev.target)) return;
+      menu.classList.remove("on");
+      btn.setAttribute("aria-expanded", "false");
+    });
+    paint();
+  }
+
+  bindBoardView();
+  function cardHtml(p){
+    var t = clockT, s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
+    var bits = sampleBits(s), kit = kitHtml(p, t), nm = nameOf(p);
+    var face = p.icon
+      ? '<img class="face" src="' + esc(p.icon) + '" alt="">'
+      : '<span class="face ph"></span>';
+    return '<button class="pc" data-i="' + p.i + '" title="' + esc(cardTitle(p, t)) + ' \u00b7 opens this player on the map">' +
+      face +
+      '<span class="who"><span class="top"><b>' + esc(p.name) + "</b><i>" + (lvl ? "LV " + esc(lvl) : "") + "</i></span>" +
+      // the account line is ALWAYS drawn, even when the name never resolved: a card with one line fewer is a card that
+      // is shorter than its neighbours, and six of those per panel is exactly what "the rows are not on the same line"
+      // looks like. An unresolved name reserves the space and says nothing.
+      '<span class="acct">' + (nm ? esc(nm) : "&nbsp;") + "</span></span>" +
+      '<span class="kda">' + esc(kdaText(kda)) + "</span>" +
+      '<span class="net">' + (worth === null ? "&mdash;" : thousands(worth)) + "</span>" +
+      '<span class="line2"><span class="nums">' + (bits.join(" \u00b7 ") || "&mdash;") + "</span>" +
+      marksOf(p) + "</span>" +
+      '<span class="kit">' + (BVIEW === "items" ? kit : "") + "</span>" +
+      '<span class="mode" title="' + (BVIEW === "items" ? "" : esc(modeHint(BVIEW, t))) + '">' +
+        (BVIEW === "items" ? "" : modeHtml(p, t)) + "</span></button>";
+  }
+  function renderResult(host){
+    var win = winnerTeam(), out = [];
+    [1, 2].forEach(function(team){
+      var score = (MI && MI.team_score && MI.team_score.length) ? MI.team_score[team === 1 ? 0 : 1] : null;
+      var badge = MI ? Number(team === 1 ? MI.average_badge_team0 : MI.average_badge_team1) : 0;
+      var bits = ['<span class="nm"><i></i>' + esc(teamLabel(team)) + "</span>"];
+      bits.push('<span class="sc" data-team="' + team + '">' + (score === null || score === undefined || score === ""
+        ? thousands(teamKillsAt(team, clockT)) + " <small>kills</small>"
+        : esc(score) + " <small>score</small>") + "</span>");
+      if (badge > 0) bits.push('<span class="nm">avg badge ' + badge + "</span>");
+      if (win === team) bits.push('<span class="win">winner</span>');
+      out.push('<div class="side t' + team + (team === 2 ? " r" : "") + '">' + bits.join("") + "</div>");
+    });
+    // The raw enums stay in the title and out of the strip: "game 1 · match 4 · outcome 11" is a decoder ring, not a
+    // fact, and on screen it reads as a broken stat. What the record actually supports is a length, a winner and a
+    // kill tally, and all three are computed here rather than mapped by guesswork.
+    var mid = ['<b>' + fmt(DURATION) + "</b>"];
+    var w = winnerTeam();
+    var enums = [];
+    if (MI && MI.game_mode !== undefined) enums.push("game_mode " + MI.game_mode);
+    if (MI && MI.match_mode !== undefined) enums.push("match_mode " + MI.match_mode);
+    if (MI && MI.match_outcome !== undefined) enums.push("match_outcome " + MI.match_outcome);
+    mid.push('<span title="' + esc("the record's own enums, unmapped: " + (enums.join(", ") || "none")) + '">' +
+      (w ? "won by " + esc(teamLabel(w)) : "no winner in the record") + "</span>");
+    mid.push("<span>kills " + teamKillsAt(1, DURATION) + " / " + teamKillsAt(2, DURATION) + "</span>");
+    out.splice(1, 0, '<div class="mid">' + mid.join("") + "</div>");
+    host.innerHTML = out.join("");
+  }
+  /* THE ORDER OF A TEAM'S ROWS. Slot order is the game's own and stays the default, but "who is ahead right now" is the
+     question a board is opened to answer, and reading six rows to find it is work the page can do. Every comparator is
+     read at the clock, so switching order changes who is on top at this second, not just at the end. */
+  function bsortValue(p, kind){
+    var t = clockT;
+    if (kind === "souls") return worthAt(p, t) || 0;
+    if (kind === "kda"){
+      var k = kdaAt(p, t);
+      return ((k.k || 0) + (k.a || 0)) / Math.max(1, k.d || 0);
+    }
+    if (kind === "level") return levelAt(p, t) || 0;
+    if (kind === "damage"){ var s = sampleAt(p, t); return s ? Number(s.player_damage) || 0 : 0; }
+    if (kind === "deaths") return kdaAt(p, t).d || 0;
+    return 0;
+  }
+  function bsortList(list){
+    var out = list.slice();
+    if (BSORT === "slot") return out.sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
+    if (BSORT === "name") return out.sort(function(a, b){ return String(a.name || "").localeCompare(String(b.name || "")); });
+    // deaths read upward (fewest first), everything else downward (most first)
+    var dir = BSORT === "deaths" ? 1 : -1;
+    return out.sort(function(a, b){
+      var d = (bsortValue(a, BSORT) - bsortValue(b, BSORT)) * dir;
+      return d || ((a.slot || 0) - (b.slot || 0));      // a tie keeps the game's own order
+    });
+  }
+  function renderTeams(host){
+    var out = [];
+    [1, 2].forEach(function(team){
+      var list = bsortList(players.filter(function(p){ return p.team === team; }));
+      out.push('<div class="bteam t' + team + '"><div class="hd"><i></i>' + esc(teamLabel(team)) +
+        '<span class="v">' + list.length + ' players' + (BSORT === "slot" ? "" : " \u00b7 by " + esc(BSORT_LABEL[BSORT])) +
+        '</span></div><div class="rows">' +
+        list.map(cardHtml).join('') + '</div></div>');
+    });
+    host.innerHTML = out.join("");
+    bindCards(host);
+  }
+  /* The card holds five values that move with the clock. They are cached here so a repaint writes text instead of
+     rebuilding twelve buttons (and their item images) on every frame. */
+  function bindCards(host){
+    Array.prototype.forEach.call(host.querySelectorAll(".pc"), function(el){
+      var p = players[Number(el.getAttribute("data-i"))];
+      if (!p) return;
+      p._el = { root: el, who: el.querySelector(".who i"), kda: el.querySelector(".kda"),
+        net: el.querySelector(".net"), nums: el.querySelector(".nums"), kit: el.querySelector(".kit"),
+        mode: el.querySelector(".mode"), msig: "",
+        sig: buildSig(p, clockT) };
+    });
+  }
+  /* Everything on the board that moves with the clock, written once per clock move - and only while the board is the
+     visible view, on the frame the map already runs. No second loop. */
+  function paintBoardClock(){
+    if (VIEW !== "board" || !MATCH.loaded || !players.length) return;
+    var t = clockT;
+    players.forEach(function(p){
+      var el = p._el; if (!el) return;
+      var s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
+      setText(el.kda, kdaText(kda));
+      setText(el.net, worth === null ? "\u2014" : thousands(worth));
+      setText(el.nums, sampleBits(s).join(" \u00b7 ") || "\u2014");
+      setText(el.who, lvl ? "LV " + lvl : "");
+      // the card's own paragraph is about the record's sampling; in the other two modes the row explains itself, so
+      // the card keeps a one-liner and the block under it carries the detail
+      if (el.root) el.root.title = BVIEW === "items"
+        ? cardTitle(p, t) + " \u00b7 opens this player on the map"
+        : p.name + " at " + fmt(t) + " \u00b7 " + (BVIEW === "farm" ? "souls by source" : "damage by source") +
+          " \u00b7 " + kdaText(kda) + " \u00b7 " + (worth === null ? "\u2014" : thousands(worth)) + " souls" +
+          " \u00b7 opens this player on the map";
+      var sig = buildSig(p, t);
+      if (BVIEW === "items"){
+        if (el.kit && sig !== el.sig){ el.sig = sig; el.kit.innerHTML = kitHtml(p, t); }
+      } else if (el.mode){
+        // the mode block moves with the nearest stats[] row and the damage-matrix sample, not with every frame
+        var row = sampleAt(p, t), msig = BVIEW + ":" + (row ? Number(row.time_stamp_s) : "-");
+        if (msig !== el.msig){
+          el.msig = msig;
+          el.mode.innerHTML = modeHtml(p, t);
+          el.mode.title = modeHint(BVIEW, t);
+        }
+      }
+    });
+    // the strip's own tally, unless the record carries a real team_score (then that number is final, not a tally)
+    if (!(MI && MI.team_score && MI.team_score.length)){
+      [1, 2].forEach(function(team){
+        var sc = document.querySelector('#rb .sc[data-team="' + team + '"]');
+        if (sc) sc.innerHTML = thousands(teamKillsAt(team, t)) + " <small>kills</small>";
+      });
+    }
+  }
+  function renderBoard(){
+    var rb = document.getElementById("rb"), cols = document.getElementById("bcols");
+    if (!rb || !cols) return;
+    if (!MATCH.loaded || !players.length){
+      rb.innerHTML = '<div class="side t1"><span class="nm"><i></i>' + esc(teamLabel(1)) + '</span>' +
+        '<span class="sc">&mdash;</span></div><div class="mid"><b>&mdash;</b><span>no match loaded</span></div>' +
+        '<div class="side t2 r"><span class="nm"><i></i>' + esc(teamLabel(2)) + '</span>' +
+        '<span class="sc">&mdash;</span></div>';
+      cols.innerHTML = "";
+      return;
+    }
+    try {
+      renderResult(rb);
+      renderTeams(cols);
+      // the item table is what gives a purchase its icon and its name: the feed asks for it when it needs one, and
+      // the board asks for it here, so a row is never a box of empty squares. ensureItems is idempotent and repaints
+      // the board itself when the table lands.
+      if (BVIEW === "items") ensureItems();
+    } catch (e) {
+      // one bad field must not leave a blank screen with no reason: say so in the strip, in the page's own voice
+      rb.innerHTML = '<div class="side t1"><span class="nm"><i></i>the board could not be drawn</span>' +
+        '<span class="sc"><small>' + esc(String((e && e.message) || e)) + "</small></span></div>";
+      cols.innerHTML = "";
+    }
+  }
+
+  /* ---------------- one reset, one loop ----------------
+     Switching matches used to leave the last one on screen: the markers host and the ink groups kept its contents, the
+     panes kept its rows, the signature caches kept saying "nothing changed" so no repaint happened, and every load
+     started ANOTHER requestAnimationFrame chain, so two clocks advanced the same clockT. All of that is here. */
+  var LOOP = { raf: 0, gen: 0, frames: 0 };
+
+  function resetForMatch(){
+    players = []; deaths = []; EVENTS = []; OBJECTIVES = [];
+    OBJ_OFFMAP = []; OBJ_BY_KEY = {}; STRUCT_KEYS = { 1: [], 2: [] };
+    COL_T = []; SERIES = { w1: [], w2: [], lead: [], k1: [], k2: [], d1: [], d2: [] };
+    DURATION = 0; ASSET = null; MID_BOSS = []; DMG = null; MI = null;
+    MATCH = { id: "", loaded: false, why: "" };
+    DEMO = { ok: false, why: "not asked", id: "", rows: null };
+    demoClusters = null; demoClustersId = "";
+    sel = null; hoverCol = -1; clockT = 0; VS = { a: null, b: null };
+    setMapReady(false);
+    ["rb", "bcols"].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    });
+    // the caches that decide whether a paint happens at all: a stale one is a blank frame, not a slow one
+    heatSig = ""; structSig = ""; demoSig = ""; blocksSig = "";
+    // every host that holds per-match ink, emptied rather than overwritten
+    ["gHeat", "gTrails", "gDeaths", "gStructures", "gZiplines", "gCamps", "gObjectives", "gFrame",
+     "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
+     "markers", "pings", "tb1Heroes", "tb2Heroes", "pickList",
+     "pane-events", "pane-objectives", "pane-creeps", "pane-damage", "pane-kills", "pane-stats", "pane-net",
+     "sbWrap", "pvHead", "pvPick", "pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "vsPick", "vsRows"
+    ].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    });
+    ["leadUp", "leadDn", "fillUp", "fillDn"].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.setAttribute("d", "");
+    });
+    [["tb1Souls", "\u2014"], ["tb2Souls", "\u2014"], ["tb1KD", "\u2014"], ["tb2KD", "\u2014"],
+     ["tb1St", "\u2014"], ["tb2St", "\u2014"], ["tb1Never", ""], ["tb2Never", ""]].forEach(function(pair){
+      var el = document.getElementById(pair[0]);
+      if (el) el.textContent = pair[1];
+    });
+    var tl = document.getElementById("tl");
+    if (tl) tl.classList.add("nomatch");
+    var clock = document.getElementById("clock");
+    if (clock) clock.textContent = "00:00";
+    var tot = document.getElementById("clockTot");
+    if (tot) tot.textContent = " / \u2014";
+    var line = document.getElementById("matchLine");
+    if (line) line.textContent = "no match";
+    var src = document.getElementById("srcLine");
+    if (src){ src.textContent = "no source"; src.title = ""; }
+  }
+
+  /* One animation chain for the life of the page. A load cancels the pending frame, bumps the generation (so a callback
+     already in flight paints nothing and schedules nothing) and starts exactly one new frame. */
+  function restartLoop(){
+    if (LOOP.raf){ try { cancelAnimationFrame(LOOP.raf); } catch (e) { /* already gone */ } LOOP.raf = 0; }
+    LOOP.gen++;
+    last = 0;
+    LOOP.raf = requestAnimationFrame(tick);
+  }
+  function boot(){
+    /* A TAB CAN BE LINKED. What you looked at last is the default; `#v=vs` (or board, table, player, season) overrides
+       it once, so a panel can be reopened exactly and a player can bookmark the tab they care about. Same rule as
+       `#m=`: a value that names no tab is ignored rather than falling back to something surprising. */
+    if (HASH.v && VIEWS[HASH.v]) setView(HASH.v, false);
+    if (HASH.season === "1") setSeasonLayer(true);
+    var id = matchId(HASH.m);
+    if (!id){ showPicker(); return; }
+    /* the header says which match is being fetched from the first frame: a page that is loading and a page with no
+       match used to look identical, which is the one state a reader cannot tell apart from a fault */
+    var line = document.getElementById("matchLine");
+    if (line){ line.textContent = "match " + id + " \u00b7 loading"; line.title = "opened from #m=" + id; }
+    openMatch(id, false);
+  }
+  function loadInto(id){
+    var mine = ++LOAD_GEN;
+    stopWaiting(true);                 // a wait from the previous match belongs to the previous match
+    resetForMatch();
+    restartLoop();
+    // The companion is the only one asked whether this match is ready: if it is still working, the waiting card takes
+    // over and polls it every 2 s; anything else falls through to the ordinary load, which knows what to say.
+    probeLocal().then(function(up){
+      if (mine !== LOAD_GEN) return;
+      if (!up){ startLoad(id, mine); return; }
+      return statusOf(id).then(function(st){
+        if (mine !== LOAD_GEN) return;
+        var state = String((st && st.state) || "");
+        // the demo is not a reason to withhold a map: if the record is on disk, load, and let the layers arrive later
+        if (state === "demo" || state === "partial"){
+          return recordAvailable(id).then(function(have){
+            if (mine !== LOAD_GEN) return;
+            // `partial` means the record is here but the parsed layers are not: the board can be drawn from the
+            // metadata alone, so it is drawn, and the map fills in when the families arrive.
+            if (have){ startLoad(id, mine, true); return; }
+            showWaiting(id, st); pollWaiting(id, mine);
+          });
+        }
+        if (PENDING_STEP[state]){ showWaiting(id, st); pollWaiting(id, mine); return; }
+        /* A MATCH THE COMPANION HAS A SALT FOR COSTS NOTHING. The page used to fall straight through to the provider
+           here, so opening the panel right after a match spent one of three hourly requests on a document the
+           companion could pull from Valve's replay host for free. One sighting is sent, then this waits a few
+           seconds for the record to appear on disk; loadMatch reads it from there and the provider is never asked. */
+        if (state === "absent" || !state) return wakeCompanion(id, mine, 12);
+        startLoad(id, mine);
+      });
+    }).catch(function(){
+      if (mine === LOAD_GEN) startLoad(id, mine);
+    });
+  }
+
+  /* Ask the companion to go and get this match, and give it a few seconds before the provider is considered at all.
+     `/seen` is the trigger it already has (it arms the pull schedule); `/status` says whether the record has landed.
+     Twelve polls at 500 ms is six seconds - the companion answers a salted match in about one to two, and a match it
+     cannot find is not made worse by waiting six. */
+  function wakeCompanion(id, mine, tries){
+    pingLocal();
+    return new Promise(function(resolve){ setTimeout(resolve, 500); }).then(function(){
+      if (mine !== LOAD_GEN) return;
+      return statusOf(id).then(function(st){
+        if (mine !== LOAD_GEN) return;
+        var state = String((st && st.state) || "");
+        if (state && state !== "absent"){ loadInto(id); return; }   // it has it: re-enter, now on the fast path
+        if (tries > 1){ return wakeCompanion(id, mine, tries - 1); }
+        startLoad(id, mine);                                        // nothing came: the provider is the last resort
+      });
+    });
+  }
+
+  /* The load itself, once we know the match is worth asking for. `mine` is the generation: if a newer load has started
+     in the meantime, this one finishes its request and paints nothing. */
+  function startLoad(id, mine, partial){
+    loadMatch(id).then(function(){
+      if (mine !== LOAD_GEN) return;
+      document.getElementById("reason").classList.remove("on");
+      hidePicker();
+      var tl = document.getElementById("tl");
+      if (tl) tl.classList.remove("nomatch");
+      setMapReady(mapReady());
+      seasonRecord();
+      seekFromHash();
+      buildMarkers();
+      buildTimeline();
+      fitPlot();
+      paintTimeline();
+      // A match whose replay is still being parsed has no map layers at all, and an empty map with a "waiting"
+      // card is a worse answer than the post-game board — which is the same record, read from `match_info`: the
+      // result, both teams, K/D/A, net worth, items, damage and the objective timeline. So the first paint is the
+      // board, said out loud in the header, and the person's stored choice is left untouched (nothing is
+      // remembered, so their next match opens the view they picked).
+      if (partial && VIEW === "map"){
+        setView("board", false);
+        var line = document.getElementById("matchLine");
+        if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min \u00b7 board \u2014 map layers still parsing";
+      }
+      paintAll();
+      paintStats();
+      if (VIEW === "board") renderBoard();
+      fetchNames();                  // never awaited: a name arrives when it arrives, and its absence changes nothing
+      restartLoop();                 // one chain, restarted: never a second one beside it
+    }).catch(function(e){
+      if (mine !== LOAD_GEN) return;
+      var why = String((e && e.message) || e);
+      var line = document.getElementById("matchLine");
+      if (line) line.textContent = "Match " + id + " \u00b7 not loaded";
+      // A 429 is not a missing match: the provider is well and asking us to slow down, which is a different thing to
+      // say and a different thing to do about it. Both leave the Retry button useful.
+      if (/HTTP 429/.test(why)){
+        failPage("THE PROVIDER ASKED US TO WAIT", rateLimitedBody(e), "rate-limited");
+        preferCompanionWait(id, e);       // the companion knows when IT last asked: prefer its count, once
+      } else if (/HTTP 404/.test(why)){
+        failPage("MATCH NOT IN THE API YET",
+          "The provider has no record of this match. One played in the last few minutes has usually not been ingested; anything much older than that is not coming.", "not-ingested");
+      } else {
+        failPage("THE PROVIDER DID NOT ANSWER", why, "api-error");
+      }
+    });
+  }
+
+  // Retry re-asks, and drops this match's cached metadata first so a retry is a real question rather than the same
+  // answer out of localStorage.
+  document.getElementById("rRetry").addEventListener("click", function(){
+    try { localStorage.removeItem(CACHE_PREFIX + API + "/matches/" + matchId(CURRENT || HASH.m) + "/metadata"); } catch (e) { /* no cache */ }
+    if (matchId(CURRENT || HASH.m)) openMatch(CURRENT || HASH.m, false); else showPicker();
+  });
+
+  /* ---------------- the picker's own controls ----------------
+     The rule is the same one the query string is judged by, so the button and the address bar can never disagree about
+     what a match id is. Escape belongs to nothing here: a panel that closes on an escape key would be closed by the
+     game's own dismissal, which is not this card's business. */
+  var pickInput = document.getElementById("pickInput"), pickOpenBtn = document.getElementById("pickOpen");
+  function pickSync(){
+    if (!pickOpenBtn) return;
+    pickOpenBtn.disabled = !matchId(pickInput.value);
+  }
+  if (pickInput){
+    pickInput.addEventListener("input", pickSync);
+    pickInput.addEventListener("keydown", function(ev){
+      if (ev.key === "Enter"){
+        ev.preventDefault();
+        if (matchId(pickInput.value)) openMatch(pickInput.value, true);   // the same rule as the button
+        return;
+      }
+      if (ev.key === "Escape") ev.stopPropagation();                      // nothing to close here
+    });
+  }
+  if (pickOpenBtn) pickOpenBtn.addEventListener("click", function(){ openMatch(pickInput.value, true); });
+
+  setView(cacheGet(VIEW_STORE, Infinity) || "map", false);
+
+  /* A HASH CHANGE IS NOT A RELOAD. Chromium treats `#v=vs` typed into the address bar as a same-document navigation, so
+     boot() never runs again and the page keeps the tab it had — which looks exactly like a broken deep link. Read the
+     hash on every change: a view switches if it names one, and a match loads if it names a different one. */
+  window.addEventListener("hashchange", function(){
+    var hv = /(?:^|[#&])v=([a-z]+)/.exec(location.hash), hm = /(?:^|[#&])m=(\d{6,20})/.exec(location.hash);
+    if (hv && VIEWS[hv[1]]) setView(hv[1], false);
+    if (hm && String(hm[1]) !== String(MATCH.id)) openMatch(hm[1], false);
+    // the season-fights layer is linkable too, so a map can be sent to someone and open the way it was looked at
+    if (/(?:^|[#&])season=1/.test(location.hash)) setSeasonLayer(true);
+  });
+
+  uixApply();
+
+  boot();
+})();
