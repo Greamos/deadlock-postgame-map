@@ -658,6 +658,11 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .wrap[data-view="table"] #pvTable,
 .wrap[data-view="vs"] #pvVS{display:flex}
 .wrap:not([data-view="map"]) .viewwrap > .stage{flex:0 0 306px;display:flex;flex-direction:column;gap:8px}
+/* NO POSITIONS, NO MAP. The plot, its key and the dock's caption go; the cards that live on the map box (reason,
+   waiter, picker) stay, because those are what a reader needs when nothing can be drawn. */
+.wrap.no-map .plotWrap,.wrap.no-map .legend,.wrap.no-map .dockcap{display:none}
+.wrap.no-map #views button[data-v="map"]{display:none}
+#mapNote{color:var(--warn)}
 /* The dock is a COLUMN, not a picture: the minimap on top, and the same seven side panes the map view has on its
    right, underneath. Nothing is moved out of the document and nothing is a second copy - the events feed, the
    objectives, the creeps, the damage, the kills, the stats and the net graph are the ones the map already draws, so
@@ -842,6 +847,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   <!-- Which source answered. The local companion is an upgrade, never a replacement: with it absent this reads
        "api" and nothing else about the page changes. -->
   <span class="match" id="srcLine" title="where this map's data came from">no source</span>
+  <!-- The record can arrive without positions: a match ingested seconds ago has players and a scoreboard but no
+       match_paths yet. The page says so here instead of drawing twelve markers stacked on the map's corner. -->
+  <span class="match" id="mapNote"></span>
   <span class="sp"></span>
   <!-- The team filter names the teams the way the game does: the metadata's team 0 is The Hidden King, team 1
        The Archmother (citadel_main_english.txt). Amber and Sapphire are the patron colours, and a colour is not
@@ -2201,6 +2209,22 @@ window.onerror = function(msg, src, line, col, err){
       // A hit is served from this browser's own store; saying "api" for it would be a lie.
       if (cached) { SOURCE.browser++; return Promise.resolve(cached); }
     }
+    /* THE COPY BESIDE THE PAGE COMES FIRST for the three asset tables: same origin, no preflight, 377 KB pruned
+       instead of the companion's 7.8 MB verbatim (tools/vendor-assets.mjs exists for exactly this). The companion is
+       then the fallback and the refresher, which is the order getJSON had backwards. A match document is never
+       bundled, so that path is unchanged. */
+    var shippedFirst = bundledPath(url);
+    if (shippedFirst){
+      return fetchIn(shippedFirst, {}, LOCAL_TIMEOUT_MS, "this page's own assets").then(function(r){
+        return r.ok ? r.json() : null;
+      }).catch(function(){ return null; }).then(function(fromPage){
+        if (fromPage){ SOURCE.bundled++; return fromPage; }
+        return localThenProvider();
+      });
+    }
+    return localThenProvider();
+
+    function localThenProvider(){
     return probeLocal().then(function(){
       var local = localUrl(url);
       if (!local) return null;
@@ -2244,6 +2268,7 @@ window.onerror = function(msg, src, line, col, err){
       });
       }
     });
+    }
   }
   var TTL_ASSET = 24 * 3600 * 1000;   // the map art and the hero table: once a day is enough
   var TTL_MATCH = 6 * 3600 * 1000;    // a played match's metadata never changes
@@ -5655,8 +5680,32 @@ window.onerror = function(msg, src, line, col, err){
   var VIEW = "map";
 
   var VIEWS = { map: 1, board: 1, table: 1, player: 1, vs: 1 };
+  /* True when at least one player carries a position stream: that, and not the record's presence, is what a map
+     needs. A metadata document alone is twelve rows of numbers with nowhere to put them. */
+  function mapReady(){
+    for (var i = 0; i < players.length; i++){
+      if (players[i] && players[i].path && players[i].path.length > 1) return true;
+    }
+    return false;
+  }
+  /* While there is nothing to draw, the map is not offered: its tab goes, the plot goes, and the header says why.
+     The board, the scoreboard and the dossier are all readable from the record alone, so they stay. */
+  function setMapReady(on){
+    var wrap = document.querySelector(".wrap");
+    if (wrap) wrap.classList.toggle("no-map", !on);
+    var note = document.getElementById("mapNote");
+    if (note){
+      note.textContent = on ? "" : "map needs positions \u00b7 board only";
+      note.title = on ? "" : "This match's record has no match_paths yet: the scoreboard, the board and the player " +
+        "pages are drawn from the record itself, and the map appears by itself once the position stream lands.";
+    }
+    if (!on && VIEW === "map") setView("board", false);
+  }
+
   function setView(view, remember){
     VIEW = VIEWS[view] ? view : "map";
+    var noMap = document.querySelector(".wrap");
+    if (view === "map" && noMap && noMap.classList.contains("no-map")){ view = "board"; VIEW = "board"; }
     var wrap = document.querySelector(".wrap");
     if (wrap) wrap.setAttribute("data-view", VIEW);
     Array.prototype.forEach.call(document.querySelectorAll("#views button"), function(b){
@@ -6663,6 +6712,7 @@ window.onerror = function(msg, src, line, col, err){
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     demoClusters = null; demoClustersId = "";
     sel = null; hoverCol = -1; clockT = 0; VS = { a: null, b: null };
+    setMapReady(false);
     ["rb", "bcols"].forEach(function(id){
       var el = document.getElementById(id);
       if (el) el.innerHTML = "";
@@ -6741,10 +6791,33 @@ window.onerror = function(msg, src, line, col, err){
           });
         }
         if (PENDING_STEP[state]){ showWaiting(id, st); pollWaiting(id, mine); return; }
+        /* A MATCH THE COMPANION HAS A SALT FOR COSTS NOTHING. The page used to fall straight through to the provider
+           here, so opening the panel right after a match spent one of three hourly requests on a document the
+           companion could pull from Valve's replay host for free. One sighting is sent, then this waits a few
+           seconds for the record to appear on disk; loadMatch reads it from there and the provider is never asked. */
+        if (state === "absent" || !state) return wakeCompanion(id, mine, 12);
         startLoad(id, mine);
       });
     }).catch(function(){
       if (mine === LOAD_GEN) startLoad(id, mine);
+    });
+  }
+
+  /* Ask the companion to go and get this match, and give it a few seconds before the provider is considered at all.
+     `/seen` is the trigger it already has (it arms the pull schedule); `/status` says whether the record has landed.
+     Twelve polls at 500 ms is six seconds - the companion answers a salted match in about one to two, and a match it
+     cannot find is not made worse by waiting six. */
+  function wakeCompanion(id, mine, tries){
+    pingLocal();
+    return new Promise(function(resolve){ setTimeout(resolve, 500); }).then(function(){
+      if (mine !== LOAD_GEN) return;
+      return statusOf(id).then(function(st){
+        if (mine !== LOAD_GEN) return;
+        var state = String((st && st.state) || "");
+        if (state && state !== "absent"){ loadInto(id); return; }   // it has it: re-enter, now on the fast path
+        if (tries > 1){ return wakeCompanion(id, mine, tries - 1); }
+        startLoad(id, mine);                                        // nothing came: the provider is the last resort
+      });
     });
   }
 
@@ -6757,6 +6830,7 @@ window.onerror = function(msg, src, line, col, err){
       hidePicker();
       var tl = document.getElementById("tl");
       if (tl) tl.classList.remove("nomatch");
+      setMapReady(mapReady());
       seekFromHash();
       buildMarkers();
       buildTimeline();
