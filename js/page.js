@@ -1227,6 +1227,8 @@
     return out;
   }
   function worthAt(p, t){
+    // No series: the document's own final souls figure, interpolated from nothing. See finalOnly().
+    if (finalOnly(p)) return p.net;
     var w = worthRows(p);
     if (!w.length) return null;
     if (t <= w[0][0]) return w[0][1];
@@ -1459,6 +1461,10 @@
           icon: HERO_ICON[p.hero_id] || "", name: hero, account: p.account_id, k: Number(p.kills) || 0, d: Number(p.deaths) || 0,
           a: Number(p.assists) || 0, net: Number(p.net_worth) || 0, level: Number(p.level) || 0,
           path: [], hp: [], stats: p.stats || [],
+          /* THE RECORD'S OWN FINALS. A document rebuilt from the game's post-game screen carries these and no
+             `stats[]` series, so without them there is nothing truthful to draw. `null` when the document does not
+             carry one: absent stays absent, and a zero here would be a figure the record never said. */
+          dmg: fig(p.player_damage), taken: fig(p.player_damage_taken), heal: fig(p.player_healing),
           // the board's own fields, straight off the record; absent stays absent
           items: p.items || [], abilities: p.ability_stats || [], accolades: p.accolades || [],
           mvp: p.mvp_rank || 0,
@@ -2284,6 +2290,13 @@
   function paintMarkers(){
     players.forEach(function(p){
       var el = p.el; if (!el) return;
+      /* NO PATH, NO MARKER. A board-only match — every match with no demo set, which is every match the provider
+         has not been paid for — has no positions at all. `at()` interpolates between two samples, so with none it
+         reads `p.path[0]` on an empty array and throws, and this pass is not isolated: the throw used to escape into
+         whatever called it and the board was left with its default figures, twelve rows of "0 / 0 / —" beside a
+         perfectly readable scoreboard. paintTrails() has always returned early for exactly this case; the markers
+         did not, which is why the map being empty emptied the board too. */
+      if (!p.path.length){ el.style.display = "none"; return; }
       // A sample with health 0 is a corpse: the payload parks it at its box corner, so the marker goes away
       // rather than sitting on the map's edge. No player is drawn from a position the feed invented.
       var idx = sampleIndex(p, clockT), health = p.hp.length ? (p.hp[idx] || 0) : 100;
@@ -7772,6 +7785,22 @@
        - souls are `stats[].net_worth` interpolated by worthAt, the same helper the band's blocks read.
      Nothing is invented: before the first sample the sampled fields read an em dash rather than 0, and at the end of
      the clock every one of them lands on the record's own last row, so the board's last state IS the scoreboard. */
+  /* A NUMBER THE DOCUMENT DOES NOT CARRY IS `null`, NEVER ZERO. A zero is a figure the record never said, and on this
+     page it is indistinguishable from a real one. */
+  function fig(v){ return typeof v === "number" && isFinite(v) ? v : null; }
+
+  /* A RECORD WITH NO PER-TIME SERIES IS A BOARD, NOT A BROKEN BAND.
+     The provider's metadata carries `stats[]` — a ~3-minute series of {time_stamp_s, net_worth, level, ...} — and every
+     accessor below answers out of it. A document rebuilt from the game's own post-game screen does not carry one: the
+     screen publishes the match's finals, and the graph publishes the series one hover at a time. So a match drawn from
+     the game used to come out as twelve rows of "0 / 0 / —" beside a scoreboard the game was showing in full.
+
+     Nothing is interpolated to fix that. When there is no series, the figures the document DOES carry are the match's
+     own finals, and at the end of the match the clock is asking about exactly those — so they are the answer, and
+     `finalOnly()` is how a caller knows to say where they came from. Souls per minute, rows led and souls by source stay
+     empty in that case, because those are properties of a series and there is not one. */
+  function finalOnly(p){ return !(p.stats && p.stats.length); }
+
   function sampleAt(p, t){
     var rows = p.stats || [], best = null, bestT = -Infinity;
     for (var i = 0; i < rows.length; i++){
@@ -7782,6 +7811,9 @@
     return best;
   }
   function kdaAt(p, t){
+    // No series and no death feed: k/d cannot be counted from events that are not there, and the record's own finals
+    // are the only truthful answer. With a series this is unchanged, because then the events exist.
+    if (finalOnly(p) && !deaths.length) return { k: p.k, d: p.d, a: p.a, final: true };
     var k = 0, d = 0;
     for (var i = 0; i < deaths.length; i++){
       var dd = deaths[i];
@@ -7802,7 +7834,17 @@
     list.forEach(function(p){ var v = worthAt(p, t); if (v === null) return; w += v; known++; });
     return { w: w, known: known };
   }
-  function sampleBits(s){
+  function sampleBits(s, p){
+    // A board-only record has no sample and still has damage, healing and damage taken: the match's own finals. The
+    // three bits keep the sample's order so a row reads the same either way, and each is `null` when the document does
+    // not carry it, which is why they are tested one by one rather than assumed.
+    if (!s && p && finalOnly(p)){
+      var own = [];
+      if (p.dmg !== null) own.push(thousands(p.dmg) + " dmg");
+      if (p.heal !== null) own.push(thousands(p.heal) + " heal");
+      if (p.taken !== null) own.push(thousands(p.taken) + " taken");
+      return own;
+    }
     var bits = [];
     if (!s) return bits;
     if (isFinite(+s.player_damage)) bits.push(thousands(+s.player_damage) + " dmg");
@@ -7811,6 +7853,9 @@
     return bits;
   }
   function levelAt(p, t){
+    // The screen does not publish a level, so a board-only record has none: 0 is "not known here" and the row prints
+    // nothing for it rather than "LV 0".
+    if (finalOnly(p)) return 0;
     var s = sampleAt(p, t);
     return s && isFinite(+s.level) ? +s.level : 0;
   }
@@ -7928,15 +7973,21 @@
   function cardTitle(p, t){
     var s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
     var head = [p.name, lvl ? "LV " + lvl : "", kdaText(kda),
-      worth === null ? "souls \u2014" : thousands(worth) + " souls"].concat(sampleBits(s));
+      worth === null ? "souls \u2014" : thousands(worth) + " souls"].concat(sampleBits(s, p));
     var ab = (p.abilities || []).slice().sort(function(a, b){
       return (Number(b.ability_value) || 0) - (Number(a.ability_value) || 0);
     })[0];
     if (ab && ITEM_BY_ID[ab.ability_id]){
       head.push("top ability " + ITEM_BY_ID[ab.ability_id].name + " (" + ab.ability_value + ") over the whole match");
     }
-    head.push("at " + fmt(t) + ". Souls are spelled out between samples; damage, healing, level and assists are as of the latest sample at or before this time" +
-      (kda.a === null ? " (no sample yet, so assists read \u2014)" : ""));
+    // SAY WHAT THE FIGURES ARE, because a final total read as a moment is the same lie as a zero.
+    if (finalOnly(p)){
+      head.push("no per-time series in this record, so souls, kills, deaths, assists, damage, healing and damage taken "
+        + "are the match's own final totals; souls per minute, level, last hits and denies are not in this record at all");
+    } else {
+      head.push("at " + fmt(t) + ". Souls are spelled out between samples; damage, healing, level and assists are as of the latest sample at or before this time" +
+        (kda.a === null ? " (no sample yet, so assists read \u2014)" : ""));
+    }
     return head.join(" \u00b7 ");
   }
   /* AWARDS BY NAME. The record gives `accolade_id` and a value, which is a decoder ring, and the tooltip was printing
@@ -8294,7 +8345,7 @@
   bindBoardView();
   function cardHtml(p){
     var t = clockT, s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
-    var bits = sampleBits(s), kit = kitHtml(p, t), nm = nameOf(p);
+    var bits = sampleBits(s, p), kit = kitHtml(p, t), nm = nameOf(p);
     /* The portrait is the one real <img> on the card, so it can report its own failure: it becomes the same empty
        face box a player with no portrait already gets, which is a visible placeholder rather than a blank column. */
     var face = p.icon
@@ -8404,7 +8455,7 @@
       var s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
       setText(el.kda, kdaText(kda));
       setText(el.net, worth === null ? "\u2014" : thousands(worth));
-      setText(el.nums, sampleBits(s).join(" \u00b7 ") || "\u2014");
+      setText(el.nums, sampleBits(s, p).join(" \u00b7 ") || "\u2014");
       setText(el.who, lvl ? "LV " + lvl : "");
       // the card's own paragraph is about the record's sampling; in the other two modes the row explains itself, so
       // the card keeps a one-liner and the block under it carries the detail
