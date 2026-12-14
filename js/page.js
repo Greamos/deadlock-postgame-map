@@ -377,10 +377,14 @@
      One helper route fixes it: /img?u= answers with the same bytes over the same loopback, cached on disk, so a second
      open of a match costs nothing at all. When the helper is not running the URL is left alone, because a browser
      with an internet connection draws it perfectly well and this must not break that. */
+  /* `?nolocal=1` turns the helper off for ART ONLY, which is how the two origins are compared in the same renderer.
+     It exists because a mask-image that fails paints a solid block instead of nothing, so "no picture" and "no mask"
+     look identical on screen: one URL flag is what tells them apart without guessing. */
+  var ART_LOCAL = !/[?&]nolocal=1/.test(String(location.search || ""));
   function imgSrc(u){
     var s = String(u || "");
     if (!s || s.indexOf("http") !== 0) return s;
-    if (!LOCAL.ok) return s;
+    if (!LOCAL.ok || !ART_LOCAL) return s;
     return LOCAL_BASE + "/img?u=" + encodeURIComponent(s);
   }
 
