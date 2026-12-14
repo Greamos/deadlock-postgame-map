@@ -874,6 +874,47 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .sxres{display:inline-block;width:20px;height:20px;line-height:20px;text-align:center;margin:0 3px 3px 0;
   font-family:var(--f-block);font-size:8.5px;letter-spacing:1px;border:1px solid var(--ink11);color:var(--ink44)}
 .sxres.w{color:#0F1A12;background:var(--brand);border-color:var(--brand)}
+/* ---- the person first, the hero second ---- */
+.dhead .id .as{display:inline-block;font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;color:var(--ink27);
+  text-transform:uppercase;margin-left:7px}
+.dhead .id .acctline{display:block;font-family:var(--f-block);font-size:8px;letter-spacing:1.1px;color:var(--ink20);
+  text-transform:none}
+.dhead .mini{padding:2px 7px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer;
+  font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;text-transform:uppercase}
+.dhead .mini:hover{color:var(--ink);border-color:var(--ink27)}
+.dhead .keep.on{color:var(--gold);border-color:var(--ink44)}
+/* a tiny word in place of the Steam mark: the page carries no Steam logo, and a wrong logo is worse than a word */
+i.steam{font-style:normal;font-family:var(--f-block);font-size:6.5px;letter-spacing:1.2px;text-transform:uppercase;
+  color:var(--ink44);border:1px solid var(--ink11);padding:0 3px;margin-right:3px;vertical-align:1px}
+/* ---- the window on top ---- */
+.xwin{position:fixed;inset:0;z-index:120;display:none;align-items:center;justify-content:center;
+  background:rgba(4,6,4,.72);backdrop-filter:blur(2px)}
+.xwin.on{display:flex}
+.xcard{width:min(720px,92vw);max-height:82vh;overflow:auto;background:linear-gradient(180deg,#0b0d09,#070806);
+  border:1px solid var(--ink20);box-shadow:0 18px 60px rgba(0,0,0,.7)}
+.xhead{display:flex;align-items:baseline;gap:9px;padding:11px 14px;border-bottom:1px solid var(--ink11)}
+.xhead b{font-family:var(--f-sans);font-size:16px;font-weight:400;color:var(--ink)}
+.xhead span{font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink27)}
+.xhead .x{margin-left:auto;background:transparent;border:0;color:var(--ink44);font-size:17px;cursor:pointer}
+.xsec{padding:9px 14px 3px;font-family:var(--f-block);font-size:8px;letter-spacing:2px;text-transform:uppercase;
+  color:var(--ink27)}
+.xrow{display:flex;align-items:baseline;gap:10px;padding:4px 14px;border-bottom:1px solid var(--ink03)}
+.xrow .l{flex:0 0 170px;font-family:var(--f-block);font-size:9px;letter-spacing:1px;text-transform:uppercase;
+  color:var(--ink44)}
+.xrow .v{flex:0 0 120px;font-family:var(--f-display);font-size:14px;color:var(--ink)}
+.xrow .n{flex:1 1 auto;font-size:11px;color:var(--ink27);text-align:right}
+/* the Steam mark: a small square in Steam's own blue, a face when the avatar is known, a dot when it is not */
+.schip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:0 0 15px;
+  border-radius:2px;background:rgba(102,192,244,.12);border:1px solid rgba(102,192,244,.3);vertical-align:-2px;
+  margin-right:2px;overflow:hidden}
+.schip img{width:100%;height:100%;object-fit:cover;display:block}
+.schip .dot{width:5px;height:5px;border-radius:50%;background:#66C0F4;display:block}
+.drow .schip{margin-right:5px}
+/* every small button in the page, wherever it is put: the career's forget rendered as a system button because the
+   .mini rule only existed inside the menu */
+button.mini{font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink44);
+  background:transparent;border:1px solid var(--ink11);padding:2px 7px;cursor:pointer;line-height:1.5}
+button.mini:hover{color:var(--ink);border-color:var(--ink27)}
 </style>
 </head>
 <body>
@@ -905,7 +946,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
     <button data-v="table" title="A scoreboard: twelve rows, every cell read at the playhead">Table</button>
     <button data-v="player" title="The focused player's own match: kills, deaths, purchases, farm and damage by source">Player</button>
     <button data-v="vs" title="Two players, the same numbers, one row each">VS</button>
-    <button data-v="season" title="Everything this browser has recorded: agents, results, teammates">Season</button>
+    <button data-v="season" title="Your career as this browser has recorded it: agents, results, the players you keep an eye on">Career</button>
   </span>
   <span class="menuWrap">
     <button class="btn" id="btnMenu">Settings</button>
@@ -920,7 +961,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
           <div class="mrow" data-set="map" title="The other full render of the same city, same rule: one whole map at a time, with the base art dimmed under it.">
             <span class="lb">Rat holes</span><button class="sw" data-mode="rats"><span class="knob"></span></button></div>
           <div class="grp" data-set="map">Map</div>
-          <div class="mrow" data-set="map" title="Nothing in the payload says which player you were &mdash; a player carries a slot, never a &quot;you&quot; &mdash; so this turn is manual. The art turns with the ink and the portraits stay upright; with the flip on, the calibration nudges move the opposite way on screen.">
+          <div class="mrow" data-set="map" title="Turns the map so your own side is at the bottom. Portraits stay upright, and the calibration nudges move the opposite way on screen.">
             <span class="lb">Your team at the bottom</span><button class="sw" id="swFlip"><span class="knob"></span></button></div>
           <div class="grp" data-set="map">Overlays</div>
           <div class="mrow" data-set="map" title="Each player's path for the last Trail length seconds, faded from transparent at the tail to solid at the head. The head is always where the player is now, whatever the sample step.">
@@ -971,6 +1012,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
             <button class="mini" id="youSave">save</button>
             <button class="mini" id="youClear">clear</button></div>
           <div class="mstat" data-set="data" id="youNote"></div>
+          <div class="grp" data-set="data" title="Every match opened in this browser leaves one compact record, and that list is what the Career tab sums. Forgetting it drops the list here; the companion's own archive is untouched.">Career record</div>
+          <div class="mrow" data-set="data"><span class="lb">Recorded matches</span>
+            <button class="mini" id="seasonForget">forget</button></div>
+          <div class="mstat" data-set="data" id="seasonCount"></div>
           <div class="grp" data-set="map" title="The art and the grid disagree, so these rows nudge what the page DRAWS and never the art it draws on. The structures already ship with their own offset (+54 right, +50 down) applied before these rows are read, so 0 / 0 here means as shipped, not no correction. Arrow keys move the selected row; shift steps 5.">Calibrate</div>
           <div class="mrow calrow" data-set="map" data-cal="s" title="Nudge the structures only. Arrow keys move the selected row; shift steps 5.">
             <span class="lb">Structures</span>
@@ -1218,17 +1263,19 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
        patron colours only where a side is meant. ============ -->
   <section class="panev" id="pvSeason">
     <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
-      <h3>Season</h3>
+      <h3>Career</h3>
       <span class="cap" id="seasonNote">recorded on this machine &middot; every match opened here is added once</span>
       <span style="flex:1"></span>
-      <button class="mini" id="seasonForget" title="Drop the recorded list on this machine">forget</button>
+      <span class="cap" id="seasonForgetNote"></span>
     </div>
+    <div id="sxWho"></div>
     <div id="sxSummary"></div>
     <div class="dgrid">
       <div class="dcard"><h4>Most played <em id="sxAgentCap"></em></h4><div id="sxAgents"></div></div>
       <div class="dcard"><h4>Best agent <em>by win rate, three games or more</em></h4><div id="sxBest"></div></div>
       <div class="dcard" style="grid-column:1/-1"><h4>Teammates <em id="sxMateCap"></em></h4><div id="sxMates"></div></div>
-      <div class="dcard" style="grid-column:1/-1"><h4>Recent form <em>newest first</em></h4><div id="sxForm"></div></div>
+      <div class="dcard"><h4>Kept players <em id="sxKeepCap"></em></h4><div id="sxKeep"></div></div>
+      <div class="dcard"><h4>Recent form <em>newest first</em></h4><div id="sxForm"></div></div>
     </div>
   </section>
 
@@ -1269,8 +1316,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         <div class="nm"><i></i><span>The Hidden King</span></div>
         <div class="souls" id="tb1Souls">&mdash;</div>
         <div class="never" id="tb1Never"></div>
-        <div class="row2"><b>k / d</b><span id="tb1KD">&mdash;</span></div>
-        <div class="row2"><b>standing</b><span id="tb1St">&mdash;</span></div>
+        <div class="row2" title="your side's kills and deaths this match, exact to the second, from the death list"><b>kills &middot; deaths</b><span id="tb1KD">&mdash;</span></div>
+        <div class="row2" title="your side's structures still standing: walkers, guardians and shrines. The pair is the ones up and the ones the side has in total."><b>structures up</b><span id="tb1St">&mdash;</span></div>
         <div class="heroes" id="tb1Heroes"></div>
       </div>
       <div class="mid">
@@ -1304,8 +1351,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
         <div class="nm"><i></i><span>The Archmother</span></div>
         <div class="souls" id="tb2Souls">&mdash;</div>
         <div class="never" id="tb2Never"></div>
-        <div class="row2"><b>k / d</b><span id="tb2KD">&mdash;</span></div>
-        <div class="row2"><b>standing</b><span id="tb2St">&mdash;</span></div>
+        <div class="row2" title="your side's kills and deaths this match, exact to the second, from the death list"><b>kills &middot; deaths</b><span id="tb2KD">&mdash;</span></div>
+        <div class="row2" title="your side's structures still standing: walkers, guardians and shrines. The pair is the ones up and the ones the side has in total."><b>structures up</b><span id="tb2St">&mdash;</span></div>
         <div class="heroes" id="tb2Heroes"></div>
       </div>
     </div>
@@ -1313,6 +1360,15 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 
 <!-- ============ NOTES DRAWER ============ -->
 <div class="tip" id="tip"></div>
+
+<!-- A window on top of the page, not a tab: the figures that are worth reading once and never fit on a card. -->
+<div class="xwin" id="xwin">
+  <div class="xcard">
+    <div class="xhead"><b id="xTitle">More</b><span id="xSub"></span>
+      <button class="x" id="xClose">&times;</button></div>
+    <div id="xBody"></div>
+  </div>
+</div>
 
 <div class="drawer" id="drawer">
   <div class="drawerInner">
@@ -4060,12 +4116,12 @@ window.onerror = function(msg, src, line, col, err){
     }
     var best = vals[hi] || 0, worst = vals[lo] || 0;
     var scale = (BAND.up > 0 || BAND.dn > 0)
-      ? "Each side is scaled on its own 90th percentile and drawn square root: up " + thousands(Math.round(BAND.up)) +
-        ", down " + thousands(Math.round(BAND.dn)) + ", zero line moved to fit both. Both numbers are on the plot."
-      : "Every column of this plot is level, so the band is a straight line on its zero.";
+      ? "The two halves are scaled separately so both stay readable, and both scales are printed on the plot: up " +
+        thousands(Math.round(BAND.up)) + ", down " + thousands(Math.round(BAND.dn)) + "."
+      : "Nobody was ever ahead in this match, so the line stays on the middle.";
     var out;
     if (meta.mode === "team"){
-      out = "Soul lead from stats[].net_worth, sampled every ~3 minutes. Amber fills above the zero line for " +
+      out = "Souls each side had, sampled about every three minutes. Amber fills above the zero line for " +
         teamLabel(1) + ", sapphire below it for " + teamLabel(2) + ". Largest lead " + teamLabel(1) + " +" +
         thousands(best > 0 ? best : 0) + " at " + fmt(COL_T[hi] || 0) + ", " + teamLabel(2) + " \u2212" +
         thousands(worst < 0 ? -worst : 0) + " at " + fmt(COL_T[lo] || 0) + ". " + scale;
@@ -4528,7 +4584,8 @@ window.onerror = function(msg, src, line, col, err){
       // K / D with the letters on the numbers: kills(team 1) === deaths(team 2) at every column, so a reader
       // who sees "28 K" on the left must see "28 D" on the right, and the labels make that check possible
       // the row already says "k / d", so the figure is the pair and not a second pair of letters
-      txt[team] = [ known ? thousands(w) : "\u2014", kills + " / " + lost, (total - fallen) + " / " + total ];
+      // "45 / 29" beside "kills / deaths" still made a reader count columns, and "2 / 8" said nothing at all
+      txt[team] = [ known ? thousands(w) : "\u2014", kills + " \u00b7 " + lost, (total - fallen) + " of " + total ];
       var ds = "";
       b.players.forEach(function(p){
         ds += (p.hp.length && (p.hp[sampleIndex(p, t)] || 0) <= 0) ? "0" : "1";
@@ -5097,6 +5154,9 @@ window.onerror = function(msg, src, line, col, err){
       }
     }
     if (!text){ tipHide(); return; }
+    /* A TOOLTIP IS A LABEL, NOT A PAGE. Anything longer than a sentence or two is cut here, so no single title can
+       become a wall of text again - the data behind it is still in the panels, which is where a reader looks for it. */
+    if (text.length > 300) text = text.slice(0, 297).replace(/[\s,;.]+$/, "") + "\u2026";
     tipEl.textContent = text;
     tipEl.classList.add("on");
     tipPlace(x, y);
@@ -5982,8 +6042,8 @@ window.onerror = function(msg, src, line, col, err){
     var note = document.getElementById("mapNote");
     if (note){
       note.textContent = on ? "" : "map needs positions \u00b7 board only";
-      note.title = on ? "" : "This match's record has no match_paths yet: the scoreboard, the board and the player " +
-        "pages are drawn from the record itself, and the map appears by itself once the position stream lands.";
+      note.title = on ? "" : "The positions for this match have not arrived yet. The scoreboard, the board and the " +
+        "player pages work without them, and the map appears on its own once they do.";
     }
     if (!on && VIEW === "map") setView("board", false);
   }
@@ -6022,6 +6082,51 @@ window.onerror = function(msg, src, line, col, err){
      net worth against the player in the same slot on the other team, with his kills above the line and his deaths
      below. Clicking him again clears the focus and the lead comes back. */
   function playerAt(i){ return (i === null || i === undefined) ? null : (players[Number(i)] || null); }
+
+  /* ---------------- a Steam account, drawn the way the page draws things ----------------
+     The companion resolves names only, so the avatar is fetched once per account from the provider and kept in this
+     browser for a week; a failure is silent and the mark keeps its place, because a missing picture must not shift a
+     single row. Steam's own blue is the one colour on this page that is not a patron colour, and it is used for the
+     mark alone, so a Steam account reads as an account and never as a team. */
+  var AV_KEY = CACHE_PREFIX + "avatars";
+  var AV = (function(){ try { return JSON.parse(localStorage.getItem(AV_KEY) || "{}") || {}; } catch (e) { return {}; } })();
+  var avAsked = {};
+  function avSave(){ try { localStorage.setItem(AV_KEY, JSON.stringify(AV)); } catch (e) { /* no store */ } }
+  function ensureAvatars(ids){
+    var want = [], seen = {};
+    (ids || []).forEach(function(a){
+      var k = String(a || "");
+      if (!k || seen[k]) return;
+      seen[k] = 1;
+      var rec = AV[k];
+      if (rec && (rec.at || 0) > Date.now() - 7 * 24 * 3600 * 1000) return;
+      if (avAsked[k]) return;
+      avAsked[k] = 1;
+      want.push(k);
+    });
+    if (!want.length) return;
+    var url = API + "/players/steam?account_ids=" + want.slice(0, 100).join(",");
+    fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url)).then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(list){
+      if (!list || !list.length) return;
+      list.forEach(function(x){
+        var id = String(x.account_id || x.accountId || "");
+        if (!id) return;
+        AV[id] = { avatar: x.avatar || x.avatarfull || x.avatarmedium || "", name: x.personaname || "", at: Date.now() };
+      });
+      avSave();
+      if (typeof renderActiveView === "function") renderActiveView();
+    }).catch(function(){ /* the mark stays */ });
+  }
+  function steamChip(account, cls){
+    var id = String(account || "");
+    if (!id) return "";
+    var rec = AV[id] || null;
+    return '<span class="schip' + (cls ? " " + cls : "") + '" title="Steam account ' + esc(id) +
+      (rec && rec.name ? " \u00b7 " + esc(rec.name) : "") + '">' +
+      (rec && rec.avatar ? '<img src="' + esc(rec.avatar) + '" alt="">' : '<i class="dot"></i>') + "</span>";
+  }
   /* THE BEST OF EACH TEAM, from the record's own mvp_rank (1 is the best). Two players carry it, one per side, and the
      panels say which they are rather than leaving it to be inferred from a column. */
   function teamMvps(){
@@ -6277,6 +6382,8 @@ window.onerror = function(msg, src, line, col, err){
     list.push(rec);
     seasonSave(list);
     seasonRender();
+    ensureAvatars([YOU_ID].concat(keepLoad().map(function(k){ return k.a; }))
+      .concat((list[list.length - 1] && list[list.length - 1].mates || []).map(function(m){ return m.a; })));
   }
   function seasonRender(){
     var host = document.getElementById("pvSeason"), cap = document.getElementById("pvSeasonCap");
@@ -6347,6 +6454,23 @@ window.onerror = function(msg, src, line, col, err){
     var list = seasonLoad().filter(function(x){ return x && x.id; });
     var sum = document.getElementById("sxSummary");
     if (!sum) return;
+    /* WHOSE CAREER THIS IS. It opens on your account, because a career page that does not say whose it is reads as
+       somebody else's. The name comes from whichever player in the last recorded match carried that account. */
+    var who = document.getElementById("sxWho");
+    if (who){
+      var meName = "", meHero = "", seen = 0;
+      list.forEach(function(x){ if (x.hero) seen++; });
+      if (YOU !== null && players[YOU] && YOU_ID && String(players[YOU].account) === String(YOU_ID)){
+        try { meName = nameOf(players[YOU]) || ""; } catch (e) { meName = ""; }
+        meHero = players[YOU].name || "";
+      }
+      who.innerHTML = '<div class="dhead" style="border-bottom:0;padding-bottom:2px">' +
+        (players[YOU] ? avatar(players[YOU]) : "") +
+        '<div class="id"><b>' + esc(meName || YOU_ID || "nobody named") + "</b>" +
+        '<span class="as">' + (meHero ? "as " + esc(meHero) + " in the last match" : "no match open") + "</span>" +
+        '<span class="acctline">' + (YOU_ID ? steamChip(YOU_ID) + " " + esc(String(YOU_ID)) : "no account id set") +
+        " \u00b7 " + list.length + " match" + (list.length === 1 ? "" : "es") + " recorded</span></div></div>";
+    }
     if (!list.length){
       sum.innerHTML = '<div class="dcard"><div class="dempty">nothing recorded yet \u00b7 open a match on the Player ' +
         'tab and it is added here, once</div></div>';
@@ -6419,10 +6543,30 @@ window.onerror = function(msg, src, line, col, err){
     var byName = {};
     Object.keys(mates).forEach(function(k){ byName[mateNames[k] || k] = mates[k]; });
     if ((el = document.getElementById("sxMates"))) el.innerHTML = seasonBars(byName, "together",
-      "the same Steam account across matches; a name that has not been resolved yet shows the hero instead");
+      "grouped by Steam account \u00b7 a name we could not look up shows the hero instead");
     var mcap = document.getElementById("sxMateCap");
     if (mcap) mcap.textContent = Object.keys(mates).length + " " +
       (Object.keys(mates).length === 1 ? "player" : "players") + " \u00b7 by account";
+
+    /* kept players: who they are, and how often they have turned up in a match you opened */
+    if ((el = document.getElementById("sxKeep"))){
+      var kept = keepLoad(), mateSeen = {};
+      list.forEach(function(x){
+        (x.mates || []).forEach(function(m){ if (m && m.a) mateSeen[m.a] = (mateSeen[m.a] || 0) + 1; });
+      });
+      el.innerHTML = kept.length ? kept.slice().reverse().map(function(k){
+        var n = mateSeen[String(k.a)] || 0;
+        return '<div class="drow"><span class="tx">' + steamChip(k.a) + " " + esc(k.nm || String(k.a)) +
+          '</span><span class="ttk">' + (n ? n + " " + (n === 1 ? "match" : "matches") + " with you"
+            : "not met yet") + '</span><button class="mini unkeep" data-a="' + esc(String(k.a)) + '">drop</button></div>';
+      }).join("") : '<div class="dempty">nobody kept yet \u00b7 open a player on the Player tab and press keep</div>';
+    }
+    var sc = document.getElementById("seasonCount");
+    if (sc) sc.textContent = list.length + " match" + (list.length === 1 ? "" : "es") + " recorded in this browser";
+    var sc2 = document.getElementById("seasonForgetNote");
+    if (sc2) sc2.textContent = list.length + " recorded \u00b7 forget them in Settings";
+    var kcap = document.getElementById("sxKeepCap");
+    if (kcap) kcap.textContent = keepLoad().length + " kept";
 
     if ((el = document.getElementById("sxForm"))){
       el.innerHTML = list.slice().sort(function(x, y){ return (y.at || 0) - (x.at || 0); }).slice(0, 24)
@@ -6440,6 +6584,112 @@ window.onerror = function(msg, src, line, col, err){
       renderSeason();
     });
   })();
+
+  /* ---------------- players you keep an eye on ----------------
+     A kept player is an account id in this browser, nothing more: the page cannot follow someone who has not been in a
+     match you opened, and it does not pretend to. What it can do is remember the people you have met and say how often
+     they turned up. */
+  var KEEP_KEY = CACHE_PREFIX + "kept";
+  function keepLoad(){
+    try { var raw = localStorage.getItem(KEEP_KEY); return raw ? JSON.parse(raw) : []; } catch (e) { return []; }
+  }
+  function keepSave(list){
+    try { localStorage.setItem(KEEP_KEY, JSON.stringify(list.slice(-60))); } catch (e) { /* no store */ }
+  }
+  function keepToggle(p){
+    if (!p || !p.account) return;
+    var list = keepLoad(), id = String(p.account);
+    var at = -1;
+    list.forEach(function(x, i){ if (String(x.a) === id) at = i; });
+    var nm = "";
+    try { nm = nameOf(p) || ""; } catch (e) { nm = ""; }
+    if (at >= 0) list.splice(at, 1);
+    else list.push({ a: id, nm: nm || p.name, h: p.hero, at: Date.now() });
+    keepSave(list);
+    renderDossier();
+    renderSeason();
+  }
+  function isKept(p){ return !!p && keepLoad().some(function(x){ return String(x.a) === String(p.account); }); }
+
+  /* ---------------- the window on top ----------------
+     The figures that are worth reading once and never fit on a card. Everything here is computed from the record
+     already in memory: no request, and nothing invented. Distance is summed along the position stream; the engine's
+     own unit is close enough to an inch that the map (21 504 units across) reads as about 550 m, which is the size of
+     this map, so metres are shown with that conversion stated in the title rather than assumed. */
+  function metresWalked(p){
+    var path = p.path || [], total = 0;
+    for (var i = 1; i < path.length; i++){
+      var dx = path[i][0] - path[i - 1][0], dy = path[i][1] - path[i - 1][1];
+      total += Math.sqrt(dx * dx + dy * dy);
+    }
+    // path points are in plot units, 1000 across a map that is 21 504 world units wide, and one world unit is
+    // treated as an inch (the engine's convention) - stated, not hidden
+    return { plot: total, m: total * 21.504 * 0.0254 };
+  }
+  function xRow(label, value, note){
+    return '<div class="xrow"><span class="l">' + esc(label) + '</span><span class="v">' + esc(String(value)) +
+      '</span><span class="n">' + esc(note || "") + "</span></div>";
+  }
+  function openExtras(p){
+    var win = document.getElementById("xwin"), body = document.getElementById("xBody");
+    var title = document.getElementById("xTitle"), sub = document.getElementById("xSub");
+    if (!win || !body || !p) return;
+    var nm = "";
+    try { nm = nameOf(p) || ""; } catch (e) { nm = ""; }
+    if (title) title.textContent = (nm || p.name) + " \u00b7 " + p.name;
+    if (sub) sub.textContent = "everything below is worked out from this match";
+    var t = DURATION || 1, d = metresWalked(p), kda = kdaAt(p, t), worth = worthAt(p, t) || 0;
+    var smp = sampleAt(p, t) || {};
+    // time spent dead, from the 1 Hz health stream
+    var dead = 0, hp = p.hp || [];
+    for (var i = 0; i < hp.length; i++) if ((hp[i] || 0) <= 0) dead++;
+    var deadPct = hp.length ? Math.round((dead / hp.length) * 100) : 0;
+    var items = (p.items || []);
+    var buys = items.filter(function(x){ return (Number(x.game_time_s) || 0) > 0; });
+    var sold = items.filter(function(x){ return (Number(x.sold_time_s) || 0) > 0; });
+    var firstBuy = buys.length ? buys.map(function(x){ return Number(x.game_time_s) || 0; })
+      .sort(function(a, b){ return a - b; })[0] : 0;
+    var kills = deaths.filter(function(x){ return x.killer === p.slot; }).length;
+    var myDeaths = deaths.filter(function(x){ return x.slot === p.slot; });
+    body.innerHTML =
+      '<div class="xsec">Movement</div>' +
+      xRow("distance walked", thousands(Math.round(d.m)) + " m", "summed from your position every second") +
+      xRow("per minute", thousands(Math.round(d.m / (t / 60))) + " m/min", "over " + fmt(t) + " of match time") +
+      xRow("time dead", deadPct + " %", Math.round(dead * (t / (hp.length || 1))) + " s in " + myDeaths.length + " deaths") +
+      '<div class="xsec">Purchases</div>' +
+      xRow("items and upgrades", String(items.length), buys.length + " dated purchases" + (sold.length ? ", " + sold.length + " sold" : "")) +
+      xRow("first purchase", firstBuy ? fmt(firstBuy) : "\u2014", "the minute it was bought") +
+      '<div class="xsec">Output</div>' +
+      xRow("damage per soul", worth ? (Number(smp.player_damage || 0) / worth).toFixed(2) : "\u2014", "damage per soul earned") +
+      xRow("mitigated", thousands(Number(smp.damage_mitigated) || 0), "damage you prevented") +
+      xRow("objective damage", thousands(Number(smp.boss_damage) || 0), "damage dealt to objectives") +
+      '<div class="xsec">Lane</div>' +
+      xRow("last hits", thousands(Number(p.lastHits || 0)), "lane and neutral last hits") +
+      xRow("denies", thousands(Number(smp.denies) || 0), "by " + fmt(t)) +
+      xRow("kills / deaths", kills + " / " + myDeaths.length, "exact, from the death list");
+    win.classList.add("on");
+  }
+  (function(){
+    var c = document.getElementById("xClose"), w = document.getElementById("xwin");
+    if (c) c.addEventListener("click", function(){ if (w) w.classList.remove("on"); });
+    if (w) w.addEventListener("click", function(ev){ if (ev.target === w) w.classList.remove("on"); });
+    document.addEventListener("keydown", function(ev){
+      if (ev.key === "Escape" && w && w.classList.contains("on")) w.classList.remove("on");
+    });
+  })();
+  document.addEventListener("click", function(ev){
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var keep = t.closest("#pvKeep");
+    if (keep){ ev.stopPropagation(); keepToggle(playerAt(Number(keep.getAttribute("data-i")))); return; }
+    var more = t.closest("#pvMore");
+    if (more){ ev.stopPropagation(); openExtras(playerAt(Number(more.getAttribute("data-i")))); return; }
+    var un = t.closest("#sxKeep .unkeep");
+    if (un){
+      var list = keepLoad().filter(function(x){ return String(x.a) !== String(un.getAttribute("data-a")); });
+      keepSave(list); renderSeason(); return;
+    }
+  });
 
   /* ---------------- the player's own page ---------------- */
   function dRow(t, who, extra, seekTo2){
@@ -6460,12 +6710,20 @@ window.onerror = function(msg, src, line, col, err){
       return;
     }
     var t = clockT, kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t), nm = nameOf(p);
+    /* THE PERSON, THEN HIS HERO. The head used to lead with the hero and bury the player's name in a caption; it now
+       reads "Greamos as Lash", with the Steam account beside it, because the dossier is about a person who played a
+       hero, not about the hero. A player whose name has not resolved says so instead of showing the hero twice. */
     head.innerHTML = '<div class="dhead">' + avatar(p) +
-      '<div class="id"><b>' + esc(p.name) + "</b><span>" + esc(teamLabel(p.team)) +
-      (nm ? " \u00b7 <i>" + esc(nm) + "</i>" : "") + "</span>" +
-      '<span title="' + esc(cardTitle(p, t)) + '">slot ' + esc(String(p.slot)) + " \u00b7 " + esc(kdaText(kda)) +
-      " \u00b7 " + (worth === null ? "\u2014" : thousands(worth)) + " souls</span></div>" +
-      '<div class="lvl">level<b>' + (lvl || "\u2014") + "</b></div>" + mvpTag(p) + marksOf(p) + "</div>";
+      '<div class="id"><b>' + esc(nm || p.name) + "</b>" +
+      '<span class="as">' + (nm ? "as " + esc(p.name) : "hero " + esc(p.name)) + "</span>" +
+      '<span class="acctline">' + (p.account ? steamChip(p.account) + " " + esc(String(p.account))
+        : "no account id in the record") + " \u00b7 " +
+      esc(teamLabel(p.team)) + " \u00b7 slot " + esc(String(p.slot)) + "</span>" +
+      '<span class="acctline" title="' + esc(cardTitle(p, t)) + '">' + esc(kdaText(kda)) + " \u00b7 " +
+      (worth === null ? "\u2014" : thousands(worth)) + " souls</span></div>" +
+      '<div class="lvl">level<b>' + (lvl || "\u2014") + "</b></div>" + mvpTag(p) + marksOf(p) +
+      '<button class="mini keep" id="pvKeep" data-i="' + p.i + '">keep</button>' +
+      '<button class="mini" id="pvMore" data-i="' + p.i + '">more</button>' + "</div>";
     // the picker: twelve portraits, so the page can be read for any player without going back to the map
     var pick = document.getElementById("pvPick");
     if (pick){
@@ -6483,7 +6741,7 @@ window.onerror = function(msg, src, line, col, err){
       ["souls / min", (worth === null || !(t > 60)) ? "\u2014" : thousands(Math.round(worth / (t / 60))), "souls per minute"],
       ["kills", kda.k, "kills by " + fmt(t)],
       ["deaths", kda.d, "deaths by " + fmt(t)],
-      ["assists", kda.a === null ? "\u2014" : kda.a, "from the nearest stats row, not per second"],
+      ["assists", kda.a === null ? "\u2014" : kda.a, "as of the latest sample"],
       ["lvl", lvl || "\u2014", "level"],
       ["lh", s ? thousands(Number(s.creep_kills) || 0) : "\u2014", "lane creep kills"],
       ["dn", s ? thousands(Number(s.denies) || 0) : "\u2014", "denies"],
@@ -6575,6 +6833,8 @@ window.onerror = function(msg, src, line, col, err){
       b.classList.toggle("on", Number(b.getAttribute("data-i")) === p.i);
     });
     seasonRender();
+    // one batched ask for the twelve on screen, so every Steam mark on this page can become a face
+    ensureAvatars(players.map(function(q){ return q.account; }));
   }
   function paintDossierClock(){
     var p = defaultPlayer();
@@ -6911,18 +7171,48 @@ window.onerror = function(msg, src, line, col, err){
     if (ab && ITEM_BY_ID[ab.ability_id]){
       head.push("top ability " + ITEM_BY_ID[ab.ability_id].name + " (" + ab.ability_value + ") over the whole match");
     }
-    head.push("values at " + fmt(t) + ": souls interpolated between the record's ~3-minute samples; damage, healing, level and assists are the nearest sample at or before this time" +
+    head.push("at " + fmt(t) + ". Souls are spelled out between samples; damage, healing, level and assists are as of the latest sample at or before this time" +
       (kda.a === null ? " (no sample yet, so assists read \u2014)" : ""));
     return head.join(" \u00b7 ");
+  }
+  /* AWARDS BY NAME. The record gives `accolade_id` and a value, which is a decoder ring, and the tooltip was printing
+     every one of them: twenty-odd "accolade 9 = 33 (threshold 1)" lines in a box. The names come from the game's own
+     table, fetched once and kept with the other assets; until it lands the badge just says how many there are. */
+  var ACC_NAME = {};
+  var accAsked = false;
+  function ensureAccolades(){
+    if (accAsked) return;
+    accAsked = true;
+    getJSON(API + "/assets/accolades", TTL_ASSET).then(function(list){
+      (Array.isArray(list) ? list : []).forEach(function(a){
+        if (!a) return;
+        var id = a.id !== undefined ? a.id : a.accolade_id;
+        var nm = a.name || a.friendly_name || a.display_name || "";
+        if (id !== undefined && nm) ACC_NAME[String(id)] = nm;
+      });
+      var b = document.querySelector("#pvHead .mk:not(.mvp)");
+      if (b) paintEvents();
+      if (MATCH.loaded) renderActiveView();
+    }).catch(function(){ /* the count is still true */ });
   }
   function marksOf(p){
     var out = [];
     if (p.mvp) out.push('<span class="mk" title="mvp_rank ' + esc(p.mvp) + ' from this match">MVP ' + esc(p.mvp) + "</span>");
     var ac = p.accolades || [];
     if (ac.length){
-      out.push('<span class="mk" title="' + esc(ac.map(function(a){
-        return "accolade " + a.accolade_id + " = " + a.accolade_stat_value + " (threshold " + a.accolade_threshold_achieved + ")";
-      }).join(" \u00b7 ")) + '">' + ac.length + " acc</span>");
+      ensureAccolades();
+      // the three he earned hardest first, by name, then a count: a badge says what it is worth, not the whole ledger
+      var named = ac.slice().sort(function(x, y){
+        return (Number(y.accolade_threshold_achieved) || 0) - (Number(x.accolade_threshold_achieved) || 0);
+      }).map(function(a){
+        var nm = ACC_NAME[String(a.accolade_id)];
+        var val = Number(a.accolade_stat_value) || 0;
+        return nm ? nm + (val ? " \u00b7 " + val : "") : "";
+      }).filter(Boolean);
+      var title = named.length
+        ? named.slice(0, 3).join(" \u00b7 ") + (named.length > 3 ? " and " + (named.length - 3) + " more awards" : "")
+        : ac.length + (ac.length === 1 ? " award" : " awards") + " this match";
+      out.push('<span class="mk" title="' + esc(title) + '">' + ac.length + " awards</span>");
     }
     return out.length ? '<span class="marks">' + out.join("") + "</span>" : "";
   }
@@ -7017,12 +7307,12 @@ window.onerror = function(msg, src, line, col, err){
   /* What the row is showing, in one sentence, for the parts of the row that are not a number themselves: the gaps
      between the bar and the labels used to fall through to the card's own paragraph, which reads as a wall. */
   function modeHint(kind, t){
-    if (kind === "farm") return "Souls by source at " + fmt(t) + " \u00b7 each slice is one of the record's own gold " +
-      "counters, left to right and largest first; whatever they do not account for is the last, grey slice. " +
-      "Hover a slice for its number and share, hover the line for the whole list, hover the figure for the rate.";
-    return "Damage at " + fmt(t) + " \u00b7 each slice is a type of damage from the damage matrix (headshots split out " +
-      "of bullet so the bar adds up), and the figure is damage per minute of match. Hover a slice for its number, " +
-      "hover the line for damage taken, healing and the biggest abilities.";
+    if (kind === "farm") return "Souls by source at " + fmt(t) + ". Each slice is one of the game's own soul counters, largest first, and " +
+      "whatever they do not account for is the last, grey slice. Hover a slice for its number and share, the line " +
+      "for the whole list, the figure for the rate.";
+    return "Damage at " + fmt(t) + ". Each slice is a kind of damage (headshots split out of bullet, so the bar adds up) " +
+      "and the figure is damage per minute. Hover a slice for its number, the line for damage taken, healing and " +
+      "your biggest abilities.";
   }
   /* Before a player's first stats[] row there is nothing to read, and saying so with the time it starts is better than
      an empty row: every field in this mode is a sampled one. */
