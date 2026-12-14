@@ -313,6 +313,9 @@
     return p.hero + (n ? " \u00b7 " + n : "");
   }
   function fetchNames(){
+    // SCREENSHOT BUILD ONLY: names of the other eleven players are their data, not mine, and a store listing is
+    // not the place to publish them. Everything else is the shipped page, byte for byte.
+    return Promise.resolve(false);
     if (!LOCAL.ok || !players.length) return Promise.resolve(false);
     var ids = [], seen = {};
     players.forEach(function(p){
@@ -1244,6 +1247,10 @@
       DURATION = Number(info.duration_s) || 0;
       MATCH = { id: String(id), loaded: true, why: "" };
       tellMatch(id);
+      /* THE ONE FEED THAT MATTERS: a match this page has actually drawn is a match it may have to offer back later,
+         when the game will not name the next one, the companion is not running and the provider is out of budget.
+         Written once, first sighting only — see the SEEN store below. */
+      seenTouch(id);
       /* A restored view is set BEFORE the match arrives (setView runs at boot, the record lands later), so whatever
          panel was open has to be built once the players exist. Without this, reloading on the Table, Player or VS tab
          came back to an empty panel over a loaded match: the map had all twelve portraits and the panel said "two
@@ -1259,7 +1266,10 @@
       setArtMode(artMode);
       ASSET = assets;
       var line = document.getElementById("matchLine");
-      if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min";
+      // an auto-opened match keeps saying where its id came from, even once the duration is known: the reader never
+      // asked for this match, so the header owes them the reason it is on screen at all
+      if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min" +
+        (autoWord(id) ? " \u00b7 " + autoWord(id) : "");
       var src = document.getElementById("srcLine");
       if (src){
         var reads = SOURCE.local + SOURCE.api + SOURCE.browser + SOURCE.bundled;
@@ -4037,7 +4047,10 @@
     PICK_ID = matchId(WAIT.id) || matchId(CURRENT) || "";
     showPicker(PICK_ID ? "other" : "noid");
   });
-  document.getElementById("pickBack").addEventListener("click", function(){ hidePicker(); });
+  document.getElementById("pickBack").addEventListener("click", function(){
+    AUTO.closed = true;                       // a card this person closed is not a card to reopen behind their back
+    hidePicker();
+  });
 
   /* The disclosure: closed it costs one word, open it reveals the same rows — and only then does the 3 s refresh run,
      because a list nobody is looking at is not worth asking the companion about. */
@@ -4080,7 +4093,10 @@
   // The way out of the panel. Panorama reads the page's title and matches this sentinel; in a browser nothing
   // listens and the title just changes, which is harmless.
   var btnBack = document.getElementById("btnBack");
-  if (btnBack) btnBack.addEventListener("click", function(){ document.title = "2DPS:CLOSE"; });
+  if (btnBack) btnBack.addEventListener("click", function(){
+    AUTO.closed = true;                       // the panel is being dismissed: nothing may open a match into it now
+    document.title = "2DPS:CLOSE";
+  });
 
   document.getElementById("btnNotes").addEventListener("click", function(){
     document.getElementById("drawer").classList.toggle("on");
@@ -4248,6 +4264,8 @@
     var list = pickEl("pickList"), lead = pickEl("pickLead");
     if (list) list.innerHTML = "";
     if (lead) lead.innerHTML = "";
+    // a note is not always the end of the list: what this page has opened before is still openable with no companion
+    seenPickAppend();
     pickSchedule();
   }
 
@@ -4306,6 +4324,16 @@
           "its retry card never fills in the id; the panel still switches by itself the moment the game names the match.");
       return false;
     }
+    /* THE APPENDIX MATTERS MORE THAN THE AGE. See AUTO_SOURCES below: a ledger id is an id the provider has seen, not a
+       match this person played, so it is the list's material and never the thing this page offers as "the one you
+       just played". It is named, so the reader can still choose it, and it is never opened on its own. */
+    if (!recentFromPerson(source)){
+      pickRecentText("The game did not name this match. The companion's newest id, " + id + ", " + verb + " " +
+        ageWord(age) + ", comes from its " + (source || "own") + " record rather than from the HUD, so it is not " +
+        "offered as the match you just played and is not opened by itself. It is in the list below if you want it; " +
+        "the panel still switches to the real id the moment the game names it.");
+      return false;
+    }
     var who = announced ? "the last match it was told about" : "the last match the helper knows of";
     var head = "The game did not name this match, so this page is offering " + who + ": " + id + ", " + verb + " " +
       ageWord(age);
@@ -4325,6 +4353,182 @@
     return false;
   }
 
+  /* ---------------- the matches this page has opened before ----------------
+     AN ID IS THE ONE THING THAT CANNOT BE RECOVERED. When the game refuses to name the match, the companion is not
+     running and the hour's provider budget is spent, every way back into a match you have already looked at goes
+     through an id you no longer have. So every id this page draws is remembered for a month, and the picker offers the
+     newest few back: one button, no companion, no provider — and the load itself still finds the metadata in this
+     browser's own cache first, because getJSON asks localStorage before anybody else. The store is a plain map,
+     id -> the epoch ms it was FIRST seen, pruned to thirty days and capped at two hundred ids, so a browser nobody ever
+     clears cannot grow it without bound. FIRST seen and not last: a match does not become a new match because it was
+     reopened, and a stable order is what makes "the newest five" a list a person can act on instead of one that
+     reshuffles under the pointer. */
+  var SEEN_STORE = CACHE_PREFIX + "seen", SEEN_TTL = 30 * 24 * 3600 * 1000, SEEN_CAP = 200;
+  var SEEN_KEEP = 5;                 // rows offered: a way back into a match, not a history page
+
+  function seenLoad(){
+    var stored = cacheGet(SEEN_STORE, SEEN_TTL), out = {}, now = Date.now(), k, t;
+    if (stored && typeof stored === "object"){
+      for (k in stored){
+        if (!Object.prototype.hasOwnProperty.call(stored, k)) continue;
+        t = Number(stored[k]);
+        if (!isFinite(t) || t <= 0 || now - t > SEEN_TTL) continue;    // past its month: not a row any more
+        if (!matchId(k)) continue;             // only an id this page could open is an id it can offer
+        out[matchId(k)] = t;
+      }
+    }
+    return out;
+  }
+
+  /* Writing happens only when the set actually changed: the picker re-reads the companion every three seconds while
+     its list is open, and a store rewritten on every poll is a store that spends a write on nothing. The cap is applied
+     here rather than on read, so the entry that never gets written is the one that was never going to be shown. */
+  function seenSave(map){
+    var ids = [], i, k;
+    for (k in map) if (Object.prototype.hasOwnProperty.call(map, k)) ids.push(k);
+    if (ids.length > SEEN_CAP){
+      ids.sort(function(a, b){ return (map[b] || 0) - (map[a] || 0); });
+      for (i = SEEN_CAP; i < ids.length; i++) delete map[ids[i]];      // the oldest go first
+    }
+    cachePut(SEEN_STORE, map);
+  }
+
+  function seenTouchMany(raws){
+    var map = seenLoad(), added = 0, i, one;
+    for (i = 0; i < raws.length; i++){
+      one = matchId(raws[i]);
+      if (!one) continue;                    // a malformed id is not a match and not a row
+      if (Object.prototype.hasOwnProperty.call(map, one)) continue;    // the first sighting is the one kept
+      map[one] = Date.now();
+      added++;
+    }
+    if (added) seenSave(map);
+    return added;
+  }
+  function seenTouch(raw){ return seenTouchMany([raw]) > 0; }
+
+  function seenTop(n){
+    var map = seenLoad(), rows = [], k;
+    for (k in map) if (Object.prototype.hasOwnProperty.call(map, k)) rows.push({ id: k, at: map[k] });
+    rows.sort(function(a, b){
+      if (b.at !== a.at) return b.at - a.at;            // newest first
+      return Number(b.id) - Number(a.id);               // a tie broken by the id, so the order never wobbles
+    });
+    return rows.slice(0, n);
+  }
+
+  // How long ago this page first drew it, in ageWord's words, with days kept as days: a month-old id reading "720 hours
+  // ago" is a number nobody counts back from.
+  function seenWord(ms){
+    var mins = Math.round(Math.max(0, Number(ms) || 0) / 60000);
+    if (mins < 60) return ageWord(mins * 60);
+    var hrs = Math.floor(mins / 60);
+    if (hrs < 24) return ageWord(hrs * 3600);
+    var dys = Math.floor(hrs / 24);
+    return dys + (dys === 1 ? " day ago" : " days ago");
+  }
+
+  /* The memory, drawn with the SAME row markup the companion's list uses: no second list, no new element, no CSS, and
+     the shelf stays one container. These rows come last, because the companion's rows answer "what is ready now" and
+     these answer "what have I already looked at" — and an id the companion already offered above is never offered a
+     second time, so one match cannot appear as two different things. */
+  function seenPickAppend(){
+    var list = pickEl("pickList"), lead = pickEl("pickLead");
+    if (!list || !lead) return;
+    var rows = seenTop(SEEN_KEEP), shown = {}, mine = [], i, row;
+    Array.prototype.forEach.call(document.querySelectorAll("#picker .pick"), function(b){
+      shown[String(b.getAttribute("data-id"))] = 1;
+    });
+    for (i = 0; i < rows.length; i++){
+      row = rows[i];
+      if (shown[row.id]) continue;
+      if (PICK_MODE === "other" && row.id === PICK_ID) continue;   // that one is the match already being waited for
+      mine.push(row);
+    }
+    if (!mine.length) return;
+    var html = mine.map(function(one){
+      var when = "opened here " + seenWord(Date.now() - one.at);
+      return '<button class="pick" data-id="' + esc(one.id) + '" title="' +
+        esc("this page has drawn " + one.id + " before, " + when + "; the load reads this browser's own cache first, " +
+          "so neither the companion nor the provider has to answer") + '">' +
+        '<span class="line1"><span class="id">' + esc(one.id) + '</span>' +
+        '<span class="st">' + esc(when) + '</span></span>' +
+        '<span class="cap">opened by this page before</span></button>';
+    }).join("");
+    var before = list.querySelectorAll(".pick").length;
+    // insertAdjacentHTML and not `innerHTML +=`: a += reparses the whole list, which would throw away the handlers
+    // already bound to the companion's rows and leave them looking clickable and doing nothing
+    list.insertAdjacentHTML("beforeend", html);   // a floor under the companion's rows, never a replacement for them
+    // only the rows just added are bound: the companion's own handlers are already on the buttons above these
+    Array.prototype.forEach.call(Array.prototype.slice.call(list.querySelectorAll(".pick"), before), function(btn){
+      btn.addEventListener("click", function(){ openMatch(btn.getAttribute("data-id"), true); });
+    });
+  }
+
+  /* ---------------- opened for you, when the game will not name the match ----------------
+     The pak opens this panel with no &m when Valve throttles the game's match-details page. Then the only thing that
+     can know the id is the companion's own note of what it just saw, so it is asked — once — after the picker is
+     already on screen.
+
+     THE WINDOW IS SHORT ON PURPOSE. Measured on the machine this was written on: /recent answered
+     {"id":144088898,"age_s":8638,"source":"ledger"} — two and a half hours of id that nobody had just played. A window
+     wide enough to include that is a window that replaces the picker with the PREVIOUS match, which is the one thing
+     this page must never do. Twenty minutes covers a real game and the walk back to the panel; anything older is the
+     picker's business, exactly as it is today. */
+  var AUTO_OPEN_MAX_AGE = 20 * 60;        // seconds, not the two hours the picker's own sentence allows
+  /* Where the companion says its id came from. `hud` is the in-game hook writing down the match in front of the player
+     and `state` is the page's own record of the live match, so either one is evidence about THIS player. `ledger` is
+     the provider ingest's salt ledger: ids it has seen, and nothing about who played them — so it can feed the list and
+     can never support the words "you just played". (`announced` is the older companion's word for the HUD note, kept
+     so an older helper is not treated as a stranger.) */
+  var AUTO_SOURCES = { hud: 1, state: 1, announced: 1 };
+  function recentFromPerson(source){ return !!AUTO_SOURCES[String(source || "")]; }
+  var AUTO = { tried: false, closed: false, id: "", why: "" };
+  var AUTO_WORD_HUD = "opened automatically from the HUD note, the game is not answering match details";
+  var AUTO_WORD_STATE = "opened automatically from the live match state, the game is not answering match details";
+
+  /* What the header owes a match it opened by itself: the reader never asked for this one, so the line keeps saying
+     where the id came from even after the duration is known. "" for every other match, which is what keeps every other
+     header exactly as it was. */
+  function autoWord(id){
+    return AUTO.id && AUTO.why && String(id) === AUTO.id ? AUTO.why : "";
+  }
+
+  function autoRecent(){
+    if (AUTO.tried) return false;                // one page load, one question: an answer is not polled for
+    AUTO.tried = true;
+    probeLocal().then(function(up){
+      if (!up) return false;                     // no companion: the picker is the whole answer, as it is today
+      return fetchIn(LOCAL_BASE + "/recent", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+        "the local companion").then(function(r){
+        return r.ok ? r.json() : null;
+      }).then(function(doc){
+        return autoApply(doc);
+      }).catch(function(){ return false; });
+    }).catch(function(){ return false; });
+    return true;
+  }
+
+  function autoApply(doc){
+    if (!doc) return false;                      // no answer: today's behaviour, untouched
+    if (AUTO.closed) return false;               // the person closed the card: their answer stands
+    var id = matchId(doc.id);
+    if (!id) return false;                       // "/recent gives no usable id" is the picker, as it always was
+    // an absent age is not an age of zero: it is not an age at all, and this is the only path that opens by itself
+    if (!(doc.age_s !== null && doc.age_s !== undefined && isFinite(Number(doc.age_s)))) return false;
+    var age = Number(doc.age_s);
+    if (age < 0 || age > AUTO_OPEN_MAX_AGE) return false;
+    var source = String(doc.source || "");
+    if (!recentFromPerson(source)) return false;  // the ledger's id is the list's material, never an automatic open
+    if (CURRENT || MATCH.loaded) return false;    // something is already on its way to the screen: one match, one load
+    var card = pickEl("picker");
+    if (!card || !card.classList.contains("on") || PICK_MODE !== "noid") return false;   // the card moved on
+    AUTO.id = id;
+    AUTO.why = source === "state" ? AUTO_WORD_STATE : AUTO_WORD_HUD;
+    openMatch(id, false);                        // the ordinary path: loadInto decides how it is drawn
+    return true;
+  }
+
   // The count behind the disclosure's label: the ids only, no statuses, one request, and only while the card is up.
   function pickCount(){
     probeLocal().then(function(up){
@@ -4339,6 +4543,8 @@
           }
           PICK_COUNT = ids.length;
           pickDiscLabel();
+          // the companion's list is also a list of ids this browser can be told to open, so it feeds the memory too
+          seenTouchMany(ids);
         });
     }).catch(function(){ PICK_COUNT = 0; pickDiscLabel(); });
   }
@@ -4347,8 +4553,12 @@
   function pickLoad(){
     probeLocal().then(function(up){
       if (!up){
-        pickNote("No local companion answered on " + LOCAL_BASE + ", so there is nothing to offer without the network. " +
-          "Paste the id from the game's page or from your match history.");
+        /* THE ONE PLACE THE PAGE CAN STILL HELP WITH NO COMPANION: its own memory of what it has drawn. The sentence
+           stays true — there is nothing to offer from the network — and then says where the rows below came from. */
+        pickNote("No local companion answered on " + LOCAL_BASE + ", so there is nothing to offer without the network." +
+          (seenTop(1).length ? " The matches this page has opened before are listed below: they need neither the " +
+            "companion nor the provider." : "") +
+          " Paste the id from the game's page or from your match history.");
         return;
       }
       return fetch(LOCAL_BASE + "/matches", { mode: "cors", cache: "no-store" })
@@ -4361,6 +4571,7 @@
           }
           PICK_COUNT = ids.length;
           pickDiscLabel();
+          seenTouchMany(ids);
           if (!ids.length){
             pickNote("The companion is running and has no cached match yet. Paste an id and it will ask the provider.");
             return;
@@ -4441,6 +4652,8 @@
     Array.prototype.forEach.call(document.querySelectorAll("#picker .pick"), function(btn){
       btn.addEventListener("click", function(){ openMatch(btn.getAttribute("data-id"), true); });
     });
+    // after the companion's own rows and their handlers: this only ever adds rows the companion did not offer
+    seenPickAppend();
     pickSchedule();
   }
 
@@ -4451,9 +4664,10 @@
     CURRENT = id;
     if (push !== false) pushMatchId(id);
     hidePicker();
-    // the header names the match the page is trying to draw, and the load replaces this with the real duration
+    // the header names the match the page is trying to draw, and the load replaces this with the real duration.
+    // An auto-opened match says so here instead of "loading": the reader did not ask for it, so the reason comes first.
     var line = document.getElementById("matchLine");
-    if (line) line.textContent = "Match " + id + " \u00b7 loading";
+    if (line) line.textContent = "Match " + id + " \u00b7 " + (autoWord(id) || "loading");
     loadInto(id);
   }
 
@@ -8025,7 +8239,17 @@
     if (HASH.v && VIEWS[HASH.v]) setView(HASH.v, false);
     if (HASH.season === "1") setSeasonLayer(true);
     var id = matchId(HASH.m);
-    if (!id){ showPicker(); return; }
+    if (!id){
+      /* NO ID: THE PICKER IS STILL THE ANSWER, but it is no longer the last word. The card is put up first, exactly as
+         it is today, and only then is the companion asked the one question that can take the page over — a match the
+         HUD or the live state noted in the last twenty minutes. The card's own /recent call (recentLoad, inside
+         showPicker) is attached before this one, so if it has already opened something, autoApply finds the card gone
+         and does nothing. An older note, a ledger id, a silent companion or no companion at all leave this screen
+         byte-identical to the one that shipped. */
+      showPicker();
+      autoRecent();
+      return;
+    }
     /* the header says which match is being fetched from the first frame: a page that is loading and a page with no
        match used to look identical, which is the one state a reader cannot tell apart from a fault */
     var line = document.getElementById("matchLine");
