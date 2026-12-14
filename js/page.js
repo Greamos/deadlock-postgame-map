@@ -4481,11 +4481,16 @@
      the provider ingest's salt ledger: ids it has seen, and nothing about who played them — so it can feed the list and
      can never support the words "you just played". (`announced` is the older companion's word for the HUD note, kept
      so an older helper is not treated as a stranger.) */
-  var AUTO_SOURCES = { hud: 1, state: 1, announced: 1 };
+  /* WHY "click" IS ON THIS LIST AND "list" IS NOT. A click is evidence of intent: the person picked that match out of
+     their history, so it may be a week old and is still the one they asked for — no age limit applies to it. A row the
+     probe merely *scanned*, or an id the ingest's ledger happens to hold, is evidence about the files on this machine
+     and never about what somebody wanted to look at, so those can feed the list and can never open on their own. */
+  var AUTO_SOURCES = { hud: 1, state: 1, announced: 1, click: 1 };
   function recentFromPerson(source){ return !!AUTO_SOURCES[String(source || "")]; }
   var AUTO = { tried: false, closed: false, id: "", why: "" };
   var AUTO_WORD_HUD = "opened automatically from the HUD note, the game is not answering match details";
   var AUTO_WORD_STATE = "opened automatically from the live match state, the game is not answering match details";
+  var AUTO_WORD_CLICK = "opened because you picked it in match history";
 
   /* What the header owes a match it opened by itself: the reader never asked for this one, so the line keeps saying
      where the id came from even after the duration is known. "" for every other match, which is what keeps every other
@@ -4517,14 +4522,21 @@
     // an absent age is not an age of zero: it is not an age at all, and this is the only path that opens by itself
     if (!(doc.age_s !== null && doc.age_s !== undefined && isFinite(Number(doc.age_s)))) return false;
     var age = Number(doc.age_s);
-    if (age < 0 || age > AUTO_OPEN_MAX_AGE) return false;
-    var source = String(doc.source || "");
+    // `note_source` is the claim ("click", "hud", "list"); `source` is the older field saying how the helper found
+    // out. Prefer the claim and fall back, so a helper from before this field is not treated as a stranger.
+    var source = String(doc.note_source || doc.source || "");
     if (!recentFromPerson(source)) return false;  // the ledger's id is the list's material, never an automatic open
+    /* THE AGE RULE ONLY APPLIES TO GUESSES. "hud" and "state" say "this is the match in front of you", which is only
+       true near the time they were written — hence the twenty minutes. A click says "this is the match I chose", and a
+       match chosen yesterday is still the match chosen. */
+    if (source !== "click" && (age < 0 || age > AUTO_OPEN_MAX_AGE)) return false;
     if (CURRENT || MATCH.loaded) return false;    // something is already on its way to the screen: one match, one load
     var card = pickEl("picker");
     if (!card || !card.classList.contains("on") || PICK_MODE !== "noid") return false;   // the card moved on
     AUTO.id = id;
-    AUTO.why = source === "state" ? AUTO_WORD_STATE : AUTO_WORD_HUD;
+    AUTO.why = source === "state" ? AUTO_WORD_STATE
+      : source === "click" ? AUTO_WORD_CLICK
+      : AUTO_WORD_HUD;
     openMatch(id, false);                        // the ordinary path: loadInto decides how it is drawn
     return true;
   }
