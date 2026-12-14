@@ -6256,7 +6256,15 @@ window.onerror = function(msg, src, line, col, err){
       k: kda.k, d: kda.d, a: kda.a === null ? 0 : kda.a, souls: Math.round(worth || 0),
       gpm: Math.round((worth || 0) / (t / 60)),
       dmg: Number(smp.player_damage) || 0, taken: Number(smp.player_damage_taken) || 0,
-      heal: Number(smp.player_healing) || 0, lh: Number(smp.creep_kills) || 0, dn: Number(smp.denies) || 0,
+      heal: Number(smp.player_healing) || 0,
+      // the record's last_hits, not stats.creep_kills: they are different counters (291 against 181 on a measured
+      // match, and last_hits can even exceed possible_creeps), so the season must keep the record's own number
+      lh: Number(me.last_hits) || Number(smp.creep_kills) || 0,
+      dn: Number(smp.denies) || Number(me.denies) || 0,
+      mit: Number(smp.damage_mitigated) || 0,          // damage mitigated
+      boss: Number(smp.boss_damage) || 0,              // objective damage
+      mvp: Number(me.mvp) || 0,                        // 1..3, exactly three players per match
+      mode: Number((MI && MI.match_mode) !== undefined ? MI.match_mode : -1),
       at: Date.now(),
       // the teammates are kept as well, because "who do I win with" cannot be answered from my own line alone
       mates: players.filter(function(q){ return q.team === me.team && q.i !== me.i; }).map(function(q){
