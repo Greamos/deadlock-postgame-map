@@ -1,0 +1,12 @@
+{
+  "snapshotId": "2d-poststats-156",
+  "items": [
+    {
+      "id": "2d-poststats",
+      "title": "2D-POSTSTATS — post-game map and career",
+      "availability": "available",
+      "isNsfw": false,
+      "detailUrl": "./mods/2d-poststats.json"
+    }
+  ]
+}

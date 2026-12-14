@@ -1,0 +1,20 @@
+{
+  "format": "dmm-source",
+  "protocolVersion": "1.0",
+  "sourceId": "2d-poststats",
+  "name": "2D-POSTSTATS",
+  "gameId": "deadlock",
+  "catalog": {
+    "kind": "static",
+    "indexUrl": "./catalog.json"
+  },
+  "networkOrigins": {
+    "api": [
+      "https://greamos.github.io/deadlock-postgame-map/dmm"
+    ],
+    "downloads": [
+      "https://greamos.github.io/deadlock-postgame-map/dmm"
+    ],
+    "media": []
+  }
+}
