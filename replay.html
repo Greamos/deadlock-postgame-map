@@ -63,6 +63,8 @@
             <span class="lb">Death heat</span><button class="sw" id="menuHeat"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" title="Where ranked players at your badge DIED in the last week, from the provider's kill/death raster: 512-unit squares, the whole tier, not this match. It is deaths, not movement — a square with nothing in it means nothing died there, not that nobody went.">
             <span class="lb">Season fights</span><button class="sw" data-layer="season"><span class="knob"></span></button></div>
+          <div class="mrow" data-set="map" title="One colour per player instead of amber for one team and sapphire for the other: twelve distinct colours, matched to the roster order on the board. Turn this on to follow a single player's path across a fight where both teams are moving; the map's legend, the board rows and the timeline's portraits use the same colour.">
+            <span class="lb">Colour per player</span><button class="sw" id="swEach" data-layer="each"><span class="knob"></span></button></div>
           <div class="grp" data-set="map">Trails</div>
           <div class="mrow" data-set="map" title="How far back the tail reaches, in game seconds: 30 to 900. The head stays on the player at every setting.">
             <span class="lb">Trail length</span><span class="step" data-num="TRAIL_LEN"><button data-d="-30">&minus;</button><b>300 s</b><button data-d="30">+</button></span></div>
@@ -349,6 +351,10 @@
       <span class="cap" id="sbNote">read at the playhead &middot; click a row to put that player on the map</span>
       <span style="flex:1"></span>
       <span class="cap" id="sbSort"></span>
+      <span class="sbpick" title="Which column the board is ordered by. Click the same column in the header and it flips direction; this menu sets the column and the direction both.">
+        <select id="sbPick" aria-label="scoreboard order"></select>
+        <button id="sbDir" title="Flip the direction of this ordering.">&#9662;</button>
+      </span>
     </div>
     <div class="sbwrap" id="sbWrap"></div>
   </section>

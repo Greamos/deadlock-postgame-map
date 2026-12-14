@@ -223,14 +223,14 @@
     }
     (Array.isArray(list) ? list : []).forEach(function(it){
       if (!it) return;
-      if (it.class_name && it.image_webp) ITEM_ICON[it.class_name] = it.image_webp;
+      if (it.class_name && it.image_webp) ITEM_ICON[it.class_name] = imgSrc(it.image_webp);
       if (it.class_name && it.name) ITEM_NAME[it.class_name] = it.name;
       // a match's builds and its ability_stats name items by NUMBER, not by class_name: this is the only way to put a
       // name or an icon on one
       if (it.id !== undefined && it.id !== null){
         // the type comes along because a card splits its purchases: an "ability" is an ability upgrade bought at a
         // time, an "upgrade" (and a "weapon", if a patch ever puts one in a build) is an item in the build
-        var icon = it.image || it.image_webp || "";
+        var icon = imgSrc(it.image || it.image_webp || "");
         ITEM_BY_ID[it.id] = { name: it.name || "", icon: icon, type: it.type || "",
           tint: iconTint(icon, it.type || "") };
       }
@@ -368,6 +368,33 @@
      fails at once, it does not wait for a timeout — and it never blocks a render. */
   var LOCAL_BASE = "http://127.0.0.1:47615";
   var LOCAL = { ok: false, why: "not asked", root: "", until: 0 };
+
+  /* ---------------- art goes through the helper ----------------
+     Measured in the game's own CEF on 2026-12-14: every number, name and row this page draws arrives from the local
+     helper over 127.0.0.1 and renders; every hero portrait, item icon and ability glyph is an <img> pointing at the
+     provider's asset bucket on the open internet, and not one of them draws — the boxes are empty. The page's own
+     document loads from github.io, so the surface itself is fine; what fails is art fetched from a second origin.
+     One helper route fixes it: /img?u= answers with the same bytes over the same loopback, cached on disk, so a second
+     open of a match costs nothing at all. When the helper is not running the URL is left alone, because a browser
+     with an internet connection draws it perfectly well and this must not break that. */
+  function imgSrc(u){
+    var s = String(u || "");
+    if (!s || s.indexOf("http") !== 0) return s;
+    if (!LOCAL.ok) return s;
+    return LOCAL_BASE + "/img?u=" + encodeURIComponent(s);
+  }
+
+  /* AN IMAGE THAT STILL FAILS SAYS SO IN THE LOG. The panel cannot open a devtools console, so a broken <img> used to
+     be a silent empty box. The helper's page-to-game channel is document.title, so one error handler names the URL
+     that failed and the game's log keeps it. Nothing is retried and nothing is drawn differently. */
+  try {
+    document.addEventListener("error", function(e){
+      var t = e && e.target;
+      if (!t || String(t.tagName || "").toUpperCase() !== "IMG") return;
+      var src = String(t.currentSrc || t.src || "");
+      try { document.title = "2DPS-ERROR: image failed: " + src.slice(0, 180); } catch (x) { /* no document */ }
+    }, true);
+  } catch (e) { /* no document */ }
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
   /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
      map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
@@ -1242,7 +1269,7 @@
         HERO_NAME[h.id] = h.name;
         // the game's own minimap hero icon; the small portrait is the fallback
         var im = h.images || {};
-        HERO_ICON[h.id] = im.minimap_image_webp || im.minimap_image || im.icon_image_small_webp || im.icon_image_small || "";
+        HERO_ICON[h.id] = imgSrc(im.minimap_image_webp || im.minimap_image || im.icon_image_small_webp || im.icon_image_small || "");
       });
       DURATION = Number(info.duration_s) || 0;
       MATCH = { id: String(id), loaded: true, why: "" };
@@ -2041,6 +2068,31 @@
     }
   }
 
+  /* ONE COLOUR PER PLAYER. The trail has always been team-coloured, which is right for reading a fight and useless for
+     following one person through it: six amber lines crossing are one amber line. Twelve colours, assigned by roster
+     index and never by team, so a player keeps the same colour all match. Tuned to sit on the dark art: no two adjacent
+     hues within a team, and every one of them light enough to read over the map's own ink. The first two are the team
+     colours, so a reader who flicks the switch back sees no jump under the two players they were watching. */
+  var EACH_TRAIL = false;
+  var TRAIL_RGB = [
+    "232,146,12", "77,127,224", "105,231,153", "206,144,255", "242,193,78", "127,224,224",
+    "226,96,63", "174,170,148", "143,167,255", "224,127,176", "158,224,77", "192,192,192"
+  ];
+  var EACH_KEY = CACHE_PREFIX + "eachtrail";
+  function eachLoad(){
+    try { EACH_TRAIL = localStorage.getItem(EACH_KEY) === "1"; } catch (e) { /* no store */ }
+    var sw = document.getElementById("swEach");
+    if (sw) sw.classList.toggle("on", EACH_TRAIL);
+  }
+  function eachSave(){
+    try { localStorage.setItem(EACH_KEY, EACH_TRAIL ? "1" : "0"); } catch (e) { /* no store */ }
+  }
+  // The colour a player is drawn with, everywhere: the trail here, and whatever else asks by index.
+  function rgbOf(p){
+    if (!EACH_TRAIL || !p) return p && p.team === 1 ? "232,146,12" : "77,127,224";
+    return TRAIL_RGB[(Number(p.i) || 0) % TRAIL_RGB.length];
+  }
+
   function paintTrails(){
     gTrails.innerHTML = "";
     var defs = svgEl("defs", {});
@@ -2073,7 +2125,7 @@
         if (Math.abs(lastPt[0] - head[0]) > 0.5 || Math.abs(lastPt[1] - head[1]) > 0.5) run.push(head);
       }
       if (run.length > 1) runs.push(run);
-      var rgb = p.team === 1 ? "232,146,12" : "77,127,224";
+      var rgb = rgbOf(p);
       runs.forEach(function(pts, ri){
         if (pts.length < 2) return;
         var d = pts.map(function(q, i){ return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join(" ");
@@ -3918,6 +3970,13 @@
     applyCal();      // calHtml mirrors the overlays' nudge, so it depends on FLIP
     paintMarkers();
   }
+  document.getElementById("swEach").addEventListener("click", function(){
+    EACH_TRAIL = !EACH_TRAIL;
+    document.getElementById("swEach").classList.toggle("on", EACH_TRAIL);
+    eachSave();
+    paintTrails();
+  });
+
   document.getElementById("swFlip").addEventListener("click", function(){
     FLIP = !FLIP;
     applyFlip(); calSave();
@@ -3954,6 +4013,7 @@
 
   // the calibration is read before anything else paints, so the first frame is already the owner's numbers
   calLoad();
+  eachLoad();
   applyCal();
   applyFlip();
   renderCal();
@@ -5181,10 +5241,42 @@
   }
   function sbHead(){
     var note = document.getElementById("sbSort");
-    if (!note) return;
-    var c = SB_COLS.filter(function(x){ return x.k === SB.key; })[0];
-    note.textContent = SB.key === "hero" ? "in team order"
-      : "sorted by " + (c ? c.l : SB.key) + (SB.dir > 0 ? ", ascending" : ", descending");
+    if (note){
+      var c = SB_COLS.filter(function(x){ return x.k === SB.key; })[0];
+      note.textContent = SB.key === "hero" ? "in team order"
+        : "sorted by " + (c ? c.l : SB.key) + (SB.dir > 0 ? ", ascending" : ", descending");
+    }
+    sbMenu();
+  }
+  /* THE ORDER IS A CHOICE, SO IT IS A MENU AND NOT A HIDDEN CLICK. The header has sorted on click since the table was
+     written, but a reader cannot see that: the only trace is a caption. This mirrors the same state into a picker and a
+     direction button, both kept in step with the header (a click on a column updates them, and this updates the column
+     heads). One source of truth: SB.key and SB.dir. */
+  var SB_ORDER = SB_COLS.map(function(c){ return { k:c.k, l:c.l }; });
+  var SB_MENU_READY = false;
+  function sbMenu(){
+    var pick = document.getElementById("sbPick"), dir = document.getElementById("sbDir");
+    if (!pick || !dir) return;
+    if (!SB_MENU_READY){
+      SB_MENU_READY = true;
+      pick.innerHTML = SB_ORDER.map(function(o){
+        return '<option value="' + esc(o.k) + '">' + esc(o.l) + "</option>";
+      }).join("");
+      pick.addEventListener("change", function(){
+        var k = pick.value;
+        if (!k || k === SB.key) return;
+        SB.key = k;
+        SB.dir = (k === "hero" || k === "dn" || k === "deaths") ? 1 : -1;
+        renderTable();
+      });
+      dir.addEventListener("click", function(){
+        SB.dir = -SB.dir;
+        renderTable();
+      });
+    }
+    if (pick.value !== SB.key) pick.value = SB.key;
+    dir.textContent = SB.dir > 0 ? "\u25B4" : "\u25BE";
+    dir.title = (SB.dir > 0 ? "ascending" : "descending") + " \u2014 click to flip";
   }
   function markTableFocus(){
     var host = document.getElementById("sbWrap");
@@ -7550,7 +7642,7 @@
       var k = th.getAttribute("data-sk");
       if (SB.key === k) SB.dir = -SB.dir;
       else { SB.key = k; SB.dir = (k === "hero" || k === "dn" || k === "deaths") ? 1 : -1; }
-      renderTable();
+      renderTable();          // which calls sbHead, which comes back through sbMenu: the menu never lags the table
       return;
     }
     var seekBtn = t.closest(".sbt .seek");
