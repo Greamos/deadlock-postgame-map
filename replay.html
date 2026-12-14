@@ -628,7 +628,12 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .mnum{flex:0 0 auto;font-family:var(--f-display);font-size:12px;letter-spacing:.4px;color:var(--ink);white-space:nowrap}
 .pc .mnum small{display:block;font-family:var(--f-block);font-size:6.5px;letter-spacing:1.1px;text-transform:uppercase;
   color:var(--ink20);text-align:right}
-.pc .mk{font-family:var(--f-block);font-size:7px;letter-spacing:1px;text-transform:uppercase;color:var(--gold);
+.pc .dhead .mvp,.dcard .mvp{font-family:var(--f-block);font-size:7.5px;letter-spacing:1.2px;border:1px solid var(--ink11);
+  padding:1px 4px;color:var(--gold)}
+.dpicks .mvp{font-style:normal;color:var(--gold);font-size:9px;line-height:1;margin-left:1px}
+.sbt .mvph{font-family:var(--f-block);font-size:6.5px;letter-spacing:1px;color:var(--gold);border:1px solid var(--ink11);
+  padding:0 2px;margin-left:5px}
+.mk{font-family:var(--f-block);font-size:7px;letter-spacing:1px;text-transform:uppercase;color:var(--gold);
   border:1px solid var(--ink11);padding:0 3px;white-space:nowrap}
 
 /* ---------------- notes drawer/* ---------------- notes drawer ---------------- */
@@ -5927,6 +5932,25 @@ window.onerror = function(msg, src, line, col, err){
      net worth against the player in the same slot on the other team, with his kills above the line and his deaths
      below. Clicking him again clears the focus and the lead comes back. */
   function playerAt(i){ return (i === null || i === undefined) ? null : (players[Number(i)] || null); }
+  /* THE BEST OF EACH TEAM, from the record's own mvp_rank (1 is the best). Two players carry it, one per side, and the
+     panels say which they are rather than leaving it to be inferred from a column. */
+  function teamMvps(){
+    var out = { 1: null, 2: null };
+    players.forEach(function(q){
+      var r = Number(q.mvp) || 0;
+      if (!(r > 0)) return;
+      var cur = out[q.team];
+      if (cur === null || r < (Number(players[cur].mvp) || 99)) out[q.team] = q.i;
+    });
+    return out;
+  }
+  function mvpTag(p){
+    if (!p) return "";
+    var m = teamMvps()[p.team];
+    if (m === null || m !== p.i) return "";
+    return '<span class="mk mvp" title="mvp_rank ' + esc(String(p.mvp)) + ' \u00b7 the best player on ' +
+      esc(teamLabel(p.team)) + '">MVP ' + esc(String(p.mvp)) + "</span>";
+  }
   function focusSet(i){
     var n = Number(i);
     sel = (i === null || i === undefined || !isFinite(n) || !playerAt(n)) ? null : n;
@@ -6072,6 +6096,7 @@ window.onerror = function(msg, src, line, col, err){
           if (c.k === "hero"){
             return '<td class="l bar"><span class="wid">' + avatar(p) + '<span><span class="hname">' +
               esc(p.name) + "</span>" + (nameOf(p) ? '<span class="acct">' + esc(nameOf(p)) + "</span>" : "") +
+              (teamMvps()[p.team] === p.i ? '<span class="mvph" title="mvp_rank ' + esc(String(p.mvp)) + '">MVP</span>' : "") +
               "</span></span></td>";
           }
           return '<td data-k="' + c.k + '"' + (c.k === "net" ? ' class="gold"' : c.k === "kda" ? ' class="kda"' : "") +
@@ -6139,14 +6164,16 @@ window.onerror = function(msg, src, line, col, err){
       (nm ? " \u00b7 <i>" + esc(nm) + "</i>" : "") + "</span>" +
       '<span title="' + esc(cardTitle(p, t)) + '">slot ' + esc(String(p.slot)) + " \u00b7 " + esc(kdaText(kda)) +
       " \u00b7 " + (worth === null ? "\u2014" : thousands(worth)) + " souls</span></div>" +
-      '<div class="lvl">level<b>' + (lvl || "\u2014") + "</b></div>" + marksOf(p) + "</div>";
+      '<div class="lvl">level<b>' + (lvl || "\u2014") + "</b></div>" + mvpTag(p) + marksOf(p) + "</div>";
     // the picker: twelve portraits, so the page can be read for any player without going back to the map
     var pick = document.getElementById("pvPick");
     if (pick){
       pick.innerHTML = players.slice().sort(function(a, b){ return (a.team - b.team) || (a.slot - b.slot); })
         .map(function(q){
           return '<button data-i="' + q.i + '" class="' + (q.i === p.i ? "on" : "") + '" title="' +
-            esc(q.name + (nameOf(q) ? " \u00b7 " + nameOf(q) : "")) + '">' + avatar(q) + "<b>" + esc(q.name) + "</b></button>";
+            esc(q.name + (nameOf(q) ? " \u00b7 " + nameOf(q) : "")) + '">' + avatar(q) + "<b>" + esc(q.name) + "</b>" +
+          (teamMvps()[q.team] === q.i ? '<i class="mvp" title="best of ' + esc(teamLabel(q.team)) + '">\u2605</i>' : "") +
+          "</button>";
         }).join("");
     }
     var s = sampleAt(p, t), farm = farmAt(p, t), ds = damageSplit(p, t);
