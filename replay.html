@@ -709,6 +709,9 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .sbt tbody tr{cursor:pointer}
 .sbt tbody tr:hover td{background:rgba(255,239,215,.045)}
 .sbt tbody tr.foc td{background:rgba(255,239,215,.08);color:var(--ink)}
+/* the row that is you: a hairline under the name, not a colour, so it reads as a label rather than a selection */
+.sbt tbody tr.you .hname{border-bottom:1px solid var(--ink44)}
+.sbt tbody tr.you td.gold{color:var(--ink)}
 .sbt tbody tr.t1 td.bar{box-shadow:inset 2px 0 0 var(--amber)}
 .sbt tbody tr.t2 td.bar{box-shadow:inset 2px 0 0 var(--sapphire)}
 .sbt .wid{display:inline-flex;align-items:center;gap:7px}
@@ -935,6 +938,12 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
             <button class="mini" id="keySave">save</button>
             <button class="mini" id="keyClear">clear</button></div>
           <div class="mstat" id="keyNote"></div>
+          <div class="grp" title="An account id, not a name: the record carries account ids per player and nothing marks which one is you, so this is the only way the page can open on your own match. It is not a secret - it is in every public match record - and clearing it stops the page claiming anyone is you.">You</div>
+          <div class="mrow"><span class="lb">Your account id</span>
+            <input class="keyin" id="youInput" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="none">
+            <button class="mini" id="youSave">save</button>
+            <button class="mini" id="youClear">clear</button></div>
+          <div class="mstat" id="youNote"></div>
           <div class="grp" title="The art and the grid disagree, so these rows nudge what the page DRAWS and never the art it draws on. The structures already ship with their own offset (+54 right, +50 down) applied before these rows are read, so 0 / 0 here means as shipped, not no correction. Arrow keys move the selected row; shift steps 5.">Calibrate</div>
           <div class="mrow calrow" data-cal="s" title="Nudge the structures only. Arrow keys move the selected row; shift steps 5.">
             <span class="lb">Structures</span>
@@ -1388,6 +1397,19 @@ window.onerror = function(msg, src, line, col, err){
   // the two players a VS panel compares. Indices into players[], like sel, so a match switch resets all three
   // together and nothing keeps pointing into the last match's roster.
   var VS = { a: null, b: null };
+  /* WHO "YOU" IS. Named by account id, which is what the record carries per match (slot 5, 7, 9 or 11 on this
+     account depending on the game). It arrives in the hash once - from the pak, or from a link, or from the Settings
+     row - and is then kept in this browser so every panel can open on you without being told again. -1 means
+     nobody was named, and then nothing claims to be "you". */
+  /* The seed is this machine's account id, and it is here because an account id is not a secret - it is carried in
+     every public match record, which is the only place the page can learn it from. A value stored in this browser wins
+     over the seed, and Settings can clear both: with nothing set, no player is marked as "you" and nothing pretends. */
+  var YOU_SEED = "417558716";
+  var YOU_ID = (function(){
+    try { var v = localStorage.getItem("ps2d:you"); if (v) return String(v); } catch (e) { /* no store */ }
+    return YOU_SEED;
+  })();
+  var YOU = null;
   var hoverCol = -1, last = 0;
 
   /* presentation numbers the menu exposes */
@@ -2496,13 +2518,18 @@ window.onerror = function(msg, src, line, col, err){
          and not by taste: the local player's own core goes to the bottom edge. Nothing in the payload says which
          player is local, so the pak names him (#you=<slot>); with no such name the manual switch rules. */
       if (HASH.you !== undefined || HASH.p !== undefined){
-        var mineRaw = HASH.you !== undefined ? HASH.you : HASH.p, me = null;
+        YOU_ID = String(HASH.you !== undefined ? HASH.you : HASH.p);
+        try { localStorage.setItem("ps2d:you", YOU_ID); } catch (e) { /* no store: the hash still works */ }
+      }
+      if (YOU_ID){
+        var mineRaw = YOU_ID, me = null;
         (info.players || []).forEach(function(q){
           if (String(q.account_id) === String(mineRaw)) me = q;           // an account id, which is what we know
         });
         if (!me) (info.players || []).forEach(function(q){
           if (String(q.player_slot) === String(mineRaw)) me = q;          // a bare slot, for a quick look
         });
+        YOU = me ? players.length : null;   // provisional: the roster is built below
         if (me){
           var myTeam = Number(me.team) === 0 ? 1 : 2;
           if ((myTeam === 2) !== FLIP){ FLIP = myTeam === 2; applyFlip(); }
@@ -2541,6 +2568,15 @@ window.onerror = function(msg, src, line, col, err){
         });
       });
       deaths.sort(function(a, b){ return a.t - b.t; });
+      YOU = null;
+      if (YOU_ID){
+        players.forEach(function(q){ if (String(q.account) === String(YOU_ID)) YOU = q.i; });
+      }
+      if (YOU !== null){
+        // the local player is who every panel opens on, and nothing has to be clicked first
+        var whom = document.getElementById("dockWho");
+        if (whom && !whom.textContent) whom.textContent = players[YOU].name;
+      }
 
       // Kills: a death's killer names the player who got it, so this is the record's own pairing.
       var byPlayerSlot = {};
@@ -4876,6 +4912,48 @@ window.onerror = function(msg, src, line, col, err){
   }
   document.getElementById("btnRefresh").addEventListener("click", refreshAssets);
 
+  /* ---------------- who you are, as a setting ----------------
+     The same shape as the key row: one field, save, clear. Saving re-reads the roster rather than reloading the page,
+     so the turn and the panels change while the record if already on screen. */
+  var youInput = document.getElementById("youInput"), youNote = document.getElementById("youNote");
+  function youEcho(){
+    if (youInput && youInput.value !== (YOU_ID || "")) youInput.value = YOU_ID || "";
+    if (!youNote) return;
+    if (!YOU_ID){ youNote.textContent = "no player is marked as you"; return; }
+    youNote.textContent = (YOU !== null && players[YOU])
+      ? "this match: " + players[YOU].name + " \u00b7 slot " + players[YOU].slot + " \u00b7 " +
+        (players[YOU].team === 1 ? "The Hidden King" : "The Archmother")
+      : "no player in this record carries that id";
+  }
+  function applyYou(){
+    YOU = null;
+    if (YOU_ID && players.length){
+      for (var i = 0; i < players.length; i++){
+        if (String(players[i].account) === String(YOU_ID)) { YOU = players[i].i; break; }
+      }
+    }
+    if (YOU !== null){
+      var mine = players[YOU];
+      if ((mine.team === 2) !== FLIP){ FLIP = mine.team === 2; applyFlip(); }
+    }
+    youEcho();
+    if (MATCH.loaded){ renderActiveView(); if (DURATION){ buildTimeline(); paintAll(); } }
+  }
+  if (youInput){
+    document.getElementById("youSave").addEventListener("click", function(){
+      YOU_ID = String(youInput.value || "").replace(/[^0-9]/g, "");
+      try { if (YOU_ID) localStorage.setItem("ps2d:you", YOU_ID); else localStorage.removeItem("ps2d:you"); } catch (e) { /* no store */ }
+      applyYou();
+    });
+    document.getElementById("youClear").addEventListener("click", function(){
+      YOU_ID = "";
+      try { localStorage.removeItem("ps2d:you"); } catch (e) { /* no store */ }
+      if (youInput) youInput.value = "";
+      applyYou();
+    });
+  }
+  youEcho();
+
   /* ---------------- hover, in the page's own ink ----------------
      One delegated handler for the whole document. It looks for the nearest element carrying a title (or, for SVG, a
      <title> child), shows that sentence in #tip beside the pointer, and blanks the attribute while it is up so a
@@ -5853,10 +5931,10 @@ window.onerror = function(msg, src, line, col, err){
        carries and what the ingest ledger records - 417558716 on this machine, at slot 5, 7, 9 or 11 depending on the
        match. A bare slot is still accepted. With neither, the richest player of team 1 stands in, and the head says
        nothing about being "you" because it is not. */
-    var mineRaw = HASH.you !== undefined ? HASH.you : HASH.p;
-    if (mineRaw !== undefined){
-      var byId = players.filter(function(q){ return String(q.account || "") === String(mineRaw); })[0] ||
-                 players.filter(function(q){ return String(q.slot) === String(mineRaw); })[0];
+    if (YOU !== null && playerAt(YOU)) return playerAt(YOU);
+    if (YOU_ID){
+      var byId = players.filter(function(q){ return String(q.account || "") === String(YOU_ID); })[0] ||
+                 players.filter(function(q){ return String(q.slot) === String(YOU_ID); })[0];
       if (byId) return byId;
     }
     var t1 = players.filter(function(q){ return q.team === 1; });
@@ -5957,7 +6035,8 @@ window.onerror = function(msg, src, line, col, err){
       });
     }
     var rows = list.map(function(p){
-      return '<tr data-i="' + p.i + '" class="t' + p.team + (sel === p.i ? " foc" : "") + '">' +
+      return '<tr data-i="' + p.i + '" class="t' + p.team + (sel === p.i ? " foc" : "") +
+        (YOU !== null && p.i === YOU ? " you" : "") + '">' +
         SB_COLS.map(function(c){
           if (c.k === "hero"){
             return '<td class="l bar"><span class="wid">' + avatar(p) + '<span><span class="hname">' +
@@ -6189,11 +6268,28 @@ window.onerror = function(msg, src, line, col, err){
     if (k === "mit") return Number(s.damage_mitigated) || 0;
     return 0;
   }
+  /* THE SECOND SLOT IS A FAIR FIGHT, NOT A FIXTURE. With you in the first slot the obvious opponent is the player in
+     the same slot on the other team, but the interesting one is whoever is closest to you on souls right now - so the
+     enemy within the nearest few by net worth is picked, and the pick is seeded on the match and on you so it does not
+     jump to a different name every time the panel repaints. */
+  function closeEnemy(a){
+    if (!a) return null;
+    var mine = worthAt(a, clockT) || 0;
+    var rivals = players.filter(function(q){ return q.team !== a.team; })
+      .map(function(q){ return { p: q, gap: Math.abs((worthAt(q, clockT) || 0) - mine) }; })
+      .sort(function(x, y){ return x.gap - y.gap; });
+    if (!rivals.length) return null;
+    var pool = rivals.slice(0, Math.min(3, rivals.length));
+    var seed = String(MATCH.id || "") + ":" + a.i;
+    var h = 0;
+    for (var i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 9973;
+    return pool[h % pool.length].p;
+  }
   function vsPair(){
     if (!players.length) return { a: null, b: null };
     var a = playerAt(VS.a), b = playerAt(VS.b);
-    if (!a) a = playerAt(sel) || defaultPlayer();
-    if (!b || (a && b.i === a.i)) b = oppositeOf(a);
+    if (!a) a = (YOU !== null && playerAt(YOU)) || playerAt(sel) || defaultPlayer();
+    if (!b || (a && b.i === a.i)) b = closeEnemy(a) || oppositeOf(a);
     if (!b) b = players.filter(function(q){ return a && q.team !== a.team; })[0] || null;
     if (a){ VS.a = a.i; }
     VS.b = b ? b.i : null;
