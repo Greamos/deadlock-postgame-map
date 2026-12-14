@@ -40,9 +40,13 @@ Or just the pak on its own: [`dmm/files/2dpoststats.vpk`](dmm/files/2dpoststats.
 3. Open a match from the Career tab, or finish one, and press the map button on the post-game screen.
 
 **The pak number is the whole trick.** Only one pak can own the post-game page and the **lowest number wins**, so a
-spectator HUD or a hand-made `pak01` will take that page from us. Running QOLLOCK? Its page and ours are the same
-Valve file — ours at a lower number means this page and no QOLLOCK board; a higher number means QOLLOCK's board and no
-map button.
+spectator HUD or a hand-made `pak01` will take that page from us — silently, with no error, and this mod will look
+broken while doing nothing wrong. Running QOLLOCK? Its page and ours are the same Valve file: ours at a lower number
+means this page and no QOLLOCK board; a higher number means QOLLOCK's board and no map button.
+
+If the button never appears, another mod won the slot. Rename this one to a lower free number (`pak01` → `pak02` →
+…), and check with `python3 tools/pak_slot.py --status` in the project if you have a shell — it prints every pak that
+ships that page, lowest first, and `--set N` moves this mod with backups.
 
 ### Deadlock Mod Manager
 
