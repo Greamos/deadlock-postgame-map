@@ -1477,6 +1477,14 @@
           // a ranked match carries the badge and the points it moved; an unranked one carries nothing
           rank: p.player_rank_data || null };
         if (path) { var s = samplesOf(path); entry.path = s.path; entry.hp = s.hp; entry.jump = s.jump; }
+        /* THE SCOREBOARD NAMES ITS OWN PLAYERS. A document captured from the game carries `personaname`, so a match
+           read locally gets its names without asking /players/steam — which is the last per-match thing the provider
+           was needed for. Only `name` is seeded and `at` is deliberately left alone: `at` is the avatar's TTL, and
+           stamping it here would stop `ensureAvatars` fetching the picture for a week. */
+        if (p.personaname && p.account_id){
+          var steamKey = String(p.account_id), rec = AV[steamKey] || {};
+          if (!rec.name){ rec.name = String(p.personaname); AV[steamKey] = rec; }
+        }
         players.push(entry);
         (p.death_details || []).forEach(function(dd){
           var pos = dd.death_pos;
