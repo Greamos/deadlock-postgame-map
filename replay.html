@@ -701,6 +701,18 @@ window.onerror = function(msg, src, line, col, err){
   } catch (e) { /* the document itself may be the casualty */ }
   return false;
 };
+
+/* PROBE (sharpness): remove once the numbers are recorded.
+   Two lines, not one: a title only reaches the host when it CHANGES, so the parse-time report fires one event and the
+   load-time report, with the laid-out document's metrics, fires the second. `dpr` is the whole question — CEF raster
+   pixels per CSS pixel — and `screen` is here so the panel's viewport can be compared with the display it sits on. */
+document.title = "2DPS-ERROR: cef boot " + innerWidth + "x" + innerHeight +
+                 " dpr=" + devicePixelRatio + " screen=" + screen.width + "x" + screen.height;
+window.addEventListener("load", function () {
+  document.title = "2DPS-ERROR: cef load " + innerWidth + "x" + innerHeight +
+                   " dpr=" + devicePixelRatio +
+                   " client=" + document.documentElement.clientWidth + "x" + document.documentElement.clientHeight;
+});
 </script>
 <script src="js/core.js?v=175"></script>
 <script src="js/page.js?v=175"></script>
