@@ -10,10 +10,10 @@
   },
   "networkOrigins": {
     "api": [
-      "https://greamos.github.io/deadlock-postgame-map/dmm"
+      "https://greamos.github.io"
     ],
     "downloads": [
-      "https://greamos.github.io/deadlock-postgame-map/dmm"
+      "https://greamos.github.io"
     ],
     "media": []
   }

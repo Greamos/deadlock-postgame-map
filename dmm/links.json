@@ -1,0 +1,6 @@
+{
+  "_": "The two links a player clicks. Add opens the add-source dialog with the descriptor filled in; install adds the source's listing straight away. Both need a Deadlock Mod Manager that speaks the native source protocol (the docs' `sources/*` links) — 2.3.0, the current release, does not.",
+  "descriptor": "https://greamos.github.io/deadlock-postgame-map/dmm/dmm-source.json",
+  "add": "deadlock-mod-manager://sources/add?url=https://greamos.github.io/deadlock-postgame-map/dmm/dmm-source.json",
+  "install": "deadlock-mod-manager://sources/install?url=https://greamos.github.io/deadlock-postgame-map/dmm/dmm-source.json&source=2d-poststats&listing=2d-poststats&artifact=2d-poststats-vpk"
+}
