@@ -26,7 +26,7 @@ patched.
 
 ![The board: twelve players, exact numbers, one menu for the rows](img/board.png)
 
-![VS: two players or two teams on identical bars](img/versus.png)
+![The table: every number, ordered how you like, at any moment of the match](img/table.png)
 
 ## Install
 
