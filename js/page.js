@@ -202,7 +202,7 @@
      DEAD SAMPLES ARE NOT PLACES. `match_paths` parks a dead player at its own quantisation box corner, so a
      carrier-forward replaces them (the marker hides itself while health is 0) and deaths come from
      `death_details[].death_pos`, which is full precision. */
-  var players = [], deaths = [], EVENTS = [], OBJECTIVES = [], HERO_NAME = {}, HERO_ICON = {};
+  var players = [], deaths = [], EVENTS = [], OBJECTIVES = [], HERO_NAME = {}, HERO_ICON = {}, HERO_CARD = {};
   // /v1/assets/items, keyed by the class_name the damage matrix uses: the damage sources that resolve to a real
   // item or ability (125 of the 165 names in a real match do) get their own icon; the generic ones do not.
   var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, DMG = null, MID_BOSS = [];
@@ -2267,6 +2267,10 @@
         // the game's own minimap hero icon; the small portrait is the fallback
         var im = h.images || {};
         HERO_ICON[h.id] = imgSrc(im.minimap_image_webp || im.minimap_image || im.icon_image_small_webp || im.icon_image_small || "");
+        /* THE PAINTED CARD, which is what the versus veil draws. The asset publishes it beside the two icons this page
+           has always read; a pruned bundled copy carries only the icons, and then the veil falls back to them. */
+        HERO_CARD[h.name] = imgSrc(im.icon_hero_card_webp || im.icon_hero_card ||
+                                   im.top_bar_vertical_image_webp || im.top_bar_vertical_image || "");
       });
       DURATION = Number(info.duration_s) || 0;
       MATCH = { id: String(id), loaded: true, why: "", from: MATCH_SOURCE };
@@ -10941,6 +10945,77 @@
       });
     });
   }
+
+  /* ---------------- the versus veil ----------------
+     Six a side from the official hero cards, arriving from the middle outward; then the sheet parts down the seam and
+     the map is behind it, already warm. Two jobs in one: the reveal the owner asked for, and cover for the frames the
+     engine spends building a 2560x1440 CEF surface — measured in game, the page holds 53-60 fps through the open while
+     the game drops to about 12 for the first stretch (FINDINGS.md §13a). No script removes that; this makes it the
+     seconds before the map, and holds the clock so nothing plays while it is covered.
+     A click or any key skips it, and it happens once per match per document: re-reading the same match does not replay
+     it. A page with no players — the picker, a failed load — never sees it at all. */
+  var VEIL_HOLD_MS = 3400, VEIL_OPEN_MS = 820, veilTimer = 0, veilSeen = {}, veilRestore = null;
+
+  function syncPlayButton(){
+    var b = document.getElementById("btnPlay");
+    if (!b) return;
+    b.classList.toggle("on", playing);
+    b.textContent = playing ? "Pause" : "Play";
+  }
+  function veilCards(list, k0){
+    return list.map(function(p, k){
+      var art = HERO_CARD[p.hero] || p.icon || "";
+      return '<figure class="vs-card" style="--k:' + (k0 + k) + '">' +
+        (art ? '<img src="' + esc(art) + '" alt="">' : '<span class="blank"></span>') +
+        '<figcaption><b>' + esc(p.name || "unknown") + '</b><i>' + esc(p.hero || "") + '</i></figcaption>' +
+        '</figure>';
+    }).join("");
+  }
+  function veilShow(){
+    var host = document.getElementById("vsveil");
+    if (!host || !players.length || veilSeen[MATCH.id]) return;
+    veilSeen[MATCH.id] = true;
+    var one = [], two = [];
+    players.forEach(function(p){ (p.team === 2 ? two : one).push(p); });
+    var line = (MATCH.id ? "match " + MATCH.id : "") + (DURATION ? " \u00b7 " + fmt(DURATION) : "");
+    host.innerHTML =
+      '<div class="sheet">' +
+        '<div class="half l"><div class="side">' + veilCards(one, 0) + '</div></div>' +
+        '<div class="half r"><div class="side">' + veilCards(two, one.length) + '</div></div>' +
+        '<div class="seam"><span class="vs">VS</span>' +
+          '<span class="mid">' + esc(line) + '</span>' +
+          '<span class="teams"><i class="a"></i><span class="t1">' + esc(teamLabel(1)) + '</span>' +
+          '<em>vs</em><span class="t2">' + esc(teamLabel(2)) + '</span><i class="b"></i></span>' +
+        '</div>' +
+        '<div class="grain"></div>' +
+      '</div>';
+    host.classList.remove("open");
+    host.hidden = false;
+    if (veilTimer){ clearTimeout(veilTimer); veilTimer = 0; }
+    // the clock waits: the map is warm behind the sheet and nobody has looked at it yet
+    var wasPlaying = playing;
+    playing = false;
+    syncPlayButton();
+    veilRestore = function(){ if (wasPlaying){ playing = true; syncPlayButton(); } };
+    requestAnimationFrame(function(){ host.classList.add("in"); });
+    veilTimer = setTimeout(veilOpen, VEIL_HOLD_MS);
+  }
+  function veilOpen(){
+    var host = document.getElementById("vsveil");
+    if (!host || host.hidden) return;
+    if (veilTimer){ clearTimeout(veilTimer); veilTimer = 0; }
+    host.classList.add("open");
+    veilTimer = setTimeout(function(){
+      host.classList.remove("in", "open");
+      host.innerHTML = "";
+      host.hidden = true;
+      var restore = veilRestore;
+      veilRestore = null;
+      if (restore) restore();
+    }, VEIL_OPEN_MS);
+  }
+  document.addEventListener("keydown", function(){ veilOpen(); }, true);
+  document.addEventListener("click", function(){ veilOpen(); }, true);
 
   /* The load itself, once we know the match is worth asking for. `mine` is the generation: if a newer load has started
      in the meantime, this one finishes its request and paints nothing. */
