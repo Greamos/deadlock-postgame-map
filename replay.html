@@ -822,6 +822,25 @@ window.addEventListener("load", function () {
   } catch (e) {
     borrow("2DPS-ERROR: storage probe idb=threw");
   }
+  /* And the shelf the page now caches matches on: how many documents it is actually holding. That number is the
+     difference between "the cache works" and "the cache is empty but silent", and there are no devtools in a game
+     panel to go and look. */
+  try {
+    var shelf = indexedDB.open("ps2d-docs", 1);
+    shelf.onupgradeneeded = function () {
+      try { shelf.result.createObjectStore("kv"); } catch (e) { /* already there */ }
+    };
+    shelf.onsuccess = function () {
+      try {
+        var box = shelf.result;
+        var held = box.transaction("kv", "readonly").objectStore("kv").get("ps2d:index");
+        held.onsuccess = function () {
+          borrow("2DPS-ERROR: storage probe docs=" + (Array.isArray(held.result) ? held.result.length : 0));
+          try { box.close(); } catch (e) { /* already closed */ }
+        };
+      } catch (e) { borrow("2DPS-ERROR: storage probe docs=unreadable"); }
+    };
+  } catch (e) { /* no second shelf in this panel */ }
 })();
 </script>
 <script src="js/core.js?v=180"></script>

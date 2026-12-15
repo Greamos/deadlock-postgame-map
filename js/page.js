@@ -304,6 +304,114 @@
   function cachePut(key, data){
     try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), d: data })); } catch (e) { /* quota: no cache */ }
   }
+
+  /* ---------------- the second shelf ----------------
+     ONE MATCH'S DOCUMENT DOES NOT FIT IN THE FIRST ONE. `localStorage` is about 5 MB and a match's record is 1.4 MB
+     as JSON, so `cachePut` above holds two or three matches and then every write throws into the catch it was
+     written with: the cache goes quiet, no error reaches anyone, and the next open fetches the same document again.
+     The panel's CEF also has IndexedDB — measured in game, `storage probe … idb=yes` — and its budget is the disk
+     rather than a fixed 5 MB, so a document too big for the first shelf is kept here under the same key.
+
+     The contract above is unchanged and it is the whole design: a miss, an error, or a panel with no IndexedDB falls
+     through to the network, and the cache can cost a request but never a picture. The 250 ms ceiling is the safety
+     argument — a slow or wedged database answers "no" instead of holding a paint. A document lives on exactly one
+     shelf, chosen by its size, so there is never a second copy to argue about which one answered. */
+  var IDB_NAME = "ps2d-docs", IDB_STORE = "kv";
+  var IDB_INDEX = "ps2d:index";         // which documents this shelf holds, newest first
+  var IDB_KEEP = 24;                    // matches kept here; the oldest is dropped past this
+  var IDB_MIN_CHARS = 200000;           // smaller than this and the first shelf is enough
+  var IDB_WAIT_MS = 250;
+  var idbHandle = null;                 // Promise<IDBDatabase|false>, resolved once per document
+
+  function idbOpen(){
+    if (idbHandle) return idbHandle;
+    idbHandle = new Promise(function(resolve){
+      var done = false;
+      function no(){ if (!done){ done = true; resolve(false); } }
+      try {
+        if (!window.indexedDB){ no(); return; }
+        var req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = function(){ try { req.result.createObjectStore(IDB_STORE); } catch (e) { /* already there */ } };
+        req.onsuccess = function(){ if (!done){ done = true; resolve(req.result); } };
+        req.onerror = no;
+        req.onblocked = no;
+        setTimeout(no, IDB_WAIT_MS);
+      } catch (e) { no(); }
+    });
+    return idbHandle;
+  }
+
+  // One document, or null: never rejects, never waits longer than IDB_WAIT_MS.
+  function idbRead(key, ttlMs){
+    var patience = new Promise(function(resolve){ setTimeout(function(){ resolve(null); }, IDB_WAIT_MS); });
+    var real = idbOpen().then(function(db){
+      if (!db) return null;
+      return new Promise(function(resolve){
+        try {
+          var got = db.transaction(IDB_STORE, "readonly").objectStore(IDB_STORE).get(key);
+          got.onsuccess = function(){
+            var hit = got.result;
+            if (!hit || typeof hit.t !== "number" || typeof hit.x !== "string"){ resolve(null); return; }
+            if (Date.now() - hit.t > ttlMs){ resolve(null); return; }
+            try { var doc = JSON.parse(hit.x); resolve(doc && doc.d ? doc.d : null); }
+            catch (e) { resolve(null); }       // a half-written record is a miss, not a fault
+          };
+          got.onerror = function(){ resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    });
+    return Promise.race([real, patience]);
+  }
+
+  // Store one document and keep the index honest. Fire and forget: a write is never worth a frame.
+  function idbWrite(key, text){
+    idbOpen().then(function(db){
+      if (!db) return;
+      try {
+        var store = db.transaction(IDB_STORE, "readwrite").objectStore(IDB_STORE);
+        store.put({ t: Date.now(), x: text }, key);
+        var held = store.get(IDB_INDEX);
+        held.onsuccess = function(){
+          var list = Array.isArray(held.result) ? held.result : [], next = [];
+          for (var i = 0; i < list.length; i++) if (list[i] && list[i].k !== key) next.push(list[i]);
+          next.unshift({ k: key, t: Date.now(), b: text.length });
+          // Oldest first: the index is newest-first, so everything past IDB_KEEP goes.
+          for (var j = IDB_KEEP; j < next.length; j++){ try { store["delete"](next[j].k); } catch (e) { /* gone */ } }
+          store.put(next.slice(0, IDB_KEEP), IDB_INDEX);
+        };
+      } catch (e) { /* no shelf: the network is the cache */ }
+    });
+  }
+
+  // Take one document off the second shelf, for the case where it has shrunk back under the first one's weight.
+  function idbDrop(key){
+    idbOpen().then(function(db){
+      if (!db) return;
+      try {
+        var store = db.transaction(IDB_STORE, "readwrite").objectStore(IDB_STORE);
+        store["delete"](key);
+        var held = store.get(IDB_INDEX);
+        held.onsuccess = function(){
+          var list = Array.isArray(held.result) ? held.result : [], next = [];
+          for (var i = 0; i < list.length; i++) if (list[i] && list[i].k !== key) next.push(list[i]);
+          store.put(next, IDB_INDEX);
+        };
+      } catch (e) { /* no shelf */ }
+    });
+  }
+
+  /* Where a document is written, decided once by its size: the shelf that fits it, and no copy on the other. */
+  function cacheRemember(key, data){
+    var text;
+    try { text = JSON.stringify({ t: Date.now(), d: data }); } catch (e) { return; }
+    if (text.length < IDB_MIN_CHARS){
+      try { localStorage.setItem(key, text); } catch (e) { /* quota: no cache */ }
+      idbDrop(key);
+      return;
+    }
+    try { localStorage.removeItem(key); } catch (e) { /* no store */ }
+    idbWrite(key, text);
+  }
   /* ---------------- who these people are ----------------
      The match record carries no player name, only an `account_id`: a hero name is all the record has to call somebody.
      The local companion resolves ids in ONE batched call (/players?ids=…), caches them for a week and answers an
@@ -1478,11 +1586,21 @@
 
   function getJSON(url, ttlMs){
     var key = CACHE_PREFIX + url;
-    if (ttlMs) {
-      var cached = cacheGet(key, ttlMs);
-      // A hit is served from this browser's own store; saying "api" for it would be a lie.
-      if (cached) { SOURCE.browser++; return Promise.resolve(cached); }
-    }
+    if (!ttlMs) return beyondShelves(key, url, ttlMs);
+    var cached = cacheGet(key, ttlMs);
+    // A hit is served from this browser's own store; saying "api" for it would be a lie.
+    if (cached) { SOURCE.browser++; return Promise.resolve(cached); }
+    /* THE SECOND SHELF IS ASKED BEFORE ANYONE IS, and a hit there means no request at all — not to the companion,
+       not to the provider, not to the copy beside the page. This is the one place a match stops costing anything the
+       second time it is opened. */
+    return idbRead(key, ttlMs).then(function(kept){
+      if (kept) { SOURCE.browser++; return kept; }
+      return beyondShelves(key, url, ttlMs);
+    });
+  }
+  /* Everything a cache miss does, in the order it has always done it: the copy beside the page, the companion, then
+     the provider. Kept as its own function so the two shelves above are the only new thing in this path. */
+  function beyondShelves(key, url, ttlMs){
     /* THE COPY BESIDE THE PAGE COMES FIRST for the three asset tables: same origin, no preflight, 377 KB pruned
        instead of the companion's 7.8 MB verbatim (tools/vendor-assets.mjs exists for exactly this). The companion is
        then the fallback and the refresher, which is the order getJSON had backwards. A match document is never
@@ -1507,7 +1625,7 @@
         return r.ok ? r.json() : null;
       }).catch(function(){ return null; });
     }).then(function(fromLocal){
-      if (fromLocal) { SOURCE.local++; if (ttlMs) cachePut(key, fromLocal); return fromLocal; }
+      if (fromLocal) { SOURCE.local++; if (ttlMs) cacheRemember(key, fromLocal); return fromLocal; }
       // THIRD: the copy that ships with the page. Deliberately not cached — it is same-origin and free, so keeping a
       // second copy in localStorage would only blur which one answered.
       var shipped = bundledPath(url);
@@ -1538,7 +1656,7 @@
             throw e2;
           });
         }
-        return r.json().then(function(data){ SOURCE.api++; if (ttlMs) cachePut(key, data); return data; });
+        return r.json().then(function(data){ SOURCE.api++; if (ttlMs) cacheRemember(key, data); return data; });
       });
       }
     });
