@@ -90,7 +90,7 @@
             <span class="lb">Trail width</span><span class="step" data-num="TRAIL_W"><button data-d="-1">&minus;</button><b>2.4 px</b><button data-d="1">+</button></span></div>
           <div class="mrow" data-set="map" title="How long a death ping lives, in game seconds: 5 to 60.">
             <span class="lb">Death ping linger</span><span class="step" data-num="DEATH_LINGER"><button data-d="-5">&minus;</button><b>30 s</b><button data-d="5">+</button></span></div>
-          <div class="grp" data-set="map" title="These six layers come out of the match's own demo file, so they need the local companion: api.deadlock-api.com has no route for them. Not all of them are aggregates: the first four are per-bucket centroids, and minion positions and zipline ownership are per-entity samples.">Demo</div>
+          <div class="grp" data-set="map" title="These seven layers come out of the match's own demo file, so they need a source that has that file: the local companion, a folder of artifacts picked below, or a provider job. api.deadlock-api.com has no route for any of them. Not all of them are aggregates: the first four are per-bucket centroids, and individual minions, zipline ownership and fog of war are per-entity samples.">Demo</div>
           <div class="mrow" data-set="map" data-demo-row title="Where a team's troopers were on average in each 30 s bucket: a centroid per bucket, faded by age. It is not a body count and not a path.">
             <span class="lb">Troopers</span><button class="sw" data-demo="creeps"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="Lane-boss pushes, 30 s buckets: where each boss was, when it was there.">
@@ -99,12 +99,21 @@
             <span class="lb">Neutral camps</span><button class="sw" data-demo="neutral"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="Objective health over time, 60 s buckets, from the boss tables in the demo.">
             <span class="lb">Objective health</span><button class="sw" data-demo="hp"><span class="knob"></span></button></div>
-          <div class="mrow" data-set="map" data-demo-row title="Individual bodies, one row per body per second: the dots interpolate between 1 Hz samples and a body disappears when its entity index stops appearing. Where an index jumps 800+ units in one second the track is CUT rather than drawn as a teleport, because that is a recycled index and a different body. Colour is the side and nothing else: no lane, no camp and no neighbourhood is inferred from a position.">
-            <span class="lb">Minions</span><button class="sw" data-demo="minions"><span class="knob"></span></button></div>
+          <div class="mrow" data-set="map" data-demo-row title="Individual bodies, one row per body per second — 68,085 rows over a 33-minute match — and not the one centroid per side that Troopers draws. A dot is placed at its own 1 Hz sample, which is why the layer redraws once per game second; a seek that lands between two samples interpolates, and a body disappears when its entity index stops appearing. Where an index jumps 800+ units in one second the track is CUT rather than drawn as a teleport, because that is a recycled index and a different body. Colour is the side and nothing else: no lane, no camp and no neighbourhood is inferred from a position.">
+            <span class="lb">Individual minions</span><button class="sw" data-demo="minions"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="Who owns each zipline node, from the demo's change rows: a node appears when it is first seen and changes colour when its owner flips. Ownership holds until a row says otherwise, so a node never expires. Neighbouring nodes of one lane that share an owner are joined into a line in that owner's colour, and a stretch where the owners differ is left as a gap rather than painted as one side's or as nobody's. Drawn OVER the static cable paths, which stay exactly as the map asset publishes them.">
             <span class="lb">Zip ownership</span><button class="sw" data-demo="ziplines"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="The game's own minimap feed, one row per team per enemy hero every 2 s: `CCitadelTeam.m_vecFOWEntities`, the same list the game draws its minimap from, with the icon's position decoded from the game's 0-255 quantisation. A ring is a hero this team could SEE at the clock; a dim ring is a last-seen position the recording still carried. It is a recording client's view of both channels, so it is what the game said, not what a third party would compute.">
             <span class="lb">Fog of war</span><button class="sw" data-demo="fow"><span class="knob"></span></button></div>
+          <div class="mrow" data-set="map" id="demoFileRow" title="The companion is also a standalone exe that parses one replay and writes ten loose files for a match: demo.json and 0..8.parquet, about 2 MB together. Ten files need no server: pick them, pick the folder they are in, or drag that folder onto this page, and the map, the board and every demo layer are read out of them in this tab's memory — no helper for that match, and no provider request for its record. A file source has no fallback, so a missing artifact is named rather than drawn as a layer that never appears. Nothing is stored: a reload forgets the files and the companion answers again.">
+            <span class="lb">Load from files</span>
+            <button class="mini" id="btnFilePick">files</button>
+            <button class="mini" id="btnDirPick">folder</button>
+            <button class="mini" id="btnFileClear">clear</button>
+          </div>
+          <input type="file" id="fileInput" class="filein" multiple accept=".json,.parquet">
+          <input type="file" id="dirInput" class="filein" multiple webkitdirectory>
+          <div class="mstat" data-set="map" id="fileNote"></div>
           <div class="mrow" data-set="map" id="demoFetchRow" style="display:none"><span class="lb">Fetch from provider</span>
             <button class="mini" id="btnDemoFetch">fetch demo</button></div>
           <div class="mrow" data-set="map" id="demoCancelRow" style="display:none"><span class="lb">Provider job</span>
@@ -294,6 +303,17 @@
           <div class="pickList" id="pickList"></div>
         </div>
         <div class="pickBack" id="pickBackRow" style="display:none"><button class="retry" id="pickBack">Back to waiting</button></div>
+      </div>
+    </div>
+
+    <!-- The whole window is the drop target: a person who ran the exe has a folder and no helper, and hunting for a
+         settings row is a worse answer than the page saying what it wants the moment a file is held over it. -->
+    <div id="dropHint">
+      <div class="card">
+        <div class="code">drop to read</div>
+        <h3>Open a match from files</h3>
+        <p>Release to read <b>demo.json</b> and its <b>0..8.parquet</b> artifacts — the folder the exe writes. They are
+          held in this tab's memory, and the record is asked of neither the companion nor the provider.</p>
       </div>
     </div>
 

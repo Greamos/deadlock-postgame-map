@@ -579,6 +579,155 @@
     if (a) return LOCAL_BASE + "/assets/" + a[1] + ".json";
     return "";
   }
+
+  /* ---------------- a match read from files the reader picked ----------------
+     THE GAP THIS CLOSES. The companion is packaged as a standalone Windows exe (companion/share: replay in, data out)
+     that parses one .dem and writes ten loose files: demo.json and 0.parquet … 8.parquet. MEASURED on match 154432237
+     that is 2,053,193 B out of a 309 MiB replay, written offline by a program that talks to nothing. A reader who runs
+     it has the whole record on disk and can see none of it: this page reads those artifacts over HTTP from a helper on
+     loopback and from nowhere else, and a page served over https cannot fetch a file:// path.
+
+     SO THIS IS A SOURCE, NOT A SECOND LOADER. It answers exactly the two paths the helper answers for a demo —
+     /match/<id>/demo.json and /match/<id>/demo/<n>.parquet — out of this tab's memory, and the three readers that ask
+     for those paths (demoLoad, demoArtifacts, boardDocument) ask through localAnswer(), the one place that decides
+     whether a path is answered by a picked file or by the network. Nothing about decoding changes: the same
+     demoManifestFams() reads the index, parquetRows() reads the same bytes, boardDocumentFrom() builds the same record.
+
+     TEN FILES, NOT A ZIP. A zip decoder would be a few hundred lines of new code in a page with no build step, no
+     dependencies and one file of JavaScript, and it would make the load all-or-nothing: a folder missing one artifact
+     would fail as an opaque "bad zip". The browser's own file reader needs no new format knowledge, costs one more
+     click than a zip, and lets a bad set be reported by the NAME of the file that is wrong.
+
+     WHAT IS DELIBERATELY NOT HERE:
+       · NOTHING IS STORED. The artifacts are about 2 MB of binary, and localStorage is a 5 MB budget shared with the
+         map, the hero table and every match this page has opened; the files live in this tab's memory and a reload
+         forgets them. The reader still has the folder.
+       · NO METADATA DOCUMENT. The exe writes none, so a file-backed match is drawn from the replay's own board family
+         — the path that already exists for a match with no document — and the header says so in those words.
+       · NO HELPER TRAFFIC. With files for this match not one request goes to 127.0.0.1, so which source answered is
+         never in doubt, and the helper is untouched for every other match. */
+  var FILES = { ok: false, mid: "", why: "no files", man: null, buf: {}, n: 0, bytes: 0 };
+  function filesHave(id){ return !!FILES.ok && String(id) === FILES.mid; }
+  function filesForget(){
+    FILES = { ok: false, mid: "", why: "no files", man: null, buf: {}, n: 0, bytes: 0 };
+  }
+  /* One Response-shaped answer out of memory: the four members these two readers use, so `if (!r.ok) throw new
+     Error(… + " HTTP " + r.status)` reads the same whether a loopback route or a picked file answered. */
+  function memJSON(doc){ return { ok: true, status: 200, json: function(){ return Promise.resolve(doc); } }; }
+  function memBytes(buf){ return { ok: true, status: 200, arrayBuffer: function(){ return Promise.resolve(buf); } }; }
+  function filesAnswer(path){
+    if (!FILES.ok) return null;
+    var m = /^\/match\/(\d+)\/demo\.json$/.exec(path);
+    if (m) return (m[1] === FILES.mid && FILES.man) ? memJSON(FILES.man) : null;
+    m = /^\/match\/(\d+)\/demo\/([0-9]+\.parquet)$/.exec(path);
+    if (m && m[1] === FILES.mid && FILES.buf[m[2]]) return memBytes(FILES.buf[m[2]]);
+    return null;
+  }
+  /* THE ONE SEAM. Every reader that wants a document from the helper comes through here, so which source answered is
+     decided in one place and cannot drift: a picked file answers when it has that path, and everything else is the
+     loopback request it always was — same timeout, same error text, same fallthrough. */
+  function localAnswer(url, opts, ms, what){
+    var path = url.indexOf(LOCAL_BASE) === 0 ? url.slice(LOCAL_BASE.length) : "";
+    var mem = path ? filesAnswer(path) : null;
+    if (mem) return Promise.resolve(mem);
+    return fetchIn(url, opts, ms, what);
+  }
+  // the last segment of whatever path the browser hands over, lowercased: "154432237/6.parquet" -> "6.parquet"
+  function fileBaseName(f){
+    var p = String((f && (f.webkitRelativePath || f.name)) || "");
+    var cut = p.lastIndexOf("/");
+    return (cut < 0 ? p : p.slice(cut + 1)).toLowerCase();
+  }
+  /* A pick or a drop, read into memory. STRICT ABOUT THE SET, because a file source has no fallback: the index names
+     the artifacts the match is made of, so a missing one is reported by name instead of being drawn as a family that
+     quietly never appears. A file that is neither demo.json nor N.parquet (the .dem itself, a screenshot) is ignored. */
+  function filesTake(list){
+    var all = [], i;
+    for (i = 0; i < (list ? list.length : 0); i++) if (list[i]) all.push(list[i]);
+    var man = null, pars = [], seen = {}, zips = 0;
+    for (i = 0; i < all.length; i++){
+      var name = fileBaseName(all[i]);
+      if (/\.zip$/.test(name)){ zips++; continue; }
+      if (name === "demo.json"){
+        if (man) return Promise.reject(new Error("two demo.json files in what you picked"));
+        man = all[i];
+        continue;
+      }
+      if (!/^[0-9]+\.parquet$/.test(name) || seen[name]) continue;
+      seen[name] = 1;
+      pars.push(all[i]);
+    }
+    // a zip is the one thing this source does not read: say so instead of "no demo.json", which would send the reader
+    // looking for a file they have, inside an archive
+    if (zips && !man)
+      return Promise.reject(new Error("a .zip cannot be read here \u2014 unzip it and pick the folder inside"));
+    if (!man) return Promise.reject(new Error("no demo.json in what you picked"));
+    if (!pars.length) return Promise.reject(new Error("demo.json and no parquet artifact beside it"));
+    return man.text().then(function(text){
+      var doc = null;
+      try { doc = JSON.parse(text); } catch (e) { throw new Error("demo.json did not parse (" + e.message + ")"); }
+      var mid = String((doc && doc.mid) || "").replace(/[^0-9]/g, "");
+      if (!/^[0-9]{6,20}$/.test(mid)) throw new Error("demo.json names no match id");
+      return Promise.all(pars.map(function(f){
+        return f.arrayBuffer().then(function(b){ return { name: fileBaseName(f), buf: b }; });
+      })).then(function(got){
+        var buf = {}, bytes = 0, miss = [], fams = (doc && doc.families) || [], j;
+        got.forEach(function(g){ buf[g.name] = g.buf; bytes += g.buf.byteLength; });
+        for (j = 0; j < fams.length; j++){
+          var art = (fams[j] && fams[j].artifact) ? fileBaseName({ name: String(fams[j].artifact) }) : "";
+          if (art && !buf[art]) miss.push(art);
+        }
+        if (miss.length) throw new Error("missing " + miss.join(", ") + " — the index lists " + fams.length + " families");
+        filesForget();
+        FILES.ok = true; FILES.why = "files"; FILES.mid = mid; FILES.man = doc;
+        FILES.buf = buf; FILES.n = got.length; FILES.bytes = bytes;
+        return FILES;
+      });
+    });
+  }
+  /* A DROPPED FOLDER IS THE NORMAL CASE — the exe writes the ten files into <match id>/ — and DataTransfer.files hands
+     a folder over as one entry that cannot be read as a file, so the dropped tree is walked. readEntries returns at
+     most 100 entries per call and an empty list when the directory is done. What comes out is a flat file list, so the
+     rest of the path is exactly the multi-select one. */
+  function dropEntry(entry, out, done){
+    if (!entry){ done(); return; }
+    if (entry.isFile){
+      entry.file(function(f){ out.push(f); done(); }, function(){ done(); });
+      return;
+    }
+    if (!entry.isDirectory){ done(); return; }
+    var reader = entry.createReader(), pending = 0, ended = false;
+    function finish(){ if (ended && !pending) done(); }
+    function batch(){
+      reader.readEntries(function(list){
+        if (!list || !list.length){ ended = true; finish(); return; }
+        pending += list.length;
+        for (var i = 0; i < list.length; i++){
+          dropEntry(list[i], out, function(){ pending--; finish(); });
+        }
+        batch();
+      }, function(){ ended = true; finish(); });
+    }
+    batch();
+  }
+  function dropFiles(dt){
+    var items = (dt && dt.items) || [], entries = [], i;
+    for (i = 0; i < items.length; i++){
+      var en = (items[i] && items[i].webkitGetAsEntry) ? items[i].webkitGetAsEntry() : null;
+      if (en) entries.push(en);
+    }
+    // a browser with no entry API: the plain file list is what was dropped anyway
+    if (!entries.length) return Promise.resolve(dt && dt.files ? dt.files : []);
+    var out = [];
+    return new Promise(function(resolve){
+      var left = entries.length;
+      if (!left){ resolve(out); return; }
+      entries.forEach(function(en){
+        dropEntry(en, out, function(){ if (--left === 0) resolve(out); });
+      });
+    });
+  }
+
   /* ---------------- the plan a provider-side job is submitted with ----------------
      Lifted verbatim from the sibling page's demo route (index.html): its constants, its family table, the SQL builders
      and demoRequest. The page does not invent a query — a second copy of a plan that drifted from the one that has been
@@ -1515,10 +1664,12 @@
   }
 
   /* The record from the replay, when the document is not there. Cheap to ask and cheap to refuse: a companion that has
-     no board family, or a match it has not parsed, rejects here and the document's own failure is what gets reported. */
+     no board family, or a match it has not parsed, rejects here and the document's own failure is what gets reported.
+     The same two paths are answered by a picked file set, which is why this asks the seam and not the network. */
   function boardDocument(id){
-    if (!LOCAL.ok) return Promise.reject(new Error("no companion, so no replay to read a board from"));
-    return fetchIn(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+    if (!LOCAL.ok && !filesHave(id))
+      return Promise.reject(new Error("no companion and no files, so no replay to read a board from"));
+    return localAnswer(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
       "the local companion").then(function(r){
       if (!r.ok) throw new Error("demo.json HTTP " + r.status);
       return r.json();
@@ -1531,7 +1682,7 @@
       if (!board) throw new Error("the companion lists no board family for this match");
       var take = function(f){
         if (!f) return Promise.resolve(null);
-        return fetchIn(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS,
+        return localAnswer(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS,
           "the " + f.id + " artifact").then(function(r){
           if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
           return r.arrayBuffer();
@@ -1550,8 +1701,17 @@
 
   /* THE MATCH ITSELF, from the document when there is one and from the replay's board when there is not. The document's
      own failure is what the page reports if both are missing: the board is a fallback, not a second truth, and a
-     reader deserves the reason the primary source gave. */
+     reader deserves the reason the primary source gave.
+     A FILE SET GOES STRAIGHT TO THE BOARD. Ten files from the exe carry no metadata document, and asking the provider
+     for one would spend a slot of a three-an-hour budget on a document the files already answer — so the fallback here
+     is not a fallback, it is the record. */
   function matchDocument(id){
+    if (filesHave(id)){
+      return boardDocument(id).then(function(doc){
+        MATCH_SOURCE = "the replay's own board";
+        return doc;
+      });
+    }
     return getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH).then(function(doc){
       MATCH_SOURCE = "the companion's document";
       return doc;
@@ -1620,8 +1780,21 @@
           (SOURCE.local ? "" : " No local companion answered on " + LOCAL_BASE + " (" + LOCAL.why + ").");
         /* AND WHEN THERE WAS NO DOCUMENT AT ALL, the header says so. A record read from the replay's own board has no
            winner, no team score, no damage matrix and no accolades, and those absences are the record's, not this
-           build's — a reader who is not told reads them as faults. */
-        if (MATCH_SOURCE === "the replay's own board"){
+           build's — a reader who is not told reads them as faults. WHICH SOURCE, exactly: a picked file set is named
+           as files, because "local · replay" already means the companion and a reader who dropped ten files deserves
+           to be told which of the two answered. */
+        if (MATCH_SOURCE === "the replay's own board" && filesHave(id)){
+          src.textContent = "files \u00b7 replay";
+          src.title = "This match was read from the files you picked, not from a helper: demo.json and " + FILES.n +
+            " parquet artifacts, " + Math.round(FILES.bytes / 1024) + " KB, held in this tab's memory. Not one request " +
+            "for this match went to " + LOCAL_BASE + ". The roster, the scoreboard, the band and the map are the " +
+            "replay's own board family — one row per player per second, taken from the game's " +
+            "CCitadelPlayerController — and the map and hero tables came from " +
+            (parts.join(", ") || "the copy shipped beside this page") + ". A replay's scoreboard carries no winner, no " +
+            "team score, no damage matrix, no objectives and no accolades: those are absent because the record does " +
+            "not have them. The kills are the board's own tally. Reloading forgets the files; the folder is still on " +
+            "disk.";
+        } else if (MATCH_SOURCE === "the replay's own board"){
           src.textContent = "local \u00b7 replay";
           src.title = "No metadata document for this match: the roster, the scoreboard, the band and the map are read " +
             "from the replay's own board family — one row per player per second, taken from the game's " +
@@ -1787,15 +1960,16 @@
       }
 
       // The demo layers are a separate, optional read: the provider's answer is already drawn without them, and a
-      // machine with no companion never asks for a byte of this. Whichever way it lands, the menu and the Creeps
-      // pane are told, because a group that is disabled for a reason has to be able to say the reason.
-      if (LOCAL.ok){
+      // machine with no companion and no files never asks for a byte of this. Whichever way it lands, the menu and the
+      // Creeps pane are told, because a group that is disabled for a reason has to be able to say the reason.
+      if (LOCAL.ok || filesHave(id)){
         demoLoad(id).then(function(){
           demoClusters = null; demoSig = "";
           renderDemoMenu(); paintDemo(); paintCreeps();
         });
       } else {
-        DEMO = { ok: false, why: "no companion", id: String(id), rows: null };
+        DEMO = { ok: false, why: filesHave(id) ? "no families in the files you picked" : "no companion",
+          id: String(id), rows: null };
         demoSig = "";
         renderDemoMenu(); paintDemo(); paintCreeps();
       }
@@ -1887,7 +2061,9 @@
      families the provider path also carries must not fail for it. */
   function demoArtifacts(fams){
     var jobs = fams.map(function(f){
-      var read = fetch(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }).then(function(r){
+      // the seam, not the network: a picked file set answers these two paths out of memory
+      var read = localAnswer(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS,
+        "the " + f.id + " artifact").then(function(r){
         if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
         return r.arrayBuffer();
       }).then(function(buf){
@@ -1919,8 +2095,14 @@
   }
 
   function demoLoad(id){
-    if (!LOCAL.ok){ DEMO = { ok: false, why: "no companion", id: id, rows: null }; return Promise.resolve(DEMO); }
-    return fetch(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" })
+    // A PICKED FILE SET IS A SOURCE OF ITS OWN: it answers the index and the artifacts for its own match with no
+    // companion running, and it needs no probe — that it parsed is its "health".
+    if (!LOCAL.ok && !filesHave(id)){
+      DEMO = { ok: false, why: "no companion", id: id, rows: null };
+      return Promise.resolve(DEMO);
+    }
+    return localAnswer(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" },
+      LOCAL_TIMEOUT_MS, "the local companion")
       .then(function(r){ if (!r.ok) throw new Error("demo.json HTTP " + r.status); return r.json(); })
       .then(function(man){
         var q = String((man && man.q) || "dm2");
@@ -1949,7 +2131,7 @@
         }
         if (!fams.length) throw new Error("no drawable family in " + q);
         return demoArtifacts(fams).then(function(rows){
-          DEMO = { ok: true, why: "companion", id: id, q: q, rows: rows };
+          DEMO = { ok: true, why: filesHave(id) ? "files" : "companion", id: id, q: q, rows: rows };
           cachePut(CACHE_PREFIX + "demo:" + q + ":" + id, demoCacheRows(rows));
           // the pre-stamp key this page used before; dropping it keeps an old shape from ever being read again
           try { localStorage.removeItem(CACHE_PREFIX + "demo:" + id); } catch (e) { /* no cache */ }
@@ -3997,9 +4179,12 @@
       if (minionSig !== "off"){ host.innerHTML = ""; minionSig = "off"; }
       return;
     }
-    // quarter-second granularity against a clock that moves 8 game seconds a real second: enough to read as motion,
-    // cheap enough to run in the marker's frame, and still a no-op while the clock is paused
-    var sig = DEMO.id + "|" + Math.round(clockT * 4);
+    // ONE GAME SECOND OF GRANULARITY, because that is the artifact's own: `minions` is one row per body per second —
+    // 68,085 rows over 1,994 s of a real match — so a quarter-second gate redrew the same samples four times over for no
+    // new pixel: 32 rebuilds of the group per real second at 1x, against a clock that moves 8 game seconds a second.
+    // At 1 Hz the same clock asks for 8 a second at 1x, half that at 0.5x, and none while the clock is paused. A seek
+    // that lands between two samples still interpolates — that is minionDots' fractional case, not this gate.
+    var sig = DEMO.id + "|" + Math.round(clockT);
     if (sig === minionSig) return;
     var dots = minionDots(minionTracks(), clockT);
     minionSig = sig;
@@ -4196,8 +4381,9 @@
       }
       paintTimeline();
       paintMarkers();
-      // the minion dots are the one overlay that reads the clock at sub-second resolution; the call is a no-op unless
-      // the layer is on and the quarter-second it was last drawn at has changed
+      // the minion dots are the one overlay sampled finer than the bucket families, and it sits on its own signature:
+      // the call is a no-op unless the layer is on and the GAME SECOND it was last drawn at has changed, which is the
+      // resolution of the artifact itself (one row per body per second)
       if (DEMO_ON.minions) paintDemoMinions(true);
       if (DEMO_ON.ziplines) paintDemoZiplines(true);
       if (DEMO_ON.fow) paintFow(true);
@@ -4624,11 +4810,19 @@
     var note = document.getElementById("demoNote");
     if (!note) return;
     var gateNote = companionGate();
-    var head = "Needs the local companion: api.deadlock-api.com has no route for these \u2014 the artifacts come from " +
-      "the match's demo file, archived locally.";
+    // WHICH SOURCE THIS GROUP IS TALKING ABOUT. With files picked for this match the rows are already in memory, so
+    // "needs the local companion" over decoded data would be a lie about a working page — and a set picked for a
+    // DIFFERENT match is worth naming, because that is the one confusion this source can cause.
+    var fromFiles = !!DEMO.id && (filesHave(DEMO.id) || DEMO.why === "files");
+    var other = (FILES.ok && !fromFiles) ? FILES.mid : "";
+    var head = fromFiles
+      ? "Read from the files you picked: demo.json and its parquet artifacts, in this tab's memory only."
+      : "Needs the local companion: api.deadlock-api.com has no route for these \u2014 the artifacts come from " +
+        "the match's demo file, archived locally.";
     if (!DEMO.ok){
-      menuStat(note, ((!LOCAL.ok ? "No companion answered on " + LOCAL_BASE + ", so the four layers stay off"
-        : "The companion had no demo for this match (" + DEMO.why + "), so the four layers stay off") + ". " +
+      menuStat(note, ((other ? "The files you picked are for match " + other + ", not this one (" + DEMO.why + ")"
+        : !LOCAL.ok ? "No companion answered on " + LOCAL_BASE
+        : "The companion had no demo for this match (" + DEMO.why + ")") + ", so the four layers stay off. " +
         head + " " +
         // the map is not waiting on this: say what is drawn and what is merely late
         (MATCH.loaded ? "The map, the board and the events are drawn from the match record already on disk; these four " +
@@ -4644,7 +4838,8 @@
         neutrals: "neutral", objectives: "objective", minions: "minion sample", ziplines: "zip change" })[k]);
     });
     menuStat(note, "Decoded " + bits.join(", ") + " rows" +
-      (DEMO.why === "browser cache" ? " from this browser's cache" : "") + ". " + head + (gateNote ? " " + gateNote : ""));
+      (DEMO.why === "browser cache" ? " from this browser's cache" : "") +
+      (fromFiles ? " from the files you picked" : "") + ". " + head + (gateNote ? " " + gateNote : ""));
   }
   /* ---------------- Refresh assets: the deliberate escape hatch ----------------
      Everything above is local-first. This is the one action that asks the provider for the three asset documents again,
@@ -4831,6 +5026,83 @@
 
   document.getElementById("btnDemoFetch").addEventListener("click", demoFetchPress);
   document.getElementById("btnDemoCancel").addEventListener("click", demoCancel);
+
+  /* ---------------- files as a source: the pick, the drop, the clear ----------------
+     Three ways in, one path. A multi-select of the ten files, the folder they are in, and that folder dropped anywhere
+     on the window all end in filesTake() — which validates the set and says which file is wrong — and then in
+     openMatch(), the same entry every other way into a match uses. The source changes where the bytes come from and
+     nothing else about the load, which is why there is no second loader here to drift from the first. */
+  function fileNote(text){ menuStat(document.getElementById("fileNote"), text); }
+  function fileLoaded(){
+    if (!FILES.ok){ fileNote("no files picked: the companion, or a provider job, is the source."); return; }
+    fileNote("match " + FILES.mid + ": demo.json + " + FILES.n + " artifacts, " + Math.round(FILES.bytes / 1024) +
+      " KB, this tab only");
+  }
+  function fileTake(list){
+    if (!list || !list.length) return;
+    fileNote("reading " + list.length + " file" + (list.length === 1 ? "" : "s") + "\u2026");
+    filesTake(list).then(function(f){
+      fileLoaded();
+      renderDemoMenu();
+      openMatch(f.mid, true);            // the files named the match: their id is the only one they answer for
+    }, function(e){
+      fileNote("not loaded: " + String((e && e.message) || e));
+    });
+  }
+  var fileInput = document.getElementById("fileInput"), dirInput = document.getElementById("dirInput");
+  // the same folder picked twice has to fire again, so the input is emptied after its files are copied out of it
+  if (fileInput) fileInput.addEventListener("change", function(){
+    fileTake(Array.prototype.slice.call(fileInput.files || []));
+    fileInput.value = "";
+  });
+  if (dirInput) dirInput.addEventListener("change", function(){
+    fileTake(Array.prototype.slice.call(dirInput.files || []));
+    dirInput.value = "";
+  });
+  var btnFilePick = document.getElementById("btnFilePick"), btnDirPick = document.getElementById("btnDirPick");
+  if (btnFilePick) btnFilePick.addEventListener("click", function(){ if (fileInput) fileInput.click(); });
+  if (btnDirPick) btnDirPick.addEventListener("click", function(){ if (dirInput) dirInput.click(); });
+  var btnFileClear = document.getElementById("btnFileClear");
+  if (btnFileClear) btnFileClear.addEventListener("click", function(){
+    // the SOURCE goes, not the picture: what is drawn came out of DEMO.rows, so it stays until the next load
+    filesForget();
+    fileNote("files cleared: what is drawn stays until the next load.");
+    renderDemoMenu();
+  });
+  var dropDepth = 0;
+  function dropShow(on){
+    var el = document.getElementById("dropHint");
+    if (el) el.classList.toggle("on", !!on);
+    if (!on) dropDepth = 0;
+  }
+  function droppedFiles(ev){
+    var types = ev.dataTransfer && ev.dataTransfer.types;
+    return !!types && Array.prototype.indexOf.call(types, "Files") >= 0;
+  }
+  window.addEventListener("dragenter", function(ev){
+    if (!droppedFiles(ev)) return;
+    ev.preventDefault();
+    dropDepth++;
+    if (dropDepth === 1) dropShow(true);
+  });
+  window.addEventListener("dragover", function(ev){ if (droppedFiles(ev)) ev.preventDefault(); });
+  window.addEventListener("dragleave", function(ev){
+    if (!droppedFiles(ev)) return;
+    dropDepth = Math.max(0, dropDepth - 1);
+    if (!dropDepth) dropShow(false);
+  });
+  window.addEventListener("drop", function(ev){
+    if (!droppedFiles(ev)) return;
+    ev.preventDefault();
+    dropShow(false);
+    var dt = ev.dataTransfer;
+    dropFiles(dt).then(function(list){
+      fileTake(list);
+    }, function(){
+      fileTake(Array.prototype.slice.call((dt && dt.files) || []));
+    });
+  });
+  fileLoaded();
 
   Array.prototype.forEach.call(document.querySelectorAll(".sw[data-demo]"), function(sw){
     sw.addEventListener("click", function(){
@@ -9436,6 +9708,10 @@
     stopWaiting(true);                 // a wait from the previous match belongs to the previous match
     resetForMatch();
     restartLoop();
+    /* THE FILES ANSWER FIRST. A set of artifacts for THIS id has already been read and indexed, so there is no helper
+       to probe, no status to wait on and nothing to wake: the ordinary startLoad path draws it, from the board and the
+       artifacts in memory, exactly as it draws a companion match. */
+    if (filesHave(id)){ startLoad(id, mine); return; }
     // The companion is the only one asked whether this match is ready: if it is still working, the waiting card takes
     // over and polls it every 2 s; anything else falls through to the ordinary load, which knows what to say.
     probeLocal().then(function(up){

@@ -128,6 +128,18 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   padding:3px 7px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer;white-space:nowrap}
 .mrow .mini:hover{color:var(--ink);border-color:var(--ink27)}
 .mrow .mini:disabled{opacity:.45;cursor:default;border-color:var(--ink06)}
+/* The file pickers behind "Load from files": the inputs are the browser's own control, kept off the page, and the drop
+   overlay covers the page because the reader who has the exe has a folder and no helper. */
+.filein{display:none}
+#dropHint{position:absolute;inset:0;z-index:40;display:none;align-items:center;justify-content:center;
+  background:rgba(6,8,5,.86);pointer-events:none}
+#dropHint.on{display:flex}
+#dropHint .card{width:372px;padding:20px;border:1px dashed var(--ink27);
+  background:linear-gradient(180deg,#0d100a,#080a07);text-align:center}
+#dropHint .code{font-family:var(--f-block);font-size:8.5px;letter-spacing:2px;text-transform:uppercase;color:var(--ink27)}
+#dropHint h3{font-family:var(--f-block);font-size:12px;letter-spacing:1.8px;text-transform:uppercase;margin:9px 0 7px}
+#dropHint p{margin:0;font-size:11.5px;color:var(--ink44);line-height:1.6}
+#dropHint p b{font-weight:400;color:var(--ink80)}
 .mrow.calrow{gap:6px;flex-wrap:nowrap;cursor:pointer}
 .mrow.calrow .lb{font-size:12px}
 .step.cal{gap:2px}
