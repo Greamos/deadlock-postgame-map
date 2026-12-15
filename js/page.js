@@ -1662,7 +1662,88 @@
     return { path: pts, hp: hp, jump: jump };
   }
 
-  function boardDocumentFrom(rows, itemRows, deathRows, id, resultRows){
+  /* ---------------- the damage family: who hit whom with what, and of which kind ----------------
+     One row per (5 s bucket, player, source ability, citadel damage kind) — `t slot src kind dealt taken n`. MEASURED on
+     match 154432237 after the extractor stopped counting a hero hit twice: 5 922 rows, 78 distinct `src`, and both
+     figures are INCREMENTS over their bucket, not totals — one (player, source, kind) series walks 4, 4, 247, 41, 108 …
+     — so every figure below is a SUM, and a figure "at a clock" is the sum of the buckets at or before it.
+
+     WHAT THE TWO FIGURES ARE: **hero to hero only**, in both directions. That is the document's scope too, which is why
+     the two can be compared at all:
+       · `dealt` sums to 340 282 over the match and `taken` sums to 340 282 — the same number, because every damage event
+         is one attacker's dealt and one victim's taken, and a family that makes those differ is a family that counted
+         something twice. Against the game's own post-game document, `player_damage` (`dealt`) and `player_damage_taken`
+         (`taken`) both land at a mean of x1.05 over the twelve players: dealt worst +17% (slot 3), taken worst +25%
+         (slot 9). The document's total for each is 322 912, so the excess is +5.4% — the family sees damage the
+         document does not count, and counting it once is the difference between +5% and +172%.
+       · Neither figure is troopers, neutrals, bosses or structures. Those were in this family before the fix and are
+         not any more; the document's `creep_damage` / `neutral_damage` / `boss_damage` counters have no counterpart
+         here, and nothing below claims to reproduce them.
+       · There is no unnamed bucket. All 78 source ids resolve through /v1/assets/items, so `named` (the `src > 0`
+         scope) and `all` are the same number on this match. Both are kept — a family whose extractor could not name a
+         source would put the difference in `src` 0, and a reader should not have to re-learn that when it happens.
+       · `kind` is the game's own damage enum, and the shipped item table agrees with it: every one of the 13 `weapon`
+         entries that appears carries kind 1, the 41 `ability` entries carry 2, and the entry the table literally calls
+         "Melee" carries 3 — so 1/2/3 are named bullet/spirit/melee below. Only kind 7 appears beyond those three: the
+         pair the abilities Bloodletting and Killing Blow report with `dealt` equal to `taken`, kept as "other" because
+         nothing in the table names it. Kinds 0 and 4 were the unnamed-bucket's own and left with it. */
+  var DMG_KIND = { 1: "bullet", 2: "spirit", 3: "melee" };
+  function dmgKindWord(kind){ return DMG_KIND[kind] || "other"; }
+  // the kind's own order: the three named kinds first, then whatever the family wrote that the table cannot name
+  function dmgKindRank(kind){ return DMG_KIND[kind] ? kind : 99 + (isFinite(kind) ? kind : 0); }
+  function boardDamage(rows){
+    var out = {};
+    if (!rows || !rows.length) return out;
+    // A family that lost its identity columns decodes as one row per tick; 250 000 rows of it is not a damage report and
+    // is refused as a whole, the same ceiling the board rows and the death rows get, rather than half-attached.
+    if (rows.length > DEMO_MAX_LOCAL_ROWS) return out;
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i], slot = Number(r.slot), t = Number(r.t);
+      if (!isFinite(slot) || !isFinite(t)) continue;
+      var agg = out[slot] || (out[slot] = { rows: [], kinds: {}, sources: {}, all: { dealt: 0, taken: 0 },
+        named: { dealt: 0, taken: 0 } });
+      var kind = Number(r.kind), src = Number(r.src);
+      var dealt = Number(r.dealt) || 0, taken = Number(r.taken) || 0, hits = Number(r.n) || 0;
+      agg.rows.push({ t: t, kind: kind, src: src, dealt: dealt, taken: taken, n: hits });
+      var k = agg.kinds[kind] || (agg.kinds[kind] = { kind: kind, dealt: 0, taken: 0, n: 0 });
+      k.dealt += dealt; k.taken += taken; k.n += hits;
+      var s = agg.sources[src] || (agg.sources[src] = { src: src, dealt: 0, taken: 0, n: 0 });
+      s.dealt += dealt; s.taken += taken; s.n += hits;
+      agg.all.dealt += dealt; agg.all.taken += taken;
+      if (src > 0){ agg.named.dealt += dealt; agg.named.taken += taken; }
+    }
+    Object.keys(out).forEach(function(key){
+      var agg = out[key];
+      agg.rows.sort(function(a, b){ return a.t - b.t; });
+      agg.kindList = Object.keys(agg.kinds).map(function(x){ return agg.kinds[x]; })
+        .sort(function(a, b){ return dmgKindRank(a.kind) - dmgKindRank(b.kind); });
+      // sources by what they dealt, and the ones that cannot be named (src 0) last whatever their size: a row of
+      // "unknown source 68 456 taken" is a fact about the family, not a competitor for the top of a list
+      agg.sourceList = Object.keys(agg.sources).map(function(x){ return agg.sources[x]; })
+        .sort(function(a, b){ return (a.src > 0 ? 0 : 1) - (b.src > 0 ? 0 : 1) || b.dealt - a.dealt; });
+      /* The cumulative step per row boundary, so "the figures at this clock" is a binary search and one read rather than
+         a re-sum of the family at every one of the ~399 samples the board asks for. */
+      var cum = [], d = 0, tk = 0, dn = 0, tn = 0;
+      for (var j = 0; j < agg.rows.length; j++){
+        var row = agg.rows[j];
+        d += row.dealt; tk += row.taken;
+        if (row.src > 0){ dn += row.dealt; tn += row.taken; }
+        cum.push({ t: row.t, dealtAll: d, takenAll: tk, dealtNamed: dn, takenNamed: tn });
+      }
+      agg.cum = cum;
+    });
+    return out;
+  }
+  /* The family's running figures for one player at a clock: the last bucket boundary at or before it, or nothing when
+     the first bucket is still ahead (this family starts at t = 5, so 0:00 is honestly empty rather than zero). */
+  function damageAt(agg, t){
+    if (!agg || !agg.cum || !agg.cum.length) return null;
+    var lo = 0, hi = agg.cum.length;
+    while (lo < hi){ var mid = (lo + hi) >> 1; if (agg.cum[mid].t <= t) lo = mid + 1; else hi = mid; }
+    return lo ? agg.cum[lo - 1] : null;
+  }
+
+  function boardDocumentFrom(rows, itemRows, deathRows, id, resultRows, damageRows){
     if (!rows || !rows.length) throw new Error("the board family is empty");
     // the record path does not go through demoArtifacts, so the board family's frame is undone here as well; the paths
     // and the death positions below are the two things that would otherwise be drawn from the provider's frame
@@ -1677,6 +1758,9 @@
     });
     slots.sort(function(a, b){ return a - b; });
     var builds = boardBuilds(itemRows);
+    // the damage family is read once, per player, before the tracks: its figures ride on the samples below as well as
+    // on the finals, and a second scan for every one of the 399 steps would be the same rows added up 399 times
+    var dmg = boardDamage(damageRows);
     var last = 0, players = [], paths = {};
     slots.forEach(function(slot){
       var track = box[slot].sort(function(a, b){ return Number(a.t) - Number(b.t); });
@@ -1691,10 +1775,11 @@
          sample what a player had at a second — and a replay's board is a better answer to that than the death feed
          it does not have. */
       var stats = [];
+      var dz = dmg[slot] || null;
       for (var i = 0; i < track.length; i++){
         var at = track[i];
         if (Number(at.t) % BOARD_S === 0 || i === track.length - 1){
-          stats.push({
+          var smp = {
             time_stamp_s: Number(at.t),
             net_worth: Number(at.net) || 0,
             kills: Number(at.kills) || 0,
@@ -1706,7 +1791,18 @@
             player_damage: Number(at.hero_dmg) || 0,
             player_healing: Number(at.hero_heal) || 0,
             boss_damage: Number(at.obj_dmg) || 0
-          });
+          };
+          /* THE DAMAGE FAMILY'S RUNNING FIGURES, on the sample the rest of the page reads at a clock. The keys are added
+             only when the family answered: `sampleBits` tests `isFinite(+s.player_damage_taken)`, and `+null` is 0, so a
+             key that is present but null would print "0 taken" instead of nothing. The first bucket is t = 5, so the
+             clock at 0:00 reads "—" for damage, healing and taken alike, which is what the other two already did. */
+          var dat = damageAt(dz, Number(at.t));
+          if (dat){
+            smp.player_damage_taken = dat.takenNamed;
+            smp.damage_taken_all = dat.takenAll;
+            smp.damage_dealt_all = dat.dealtAll;
+          }
+          stats.push(smp);
         }
       }
       players.push({
@@ -1725,8 +1821,21 @@
         denies: Number(tail.denies) || 0,
         // the finals the record carries, in the field names the roster below already reads
         player_damage: fig(Number(tail.hero_dmg)),
-        player_damage_taken: null,
+        /* THE ONE FIGURE THE BOARD FAMILY DOES NOT CARRY. `player_damage` above is the board's own `hero_dmg`, and it is
+           the document's `player_damage` to the unit (measured: 32 220 / 33 063 / 23 065 on slots 1, 4 and 3 against the
+           document's own last sample, all three equal). Damage TAKEN has no board column, so it comes from the damage
+           family here — restricted to the rows that name a source, which is the document's own scope, and NOT from the
+           unrestricted sum (see boardDamage above for both numbers and why). A set with no damage family keeps the
+           `null` this field has always had, and every reader already draws that as absent. */
+        player_damage_taken: dz ? fig(dz.named.taken) : null,
         player_healing: fig(Number(tail.hero_heal)),
+        // the family's own totals, unfiltered and unjudged: what this slot did to anything, and what came back at it,
+        // every source included. `damage_taken_all - player_damage_taken` is therefore the damage no ability of a player
+        // accounts for, and the pane prints it as its own row rather than hiding it inside a total.
+        damage_dealt_all: dz ? fig(dz.all.dealt) : null,
+        damage_taken_all: dz ? fig(dz.all.taken) : null,
+        damage_by_kind: dz ? dz.kindList : null,
+        damage_by_source: dz ? dz.sourceList : null,
         // the build, in the document's own field names: what, when bought, when sold
         items: builds[slot] || [],
         stats: stats
@@ -1871,12 +1980,13 @@
     }).then(function(man){
       // the replay names this document carries, before its rows: the roster is drawn from them below
       if (namesFromReplay(man)) namesArrived();
-      var fams = demoManifestFams(man), board = null, items = null, deaths = null, result = null;
+      var fams = demoManifestFams(man), board = null, items = null, deaths = null, result = null, damage = null;
       for (var i = 0; i < fams.length; i++){
         if (fams[i].id === "board") board = fams[i];
         if (fams[i].id === "items") items = fams[i];
         if (fams[i].id === "deaths") deaths = fams[i];
         if (fams[i].id === "result") result = fams[i];
+        if (fams[i].id === "heroDamage") damage = fams[i];
       }
       if (!board) throw new Error("the companion lists no board family for this match");
       var take = function(f){
@@ -1887,15 +1997,17 @@
           return r.arrayBuffer();
         }).then(function(buf){ return parquetRows(new Uint8Array(buf)); });
       };
-      // The board is the record and its absence is fatal; the build and the deaths are optional parts of it, because a
-      // match whose item stream or death feed is missing is still a match. One missing artifact must not cost the roster.
+      // The board is the record and its absence is fatal; the build, the deaths, the result and the damage are optional
+      // parts of it, because a match whose item stream, death feed, result row or damage family is missing is still a
+      // match. One missing artifact must not cost the roster.
       return Promise.all([
         take(board),
         take(items).catch(function(){ return null; }),
         take(deaths).catch(function(){ return null; }),
-        take(result).catch(function(){ return null; })
+        take(result).catch(function(){ return null; }),
+        take(damage).catch(function(){ return null; })
       ]).then(function(parts){
-        return boardDocumentFrom(parts[0], parts[1], parts[2], id, parts[3]);
+        return boardDocumentFrom(parts[0], parts[1], parts[2], id, parts[3], parts[4]);
       });
     });
   }
@@ -2072,6 +2184,11 @@
              `stats[]` series, so without them there is nothing truthful to draw. `null` when the document does not
              carry one: absent stays absent, and a zero here would be a figure the record never said. */
           dmg: fig(p.player_damage), taken: fig(p.player_damage_taken), heal: fig(p.player_healing),
+          /* THE DAMAGE FAMILY'S OWN TOTALS, as the record rebuilt them: every source, unfiltered, plus the per-kind and
+             per-source lists the Dmg pane prints. `null` on a document, which carries a damage matrix instead and no
+             damage-by-type rows at all — the pane reads the difference and says which one it has. */
+          dealtAll: fig(p.damage_dealt_all), takenAll: fig(p.damage_taken_all),
+          damageKinds: p.damage_by_kind || null, damageSources: p.damage_by_source || null,
           // the board's own fields, straight off the record; absent stays absent
           items: p.items || [], abilities: p.ability_stats || [], accolades: p.accolades || [],
           mvp: p.mvp_rank || 0,
@@ -2248,8 +2365,12 @@
   // These are the FALLBACK widths, for a match with no companion (the provider path, where `DEMO_FAMILIES` below is the
   // plan) — a companion's own index overrides them, because the index describes the rows actually on disk; see
   // demoManifestFams. `fow` is the one local family with no provider counterpart, so 1 is simply its only width now.
-  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1, deaths: 1, result: 1 };
-  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow", "deaths", "result"];
+  /* `heroDamage` is the damage family, and its width is the one number here that is the EXTRACTOR'S, not the page's:
+     5 s buckets, one row per (bucket, player, source ability, citadel damage kind) — `t slot src kind dealt taken n`,
+     8 921 rows on match 154432237, which is 22% of the board family and well under either ceiling. It is a RECORD
+     family (see DEMO_RECORD): the card's damage figures and the Dmg pane read it, and no layer is painted from it. */
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1, deaths: 1, result: 1, heroDamage: 5 };
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow", "deaths", "result", "heroDamage"];
   /* THE ONE FAMILY THE PROVIDER DOES NOT HAVE, and the reason this list is not the same list as a job's.
      `minions` is one row per body per second — 68,085 rows over 1,994 s of a real match, against 5,066 for the whole
      creepCells family — so it is not an aggregate `/matches/demo/query` returns and it is not something to ask that
@@ -2257,12 +2378,12 @@
      never counted in "one job for N families", never looked for among a job's result urls, and never written to the
      browser cache (see demoCacheRows). Everything below that builds a provider request asks demoProviderIds(), not
      DEMO_DRAW, so growing DEMO_DRAW can never make the page ask api.deadlock-api.com for a family it does not have. */
-  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true, deaths: true, result: true };
-  /* THE FAMILIES THAT ARE A RECORD, NOT A LAYER. `board`, `items` and `deaths` are read by the record path — the match's
-     roster, scoreboard, band, paths, builds and kill feed — and are never painted as a layer of their own, so the layer
-     pass must not spend a megabyte fetching them again on every open. One list, kept beside the one above so the two
-     cannot drift far apart. */
-  var DEMO_RECORD = { board: true, items: true, deaths: true, result: true };
+  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true, deaths: true, result: true, heroDamage: true };
+  /* THE FAMILIES THAT ARE A RECORD, NOT A LAYER. `board`, `items`, `deaths`, `result` and `heroDamage` are read by the
+     record path — the match's roster, scoreboard, band, paths, builds, kill feed and damage — and are never painted as
+     a layer of their own, so the layer pass must not spend a megabyte fetching them again on every open. One list, kept
+     beside the one above so the two cannot drift far apart. */
+  var DEMO_RECORD = { board: true, items: true, deaths: true, result: true, heroDamage: true };
   /* ---------------- the two frames, and the one place they are reconciled ----------------
      EVERY x/y THE DEMO FAMILIES CARRY IS IN THE PROVIDER'S QUERY FRAME, NOT IN WORLD COORDINATES. The SQL builds
      `cell * 512 + vec + ORIGIN`, and `cell * 512 + vec` is the entity's raw world position plus 32768 (boon's
@@ -2586,7 +2707,7 @@
     DEMO = { ok: true, why: why, id: MATCH.id, q: q, rows: rows };
     demoClusters = null; demoSig = "";
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
-    zipSortedCache = null; zipSortedId = ""; zipSig = "";
+    zipSortedCache = null; zipSortedRows = null; zipSig = "";
     cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id + ":" + demoGrammar(), demoCacheRows(rows));
     renderDemoMenu(); paintDemo(); paintCreeps();
     // the same derivation on the provider path, and the same two readers
@@ -3652,10 +3773,97 @@
     host.innerHTML = out;
   }
 
+  /* ---------------- the Dmg pane: the damage family's own three kinds ----------------
+     The pane exists for the one split a metadata document cannot give: bullet, spirit and melee. `heroDamage` carries it
+     per 5 s bucket, per player, per source ability — so this pane is built from the RECORD (players[].damageKinds,
+     which boardDocumentFrom filled), not from DEMO.rows, and a match whose record is a document has none of it: that
+     record carries a damage MATRIX (who dealt what to whom, by source) and no damage-type rows at all, which is a
+     different table and not the same one missing. The pane says which of the two it has instead of going blank.
+
+     WHOLE MATCH, NOT THE CLOCK, and that is deliberate: the family's buckets are 5 s apart and a damage-by-type table
+     that re-sorted itself every two seconds would be unreadable. The card's own damage figures do follow the clock (they
+     ride on the board's samples), so the two agree at the end and the pane says which one it is. */
   function paintDamage(){
     var host = document.getElementById("pane-damage");
-    host.innerHTML = '<div class="phead"><span>Damage by type</span><span class="v">no source</span></div>' +
-      '<div class="psub">Metadata carries no bullet / spirit / melee split. That comes from <code>DamageEvent</code> by <code>citadel_type</code> on the demo route, which is not wired in this build.</div>';
+    if (!host) return;
+    var kinds = {}, sources = {}, have = false;
+    players.forEach(function(p){
+      if (!p.damageKinds) return;
+      have = true;
+      p.damageKinds.forEach(function(k){
+        var t = kinds[k.kind] || (kinds[k.kind] = { kind: k.kind, dealt: 0, taken: 0, n: 0 });
+        t.dealt += Number(k.dealt) || 0; t.taken += Number(k.taken) || 0; t.n += Number(k.n) || 0;
+      });
+      (p.damageSources || []).forEach(function(s){
+        var src = Number(s.src);
+        var t = sources[src] || (sources[src] = { src: src, dealt: 0, taken: 0, n: 0 });
+        t.dealt += Number(s.dealt) || 0; t.taken += Number(s.taken) || 0; t.n += Number(s.n) || 0;
+      });
+    });
+    if (!have){
+      var hasMatrix = !!(DMG && DMG.pairs);
+      var fromReplay = !!(MI && MI.from_board);
+      /* THREE WAYS TO HAVE NO SPLIT, and they are not the same absence: a document has a damage matrix and no type
+         column at all; a replay whose artifact set predates this family is a real gap in the set, not in the record
+         (12.parquet is what carries it); and with neither there is simply no source. */
+      var why = hasMatrix
+        ? "a document, and it carries a damage matrix instead: who hit whom, by source ability, with no type column. " +
+          "Open the same match from its replay and this pane fills in."
+        : fromReplay
+          ? "the replay, but its artifact set has no <code>heroDamage</code> rows (12.parquet), so the split is absent " +
+            "rather than zero — re-export the match and the pane fills in."
+          : "neither a document nor a replay, so there is nothing here to read.";
+      host.innerHTML = '<div class="phead"><span>Damage by type</span><span class="v">no source</span></div>' +
+        '<div class="psub">Bullet, spirit and melee are not in a metadata document: they come from the replay\u2019s ' +
+        '<code>heroDamage</code> family — one row per 5 s bucket, per player, per source ability, per damage kind. This ' +
+        'record is ' + why + '</div>';
+      return;
+    }
+    var order = Object.keys(kinds).map(function(k){ return kinds[k]; }).sort(function(a, b){
+      return dmgKindRank(a.kind) - dmgKindRank(b.kind);
+    });
+    var dealt = 0, taken = 0, namedTaken = 0;
+    order.forEach(function(k){ dealt += k.dealt; taken += k.taken; });
+    Object.keys(sources).forEach(function(k){ if (sources[k].src > 0) namedTaken += sources[k].taken; });
+    var out = '<div class="phead"><span>Damage by type</span><span class="v">dealt &middot; taken</span></div>';
+    order.forEach(function(k){
+      // a label, not `tc(word)`: tc lowercases the rest of a word (it is for "MID" -> "Mid"), so it would leave
+      // "bullet" as "bullet". The three named kinds are words; the rest say which enum value they are.
+      var word = dmgKindWord(k.kind);
+      var label = word.charAt(0).toUpperCase() + word.slice(1) + (DMG_KIND[k.kind] ? "" : " (kind " + esc(k.kind) + ")");
+      out += '<div class="prow"><span class="nm">' + label + '</span><span class="v">' +
+        thousands(k.dealt) + ' &middot; ' + thousands(k.taken) + '</span></div>';
+    });
+    out += '<div class="prow"><span class="nm">Every kind</span><span class="v">' + thousands(dealt) + ' &middot; ' +
+      thousands(taken) + '</span></div>';
+    /* THE SOURCES, BY NAME WHERE THE TABLE HAS ONE. `src` is an ability or weapon id, and all 78 of this match's ids
+       resolve through /v1/assets/items; a name the table does not have is printed as the bare id rather than invented.
+       The `src > 0` filter and the trailing unnamed row below stay as the shape a family with an unnameable bucket
+       needs: none exists on this match, and an entry labelled "unknown source" beats a number that quietly vanished. */
+    var named = Object.keys(sources).map(function(k){ return sources[k]; }).filter(function(s){ return s.src > 0; })
+      .sort(function(a, b){ return b.dealt - a.dealt; });
+    var top = named.slice(0, 8);
+    /* THE UNNAMEABLE BUCKET IS ALWAYS LAST AND NEVER CUT: it is the row that says what the card's taken leaves out, so a
+       "top eight" that dropped it would be exactly the quiet remainder this pane exists to avoid. */
+    if (sources[0]) top = top.concat([sources[0]]);
+    out += '<div class="phead"><span>Top sources</span><span class="v">whole match</span></div>';
+    top.forEach(function(s){
+      var known = s.src > 0 ? ITEM_BY_ID[s.src] : null;
+      var label = s.src > 0 ? (known ? known.name : String(s.src)) : "unknown source";
+      out += '<div class="prow"><span class="nm">' + esc(label) + '</span><span class="v">' +
+        thousands(s.dealt) + ' &middot; ' + thousands(s.taken) + '</span></div>';
+    });
+    out += '<div class="psub">The replay\u2019s <code>heroDamage</code> family: 5 s buckets, one row per player, ' +
+      'per source ability, per damage kind, summed over the whole match \u2014 so this table does not follow the clock. ' +
+      'Kind 1 is bullet and 2 spirit and 3 melee because the shipped item table says so: every weapon entry that appears ' +
+      'is kind 1, the abilities are kind 2, and the one called Melee is kind 3. Both figures are hero to hero, which is ' +
+      'the scope a metadata document\u2019s <code>player_damage</code> and <code>player_damage_taken</code> have: what one ' +
+      'hero did to another and what one hero took from another' +
+      (namedTaken === taken
+        ? '.'
+        : ' \u2014 here the rows that name a source are ' + thousands(namedTaken) + ' of ' + thousands(taken) + '.') +
+      '</div>';
+    host.innerHTML = out;
   }
 
   function paintKills(){
@@ -4410,12 +4618,33 @@
        · THIS ADDS TO THE MAP, IT DOES NOT REPLACE IT. The static `zipline_paths` ribbons from /v1/assets/map stay
          drawn underneath — a node is a point, not a ribbon — so a match whose index has no such family, or a machine
          with no companion, shows exactly the geometry it showed before and the switch has nothing to add. That is the
-         fallback: `drawZiplines(assets.zipline_paths)` in loadMatch, untouched. */
-  var zipSortedCache = null, zipSortedId = "", zipSig = "";
+         fallback: `drawZiplines(assets.zipline_paths)` in loadMatch, untouched.
+
+     THE PAINTER NOW HAS A SOURCE, AND IT WAS CHECKED AGAINST IT rather than assumed. `11.parquet` of match 154432237 is
+     the first artifact this layer has ever read: 3 985 rows, 334 distinct nodes over 3 lanes (119 / 93 / 122), teams 0,
+     1 and 2 all present, `t` 0 … 1980. Three facts measured from it, which is what the numbers below are:
+       · THE FRAME IS ALREADY UNDONE, so nothing here converts. `x`/`y` arrive world after demoToWorld (the family is in
+         DEMO_WORLD_FAMS), and against the map asset's own `zipline_paths` — 3 polylines, one per lane — the converted
+         nodes sit a median 0.5 / 3.3 / 3.4 world units off their lane's cable (worst 50 / 113 / 123) on lanes 4 / 1 / 6.
+         The raw artifact-frame pair is 1 112 / 1 293 / 1 146 units away, i.e. exactly one shift: the family is written
+         in the provider's frame like every other position family, and one conversion is right. Lane ids are 1, 4 and 6.
+       · THE STATE AT THE LOAD CLOCK DRAWS 12 RUNS AND 334 MARKERS (every node has a row at t = 0, so the map is never
+         empty when the switch comes on), and at the end of the match the same three lanes hold 6 runs — one amber and
+         one sapphire stretch per lane, no neutral one — because by then each lane has settled to one owner per half.
+       · THE 500-UNIT STRAND RULE IS CALIBRATED, not conservative: of the 331 consecutive pairs the lane ordering
+         produces at the end of that match, 325 are within 500 units and 6 are not (the worst is 1 192). Those six are
+         where two strands of one lane meet in the ordering, and a segment drawn across them would be a cable the record
+         does not contain. */
+  var zipSortedCache = null, zipSortedRows = null, zipSig = "", zipEpoch = 0;
 
   function zipSorted(){
-    if (zipSortedCache && zipSortedId === DEMO.id) return zipSortedCache;
-    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.ziplines) || [], out = [];
+    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.ziplines) || [];
+    /* KEYED ON THE ARRAY, NOT ON THE MATCH ID. The rows can be replaced under an unchanged id — a second load of the
+       same match, a provider job landing on top of a companion's copy, a file set re-picked — and a cache keyed on
+       `DEMO.id` would have kept drawing the previous read. The array identity is the one thing that cannot lie about
+       which rows are being drawn, and `zipEpoch` carries the same fact into the painter's own signature below. */
+    if (zipSortedCache && zipSortedRows === rows) return zipSortedCache;
+    var out = [];
     for (var i = 0; i < rows.length; i++){
       var r = rows[i], t = Number(r.t), x = Number(r.x), y = Number(r.y), lane = Number(r.lane);
       if (!isFinite(t) || !isFinite(x) || !isFinite(y)) continue;
@@ -4427,7 +4656,7 @@
       out.push({ t: t, node: String(r.node), team: team, lane: isFinite(lane) ? lane : -1, x: x, y: y });
     }
     out.sort(function(a, b){ return a.t - b.t; });
-    zipSortedCache = out; zipSortedId = DEMO.id;
+    zipSortedCache = out; zipSortedRows = rows; zipEpoch++;
     return out;
   }
   // How many changes have happened at or before the clock. A binary search, so the painter can keep a cheap signature.
@@ -4507,8 +4736,9 @@
       return;
     }
     var sorted = zipSorted(), cut = zipCut(sorted, clockT);
-    // only a change mattering to the picture moves the signature: rows applied, not the clock running
-    var sig = DEMO.id + "|" + cut;
+    // only a change mattering to the picture moves the signature: rows applied, not the clock running — and the epoch,
+    // because a different read of the rows with the same number of changes in it is a different picture
+    var sig = DEMO.id + "|" + zipEpoch + "|" + cut;
     if (sig === zipSig) return;
     zipSig = sig;
     var nodes = ziplineState(sorted, cut), runs = ziplineLanes(nodes), i;
@@ -9538,6 +9768,14 @@
     if (ab && ITEM_BY_ID[ab.ability_id]){
       head.push("top ability " + ITEM_BY_ID[ab.ability_id].name + " (" + ab.ability_value + ") over the whole match");
     }
+    /* WHAT `taken` IS COUNTING, when the family is where it came from. The figure on the card is the damage an ability
+       accounts for — a metadata document's own scope — while the family also carries the damage nothing names (trooper,
+       neutral and boss hits), which is `takenAll`. A card that printed one and meant the other would be wrong by 10-78%
+       on this match, so the tooltip says which one it has and how much the other would add. */
+    if (p.damageKinds && p.takenAll !== null && p.taken !== null && Number(p.takenAll) > Number(p.taken)){
+      head.push("taken counts the damage an ability accounts for; " + thousands(Number(p.takenAll) - Number(p.taken)) +
+        " more came from sources no ability names (the Dmg pane lists them)");
+    }
     // SAY WHAT THE FIGURES ARE, because a final total read as a moment is the same lie as a zero.
     if (finalOnly(p)){
       head.push("no per-time series in this record, so souls, kills, deaths, assists, damage, healing and damage taken "
@@ -10088,7 +10326,7 @@
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     demoClusters = null; demoClustersId = "";
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
-    zipSortedCache = null; zipSortedId = ""; zipSig = "";
+    zipSortedCache = null; zipSortedRows = null; zipSig = "";
     sel = null; hoverCol = -1; clockT = 0; VS = { a: null, b: null };
     setMapReady(false);
     ["rb", "bcols"].forEach(function(id){

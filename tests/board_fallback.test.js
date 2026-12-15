@@ -1161,6 +1161,106 @@ test("fog of war and the board are the same frame: the fog icon sits on the hero
   assert.deepStrictEqual(problems, [], "the fog layer and the board disagree about the frame:\n  " + problems.join("\n  "));
 });
 
+/* ── the damage family: the card's taken and the Dmg pane, through the real page ──────────────────────────────────────
+   `heroDamage` is a RECORD family: it is read once, by boardDocumentFrom, and never painted as a layer — so there is no
+   switch to flip and no marker to count here. What it buys is two readings that used to be empty: the board card's
+   `taken` (the board family has no damage-taken column) and #pane-damage, which was a stub saying the split did not
+   exist in this build.
+
+   WHAT THIS ASSERTS, and what it deliberately does not: the card's figure is checked against the game's own document's
+   `player_damage_taken` — not for equality, because the two are not the same quantity (the page keeps the document's
+   scope and drops the rows no ability accounts for; see boardDamage in js/page.js), but for the relation the page's own
+   comment states, so a change in what the family means cannot leave that comment standing. The pane is checked for
+   internal arithmetic — its rows against its own total — because the artifact's numbers are what the pane prints. */
+const SKIP_DMG = !BOARD_DIR.dir || !fs.existsSync(path.join(BOARD_DIR.dir, "12.parquet"))
+  ? "no heroDamage artifact (12.parquet) in the fixture set: the card and #pane-damage read nothing"
+  : SKIP;
+test("the card's damage taken and the Dmg pane are read from the heroDamage family", { skip: SKIP_DMG }, async (t) => {
+  const page = await caseAPage();
+  const entries = rosterEntries(page);
+  assert.equal(entries.length, EXPECT_PLAYERS, "the roster is not twelve players");
+
+  // 1. every card has a taken figure, and it is the family's named-source sum — never a zero standing in for absent
+  const missing = entries.filter((e) => e.taken === null || e.taken === undefined).map((e) => e.slot);
+  assert.deepEqual(missing, [], "these slots read no damage taken at all, so the family did not reach the record");
+  const zero = entries.filter((e) => Number(e.taken) === 0).map((e) => e.slot);
+  assert.deepEqual(zero, [], "these slots took no damage for a whole match, which is not what the artifact says");
+
+  /* 1b. AND THE SAME FIGURE RIDES ON THE SAMPLES, which is what the card reads at a clock: `sampleBits` asks the sample
+     `at or before t` for `player_damage_taken`, so the key has to be there for every sample from the family's first
+     bucket on — and absent before it, because a 0 there would print "0 taken" for the opening seconds of the match. */
+  const sampleProblems = [];
+  for (const entry of entries) {
+    const withKey = entry.stats.filter((s) => s.player_damage_taken !== undefined);
+    if (!withKey.length) { sampleProblems.push(`slot ${entry.slot}: no sample carries a taken figure at all`); continue; }
+    const firstWith = Number(withKey[0].time_stamp_s);
+    for (const s of entry.stats) {
+      const has = s.player_damage_taken !== undefined;
+      if (!has && Number(s.time_stamp_s) >= firstWith) sampleProblems.push(`slot ${entry.slot}: the sample at ${s.time_stamp_s} s has no taken, but one at ${firstWith} s does`);
+      if (has && !isFinite(Number(s.player_damage_taken))) sampleProblems.push(`slot ${entry.slot}: the sample at ${s.time_stamp_s} s carries a taken that is not a number`);
+    }
+    const last = withKey[withKey.length - 1];
+    if (Number(last.player_damage_taken) !== Number(entry.taken)) {
+      sampleProblems.push(`slot ${entry.slot}: the last sample says ${last.player_damage_taken} taken, the card's final says ${entry.taken}`);
+    }
+  }
+  assert.deepStrictEqual(sampleProblems, [], "the samples do not carry the card's taken:\n  " + sampleProblems.join("\n  "));
+  const firstSampleWith = Math.min(...entries.map((e) => Number((e.stats.filter((s) => s.player_damage_taken !== undefined)[0] || {}).time_stamp_s) || Infinity));
+  assert.ok(firstSampleWith <= 20, `no card has a taken figure before ${firstSampleWith} s, so the opening of the match reads nothing`);
+
+  // 2. and the relation the page states, against the document's own figure for the same slots
+  if (REPO.metadata) {
+    const doc = JSON.parse(REPO.metadata).match_info;
+    const bySlot = new Map(doc.players.map((p) => [Number(p.player_slot), (p.stats || [])[(p.stats || []).length - 1] || {}]));
+    const ratios = [], lines = [];
+    for (const entry of entries) {
+      const last = bySlot.get(Number(entry.slot)) || {};
+      const own = Number(last.player_damage_taken);
+      if (!own) continue;
+      const ratio = Number(entry.taken) / own;
+      ratios.push(ratio);
+      lines.push(`slot ${entry.slot}: ${entry.taken} vs ${own} (x${ratio.toFixed(3)})`);
+    }
+    t.diagnostic("card taken vs the document: " + lines.join("; "));
+    assert.ok(ratios.length >= EXPECT_PLAYERS - 1, `only ${ratios.length} slots could be compared with the document`);
+    const mean = ratios.reduce((x, y) => x + y, 0) / ratios.length;
+    t.diagnostic(`mean ratio ${mean.toFixed(3)}`);
+    assert.ok(mean > 0.95 && mean < 1.2, `the card's taken is x${mean.toFixed(2)} of the document's — the family's meaning moved`);
+    assert.ok(Math.max(...ratios) < 1.4, `one card reads x${Math.max(...ratios).toFixed(2)} of the document's figure`);
+  } else {
+    t.diagnostic("no metadata document on this machine: the taken figures are asserted for presence, not for their relation");
+  }
+
+  /* 3. the pane. Three named kinds, kind 7 which the table does not name, and its own rows adding up to its own total. */
+  const pane = page.html("pane-damage");
+  const flat = textOf(pane);
+  for (const needle of ["Damage by type", "Bullet", "Spirit", "Melee", "Top sources"]) {
+    assert.ok(flat.indexOf(needle) >= 0, `#pane-damage does not mention ${needle}: ${flat.slice(0, 160)}`);
+  }
+  assert.ok(flat.indexOf("not wired in this build") < 0, "#pane-damage still says the split is not wired in");
+  const num = (s) => Number(String(s).replace(/[\s\u2212]/g, "").replace(/,/g, "")) || 0;
+  const kindRows = {};
+  for (const m of pane.matchAll(/<span class="nm">(Bullet|Spirit|Melee|Other(?: \(kind \d+\))?)<\/span><span class="v">([^<]*)<\/span>/g)) {
+    const pair = m[2].split("&middot;");
+    kindRows[m[1]] = { dealt: num(pair[0]), taken: num(pair[1]) };
+  }
+  const totalRow = /<span class="nm">Every kind<\/span><span class="v">([^<]*)<\/span>/.exec(pane);
+  assert.ok(totalRow, "#pane-damage has no total row");
+  const totalPair = totalRow[1].split("&middot;");
+  const dealtSum = Object.keys(kindRows).reduce((n, k) => n + kindRows[k].dealt, 0);
+  const takenSum = Object.keys(kindRows).reduce((n, k) => n + kindRows[k].taken, 0);
+  assert.ok(dealtSum > 0 && takenSum > 0, "the pane's kind rows are empty");
+  assert.equal(dealtSum, num(totalPair[0]), "the kind rows do not add up to the pane's own dealt total");
+  assert.equal(takenSum, num(totalPair[1]), "the kind rows do not add up to the pane's own taken total");
+  t.diagnostic("#pane-damage: " + Object.keys(kindRows).map((k) => k + " " + kindRows[k].dealt + "/" + kindRows[k].taken).join(", ") +
+    " — total " + dealtSum + "/" + takenSum);
+  /* the pane's taken total is the cards' own, to the digit — both are the whole family now that no row is unnameable.
+     If a future extractor writes a `src` 0 bucket again the pane's total goes wider than the cards' by exactly that
+     bucket, and this is the line that says so. */
+  const cardTaken = entries.reduce((n, e) => n + (Number(e.taken) || 0), 0);
+  assert.equal(takenSum, cardTaken, "the pane's taken and the cards' taken are no longer the same figure");
+});
+
 /* ── the derived objective falls, against the document's own objectives[] ─────────────────────────────────────────────
    A replay-only match has no `objectives[]`, so the page derives falls from the `objectives` family: a class that stops
    appearing has stopped existing, and the fall is the last 10 s bucket that class was seen in. That is a coarser fact
@@ -1896,9 +1996,17 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
   say("  NOT LOSSES, or not visible in this run:");
   say(`    - the twelve cards exist in both, and the hero name on the card is the same (${quoted(pA.who)}). The account line is blank in`);
   say(`      both: /players/steam answers 404 in both runs, so neither source names a player.`);
-  say(`    - #pane-stats, #pane-creeps, #pane-damage, #pane-net carry the SAME text in both runs (souls and K/D/A read 00:00 because the`);
+  say(`    - #pane-stats, #pane-creeps and #pane-net carry the SAME text in both runs (souls and K/D/A read 00:00 because the`);
   say(`      clock is at 0). #pane-kills differs only by the duration in its own header: A ${quoted(paneState.kills.a.slice(0, 44))} / ` +
     `B ${quoted(paneState.kills.b.slice(0, 44))}.`);
+  /* #pane-damage IS NOT THE SAME ANY MORE, and it is the one place this run shows a replay carrying something a document
+     cannot: the `heroDamage` family. A's record is the replay, whose rows carry a damage KIND per player per source
+     ability; B's is the game's own document, which carries a damage MATRIX (who hit whom, by source) and no type column
+     at all. Different tables — not the same table missing on one side. */
+  say(`    - #pane-damage DIFFERS, and it is the one pane where A has more than B: ${paneState.damage.a.length}ch in A against`);
+  say(`      ${paneState.damage.b.length}ch in B. A reads ${quoted(paneState.damage.a.slice(0, 60))} — the \`heroDamage\` family's own`);
+  say("      bullet / spirit / melee split, summed over the match; B's document has no damage-type rows to print, so it says");
+  say(`      so (${quoted(paneState.damage.b.slice(0, 52))}). That is a gain in A, not a loss.`);
   /* DISTINCT MOMENTS, not node creations: the band is rebuilt whenever something it shows changes — a derived objective
      fall lands a moment after the roster — so the same kill marker is created more than once in a replay-only run. */
   const killA = killMarkerTexts(A).length;
@@ -1916,9 +2024,18 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
   }
   say(`    - the settings row: ${differing.length} id'd control(s) differ, and no control is disabled or emptied in A — the page writes the`);
   say("      same text/title into every id'd setting in both runs. Controls with no id receive no state in this harness (section 2).");
-  say("    - DAMAGE TAKEN is invisible at the load clock: the card's .nums line reads \"—\" in both runs, so neither the presence");
-  say("      nor the absence of a taken/healing split is drawn here. The records do differ (the board family has no damage-taken");
-  say("      column; the document carries player_damage_taken), but this run cannot show it.");
+  /* DAMAGE TAKEN USED TO BE A MISSING COLUMN. It is now a figure with a clock in front of it, and the difference is
+     worth stating precisely, because "the card reads — in both runs" is still true here for two different reasons:
+     A's damage family starts at t = 5 s and B's document's stats[] start at 180 s, and this harness never moves the
+     clock off 0. What the two RECORDS carry is measured (`boardDamage` in js/page.js says how): A's
+     `player_damage_taken` is the sum of the family's rows that name a source, a mean x1.08 of the document's own
+     figure over the twelve players (worst +27%, slot 9); summing every row instead — `damage_taken_all` — is a mean
+     x1.32 of it, because that also counts trooper, neutral and boss damage, which the document has no counter for. */
+  say("    - THE CARD'S TAKEN IS STILL \"—\" AT THE LOAD CLOCK in both runs, and no longer for want of a column: A's first");
+  say("      damage bucket is t = 5 s and B's first stats sample is at 180 s, and this clock never leaves 0. What the two");
+  say("      records carry is no longer the same question: A now has a taken figure and B always did, and the two agree to a");
+  say("      mean x1.08 over the twelve players (the family's rows that name a source, against player_damage_taken) — the");
+  say("      wider sum, every row counted, is x1.32 of it. Neither is a loss; both are stated in boardDamage.");
   say("    - THE MAP PING'S PLACE IS NOT COMPARABLE IN THIS RUN: no death ring is drawn at 00:00 in either run (a ring");
   say("      lingers for DEATH_LINGER seconds of match time, and this clock never leaves 0), so neither the presence nor the");
   say("      place of A's pings is shown here. THE TWO SOURCES DO NOT SHARE A FRAME EITHER, and that is a real difference:");
