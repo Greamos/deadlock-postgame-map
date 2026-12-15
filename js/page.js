@@ -10954,7 +10954,12 @@
      seconds before the map, and holds the clock so nothing plays while it is covered.
      A click or any key skips it, and it happens once per match per document: re-reading the same match does not replay
      it. A page with no players — the picker, a failed load — never sees it at all. */
-  var VEIL_HOLD_MS = 3400, VEIL_OPEN_MS = 820, veilTimer = 0, veilSeen = {}, veilRestore = null;
+  var VEIL_HOLD_MS = 3400, VEIL_OPEN_MS = 820, veilTimer = 0, veilSeen = {};
+  /* WHO PAUSED THE CLOCK, ONCE. Two matches opened seconds apart used to leave the page paused for ever: the first
+     sheet remembered "it was playing", the second sheet captured the false the first one had just written, and when
+     both came down neither remembered to start again. Measured in game as `paintms=0 paints=0 frames=300` — a page
+     running at 60 fps and painting nothing. The pause is owned by whether a sheet is up, not by whichever sheet it is. */
+  var veilUp = false, veilWasPlaying = false;
 
   function syncPlayButton(){
     var b = document.getElementById("btnPlay");
@@ -10993,12 +10998,12 @@
     host.hidden = false;
     if (veilTimer){ clearTimeout(veilTimer); veilTimer = 0; }
     // the clock waits: the map is warm behind the sheet and nobody has looked at it yet
-    var wasPlaying = playing;
+    if (!veilUp){ veilWasPlaying = playing; veilUp = true; }
     playing = false;
     syncPlayButton();
-    veilRestore = function(){ if (wasPlaying){ playing = true; syncPlayButton(); } };
     requestAnimationFrame(function(){ host.classList.add("in"); });
     veilTimer = setTimeout(veilOpen, VEIL_HOLD_MS);
+    try { document.title = "2DPS-ERROR: veil up " + (one.length + two.length) + " cards"; } catch (e) {}
   }
   function veilOpen(){
     var host = document.getElementById("vsveil");
@@ -11009,9 +11014,13 @@
       host.classList.remove("in", "open");
       host.innerHTML = "";
       host.hidden = true;
-      var restore = veilRestore;
-      veilRestore = null;
-      if (restore) restore();
+      // the sheet is gone: whoever was playing when it went up plays again, and only then
+      if (veilUp){
+        veilUp = false;
+        if (veilWasPlaying){ playing = true; syncPlayButton(); }
+        veilWasPlaying = false;
+        try { document.title = "2DPS-ERROR: veil gone playing=" + (playing ? 1 : 0); } catch (e) {}
+      }
     }, VEIL_OPEN_MS);
   }
   document.addEventListener("keydown", function(){ veilOpen(); }, true);
