@@ -55,7 +55,10 @@ function sliceFunction(src, name) {
   throw new Error(`unbalanced body for ${name}`);
 }
 
-const FLIGHT = ["probeOnce", "retryProbe", "companionArrived", "probeLocal"];
+/* `probeAt` joined the flight on 2026-12-16: the probe now asks two addresses (`probeOnce` asks the public box when
+   loopback does not answer), so the once-one-function probe became a body plus a caller. The slice list moves with it,
+   which is the failure this file was built to produce rather than test a stale copy. */
+const FLIGHT = ["probeAt", "probeOnce", "retryProbe", "companionArrived", "probeLocal"];
 const CODE = FLIGHT.map((n) => sliceFunction(SOURCE, n)).join("\n");
 // the module-level constant the flight closes over and that lives outside the slice
 assert.ok(/var LOCAL_PROBE_WAITS = \[250, 500, 1000\];/.test(SOURCE), "the retry waits changed: re-read this test");
@@ -67,11 +70,16 @@ function harness(sequence) {
     calls: 0,
     pings: 0,
     loads: [],
-    LOCAL: { ok: false, why: "not asked", root: "", until: 0 },
+    bases: [],
+    LOCAL: { ok: false, why: "not asked", root: "", until: 0, home: true },
   };
-  const fetchIn = () => {
+  // which base each attempt was made against, in order: the whole point of the second source
+  const PUBLIC = "https://poststats.example";
+  const fetchIn = (url) => {
+    state.bases.push(String(url).replace(/\/health$/, ""));
     const n = state.calls++;
-    const step = Array.isArray(sequence) ? sequence[Math.min(n, sequence.length - 1)] : sequence;
+    const steps = sequence === "public" ? ["down", "up"] : sequence === "both-down" ? "down" : sequence;
+    const step = Array.isArray(steps) ? steps[Math.min(n, steps.length - 1)] : steps;
     if (step === "up") {
       return Promise.resolve({
         ok: true,
@@ -82,13 +90,14 @@ function harness(sequence) {
     return Promise.reject(new Error("connection refused"));
   };
   const factory = new Function(
-    "LOCAL", "LOCAL_BASE", "LOCAL_TIMEOUT_MS", "LOCAL_PROBE_WAITS", "fetchIn", "pingLocal",
+    "LOCAL", "LOCAL_BASE", "PUBLIC_BASE", "LOCAL_TIMEOUT_MS", "LOCAL_PROBE_WAITS", "fetchIn", "pingLocal",
     "HASH", "MATCH", "filesHave", "loadInto",
     "var localProbe = null;\n" + CODE + "\nreturn { probeLocal: probeLocal, companionArrived: companionArrived };"
   );
   const api = factory(
     state.LOCAL,
     "http://127.0.0.1:47615",
+    sequence === "public" || sequence === "both-down" ? PUBLIC : "",
     2000,
     [250, 500, 1000],
     fetchIn,
@@ -154,4 +163,33 @@ test("a healthy first probe spends one request and schedules no retry", async ()
   assert.equal(h.state.calls, 1);
   await wait(1200);
   assert.equal(h.state.calls, 1, "nothing was spent on retries that a healthy companion made pointless");
+});
+
+/* THE SECOND ADDRESS. A reader who has installed nothing is the common case for a mod somebody downloaded from
+   GameBanana, and the page owes them the replay layers as much as it owes the owner a fast one. So: loopback is asked
+   first and, when it does not answer, the public box is asked before the page gives up and draws the provider's view.
+   Two requests, not four-and-a-half, and `LOCAL_BASE` moves to the box that answered so every later read follows. */
+test("with no loopback companion, the public box is asked once and answers the session", async () => {
+  const h = harness("public");
+  const up = await h.api.probeLocal();
+  assert.equal(up, true, "the public box's answer is the probe's answer");
+  assert.equal(h.state.calls, 2, "one refused loopback attempt, one public one");
+  assert.deepEqual(h.state.bases, ["http://127.0.0.1:47615", "https://poststats.example"],
+    "loopback first, the public box second, in that order");
+  assert.equal(h.state.LOCAL.ok, true);
+  assert.equal(h.state.LOCAL.home, false, "the header must not claim this machine answered");
+  assert.equal(h.state.pings, 1, "the public box is told about the match, so it parses it for the next reader");
+  // the caller reads the match itself after a probe that resolved `true`, exactly as a first-try loopback success
+  // works: `companionArrived` is the retry path's repair, not the first attempt's.
+  assert.deepEqual(h.state.loads, [], "a probe that answered on its own does not re-read anything");
+});
+
+test("both addresses down is four attempts each, and the honest wording", async () => {
+  const h = harness("both-down");
+  const up = await h.api.probeLocal();
+  assert.equal(up, false);
+  await wait(2200);
+  assert.equal(h.state.calls, 8, "four attempts, each asking both addresses");
+  assert.equal(h.state.LOCAL.ok, false);
+  assert.equal(h.state.LOCAL.why, "not running");
 });
