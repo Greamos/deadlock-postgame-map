@@ -116,7 +116,9 @@
 
   /* presentation numbers the menu exposes */
   var TRAIL_LEN = 300, TRAIL_STEP = 1, TRAIL_W = 2.4, DEATH_LINGER = 30;
-  var NUM_VALUES = { TRAIL_LEN:300, TRAIL_STEP:1, TRAIL_W:2.4, DEATH_LINGER:30 };
+  /* Two sizes the map used to hard-code: the radius of a trooper dot, and a multiplier on the player marker. */
+  var MINION_R = 1.9, MARK_SCALE = 1;
+  var NUM_VALUES = { TRAIL_LEN:300, TRAIL_STEP:1, TRAIL_W:2.4, DEATH_LINGER:30, MINION_R:1.9, MARK_SCALE:1 };
   /* ---------------- the map settings, which used to reset on every launch ----------------
      The panel is recreated from nothing each time it opens, so anything the reader changed was gone by the next match:
      the four layer switches, the heat layer, the art mode and the four trail numbers. Calibration already survived in
@@ -132,7 +134,8 @@
       layers[sw.dataset.layer] = sw.classList.contains("on");
     });
     return { heat: !!heatOn, layers: layers, art: artMode || "",
-             nums: { TRAIL_LEN: TRAIL_LEN, TRAIL_STEP: TRAIL_STEP, TRAIL_W: TRAIL_W, DEATH_LINGER: DEATH_LINGER } };
+             nums: { TRAIL_LEN: TRAIL_LEN, TRAIL_STEP: TRAIL_STEP, TRAIL_W: TRAIL_W, DEATH_LINGER: DEATH_LINGER,
+                     MINION_R: MINION_R, MARK_SCALE: MARK_SCALE } };
   }
   function uixSave(){
     try { localStorage.setItem(UIX_KEY, JSON.stringify(uixSnapshot())); } catch (e) { /* no store */ }
@@ -172,7 +175,14 @@
     TRAIL_LEN:    { min:30, max:900, step:1,   fmt:function(v){ return v + " s"; },          apply:function(v){ TRAIL_LEN = v; } },
     TRAIL_STEP:   { min:1,  max:60,  step:1,   fmt:function(v){ return v + " s"; },          apply:function(v){ TRAIL_STEP = v; } },
     TRAIL_W:      { min:1,  max:5,   step:0.2, fmt:function(v){ return v.toFixed(1) + " px"; }, apply:function(v){ TRAIL_W = v; } },
-    DEATH_LINGER: { min:5,  max:60,  step:1,   fmt:function(v){ return v + " s"; },          apply:function(v){ DEATH_LINGER = v; } }
+    DEATH_LINGER: { min:5,  max:60,  step:1,   fmt:function(v){ return v + " s"; },          apply:function(v){ DEATH_LINGER = v; } },
+    /* The trooper dot's radius. The group is cached per game second, so a size change has to drop that cache or the
+       next repaint of the same second would return early and keep the old circles. */
+    MINION_R:     { min:0.8, max:5,  step:0.2, fmt:function(v){ return v.toFixed(1) + " px"; }, apply:function(v){ MINION_R = v; minionSig = ""; paintDemo(); } },
+    /* A multiplier on the player marker, big one included: the ring, the nose, the health badge and the portrait are
+       all sized from --mark / --mark-big in the sheet, so one variable moves the whole marker rather than a piece. */
+    MARK_SCALE:   { min:0.6, max:2,  step:0.1, fmt:function(v){ return "\u00d7" + v.toFixed(1); }, apply:function(v){ MARK_SCALE = v;
+                     document.documentElement.style.setProperty("--mark-scale", String(v)); } }
   };
 
   /* ---------------- the real data: api.deadlock-api.com ----------------
@@ -2358,7 +2368,7 @@
      not, DEMO stays {ok:false} and every painter below returns immediately, so a machine without a companion draws
      exactly what it drew before. */
   var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
-  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false, fow: false };
+  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: false, fow: false };
   // the bucket width each family is written with (`minions` is a 1 Hz sample, not a bucket), and the families this
   // page knows how to draw: an artifact whose id is not in this list is ignored, never guessed at.
   //
@@ -4866,13 +4876,13 @@
       var d = dots[i];
       // the two side colours the whole page uses, and the same opacity whether a dot is interpolated or held: a held
       // dot is still a real sighting, and dimming it would invent a confidence the record does not carry
-      host.appendChild(svgEl("circle", { cx: plotX(d.x), cy: plotY(d.y), r: 1.9,
+      host.appendChild(svgEl("circle", { cx: plotX(d.x), cy: plotY(d.y), r: MINION_R,
         fill: d.team === 1 ? "rgba(77,127,224,.88)" : "rgba(232,146,12,.88)" }));
     }
   }
 
   function paintDemo(){
-    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false };
+    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: false };
     var sig = (DEMO.id || "-") + "|" + (on.creeps ? 1 : 0) + (on.boss ? 1 : 0) + (on.neutral ? 1 : 0) +
       (on.hp ? 1 : 0) + (on.minions ? 1 : 0) + (on.ziplines ? 1 : 0) + "|" + bucketNow(30) + "|" + bucketNow(60);
     if (sig === demoSig) return;
@@ -5780,6 +5790,9 @@
   fileLoaded();
 
   Array.prototype.forEach.call(document.querySelectorAll(".sw[data-demo]"), function(sw){
+    // the switch follows the value, not the other way round: a layer that starts on must not paint a switch that
+    // says off, and the legend key follows with it
+    sw.classList.toggle("on", !!DEMO_ON[sw.getAttribute("data-demo")]);
     sw.addEventListener("click", function(){
       if (!DEMO.ok) return;
       var k = sw.getAttribute("data-demo");

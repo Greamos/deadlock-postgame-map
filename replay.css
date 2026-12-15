@@ -30,9 +30,10 @@
      only change the plot's size against the map's art; growing the band's height would take that height off the map.
      Everything here grows into slack that already existed, so no viewport gets a smaller map for it. */
   --grow:1.12;
-  --mark:calc(22px*var(--grow));           /* 24.6px - a hero's ring on the map, was 22 */
+  --mark-scale:1;                          /* the player marker's own size knob, set by the settings row */
+  --mark:calc(22px*var(--grow)*var(--mark-scale));      /* 24.6px - a hero's ring on the map, was 22 */
   --mark-face:calc(16px*var(--grow));      /* 17.9px - the hero's own minimap icon inside it, was 16 */
-  --mark-big:calc(26px*var(--grow));       /* 29.1px - the focused player's ring, was 26 */
+  --mark-big:calc(26px*var(--grow)*var(--mark-scale));  /* 29.1px - the focused player's ring, was 26 */
   --mark-big-face:calc(18px*var(--grow));  /* 20.2px - and his icon, was 18 */
   --av:calc(20px*var(--grow));             /* 22.4px - a timeline portrait, was 20 */
   --face:calc(28px*var(--grow));           /* 31.4px - a board row's portrait, was 28 */
