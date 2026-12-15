@@ -266,6 +266,7 @@
       return getJSON(API + "/assets/items", TTL_ASSET);
     }).then(function(list){
       absorbItems(list);
+      panesDirty();                        // the icons land after the first paint, so no pane may skip this frame
       paintEvents();                       // the rows that wanted an icon upgrade here, in place
       /* EVERY PANEL THAT DRAWS AN ITEM, not just the board. The dossier, the scoreboard and VS were drawn before this
          table landed and kept their placeholders for ever, which is what "the build items dont work" looked like on the
@@ -531,6 +532,7 @@
   /* Late names repaint only what shows them; nothing is rebuilt that does not carry one. */
   function namesArrived(){
     if (!players.length) return;
+    panesDirty();                          // a name is drawn by the feed, the net pane and the stats pane
     buildMarkers();
     paintMarkers();
     paintStats();
@@ -2189,25 +2191,28 @@
         if (fams[i].id === "heroDamage") damage = fams[i];
       }
       if (!board) throw new Error("the companion lists no board family for this match");
-      var take = function(f){
+      var take = function(f, optional){
         if (!f) return Promise.resolve(null);
         return localAnswer(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS,
           "the " + f.id + " artifact").then(function(r){
           if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
           return r.arrayBuffer();
-        }).then(function(buf){ return parquetRows(new Uint8Array(buf)); });
+        }).then(function(buf){ return { id: f.id, buf: buf, optional: optional !== false }; });
       };
       // The board is the record and its absence is fatal; the build, the deaths, the result and the damage are optional
       // parts of it, because a match whose item stream, death feed, result row or damage family is missing is still a
       // match. One missing artifact must not cost the roster.
       return Promise.all([
-        take(board),
+        take(board, false),
         take(items).catch(function(){ return null; }),
         take(deaths).catch(function(){ return null; }),
         take(result).catch(function(){ return null; }),
         take(damage).catch(function(){ return null; })
-      ]).then(function(parts){
-        return boardDocumentFrom(parts[0], parts[1], parts[2], id, parts[3], parts[4]);
+      ]).then(function(held){
+        // A family that did not arrive is a job with no bytes, which decodeEach answers with `rows: null`.
+        return decodeEach(held.map(function(h){ return h || { id: "", buf: null, optional: true }; }));
+      }).then(function(parts){
+        return boardDocumentFrom(parts[0].rows, parts[1].rows, parts[2].rows, id, parts[3].rows, parts[4].rows);
       });
     });
   }
@@ -2709,7 +2714,33 @@
      creepCells falls back to the single centroid, and losing one family must never cost the others. A LOCAL family is
      optional by construction — an artifact that is not served, or does not decode, is simply absent, because the five
      families the provider path also carries must not fail for it. */
+  /* ONE ARTIFACT PER TURN. `parquetRows` is synchronous, and the whole set is a quarter of a second of it: measured on
+     match 154962556, 13 artifacts, 2 272 kB, 125 135 rows, 269 ms — of which `board` is 162 ms and `minions` 72 ms.
+     Decoded in one go that is the freeze at every open. This decodes nothing differently: the same bytes, the same
+     reader, the same rows. It only puts a turn between two artifacts so the engine composites in between and the map
+     is on screen while the layers arrive. Smallest first, because the cheap families' dots are what a reader sees
+     before the two heavy ones are ready. A family that is optional answers `rows: null` when its bytes are missing or
+     it will not decode; one that is required rejects, exactly as the single-shot decode did. */
+  function decodeEach(jobs){
+    var order = jobs.map(function(job, i){ return { job: job, i: i }; })
+      .sort(function(a, b){ return (a.job.buf ? a.job.buf.byteLength : 0) - (b.job.buf ? b.job.buf.byteLength : 0); });
+    var out = [], n = 0;
+    return new Promise(function(resolve, reject){
+      function next(){
+        if (n >= order.length){ resolve(out); return; }
+        var held = order[n++], job = held.job, rows = null;
+        try { rows = job.buf ? parquetRows(new Uint8Array(job.buf)) : null; }
+        catch (e) { if (!job.optional){ reject(e); return; } }
+        out[held.i] = { id: job.id, rows: rows };
+        setTimeout(next, 0);
+      }
+      setTimeout(next, 0);
+    });
+  }
+
   function demoArtifacts(fams){
+    // The bytes come first, in parallel, because that is I/O; the decode follows one artifact per turn (decodeEach),
+    // because that is the quarter second which used to block the first paint.
     var jobs = fams.map(function(f){
       // the seam, not the network: a picked file set answers these two paths out of memory
       var read = localAnswer(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS,
@@ -2717,12 +2748,12 @@
         if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
         return r.arrayBuffer();
       }).then(function(buf){
-        return { id: f.id, rows: parquetRows(new Uint8Array(buf)) };
+        return { id: f.id, buf: buf, optional: !!DEMO_LOCAL[f.id] };
       });
       if (!DEMO_LOCAL[f.id]) return read;
-      return read.catch(function(){ return { id: f.id, rows: null }; });
+      return read.catch(function(){ return { id: f.id, buf: null, optional: true }; });
     });
-    return Promise.all(jobs).then(function(parts){
+    return Promise.all(jobs).then(decodeEach).then(function(parts){
       var rows = {}, kept = 0;
       parts.forEach(function(part){
         if (!part.rows) return;
@@ -2906,6 +2937,7 @@
     rows = demoWorldRows(rows);
     DEMO = { ok: true, why: why, id: MATCH.id, q: q, rows: rows };
     demoClusters = null; demoSig = "";
+    panesDirty();               // the damage and trooper panes are built from this set
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
     zipSortedCache = null; zipSortedRows = null; zipSig = "";
     cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id + ":" + demoGrammar(), demoCacheRows(rows));
@@ -3090,9 +3122,9 @@
         if (!r.ok) throw new Error("artifact " + r.status);
         return r.arrayBuffer();
       }).then(function(buf){
-        return { id: job.id, rows: parquetRows(new Uint8Array(buf)) };
+        return { id: job.id, buf: buf };
       });
-    })).then(function(parts){
+    })).then(decodeEach).then(function(parts){
       var rows = {}, kept = 0;
       parts.forEach(function(part){
         if (!part.id || demoProviderIds().indexOf(part.id) < 0) return;
@@ -3374,6 +3406,16 @@
 
   /* ---------------- paints ---------------- */
   var heatSig = "";
+  /* THE PANES HAVE THEIR OWN CLOCKS. `paintAll` runs about four times a second while the clock moves (a 2-game-second
+     window at 8 game seconds per real second), and every pane used to rebuild its markup inside that — 40 feed rows
+     with their titles, the damage table, the objective list — whether or not anything in it had changed. Each pane now
+     keeps the inputs it actually reads, and a frame that would produce the same markup does no work at all. The
+     strings are cheap next to the layout they skip, which is the same argument `setHTML` above already makes.
+     `panesDirty()` is what a late arrival calls: names and item icons land after the first paint, and a pane that
+     skipped the frame they arrived in would keep its placeholders forever. */
+  var evSig = "", dmSig = "", crSig = "", obSig = "", klSig = "", nwSig = "";
+  var evShown = [];            // the rows the feed last rendered, so data-i can name its event
+  function panesDirty(){ evSig = ""; dmSig = ""; crSig = ""; obSig = ""; klSig = ""; nwSig = ""; }
   function paintHeat(){
     var cells = new Array(HEAT_COLS * HEAT_COLS).fill(0);
     for (var i = 0; i < deaths.length; i++){
@@ -3438,10 +3480,21 @@
     return EACH_TRAIL ? "rgb(" + rgbOf(p) + ")" : "";
   }
 
+  /* THE TRAIL INK IS KEPT, NOT REBUILT. This group used to be emptied and repopulated four times a second — a defs,
+     twelve linear gradients with three stops each, and one path per run, all thrown away and recreated on every frame of
+     a playing clock. The geometry changes every frame; the elements never do. So each player owns a pool of gradients
+     and paths that is grown when he needs another run and then reused: the `d`, the gradient's two endpoints and the
+     stroke keep their place and only their values are written. A pooled path that this frame did not use is hidden
+     rather than removed, which is what keeps a filtered or unfocused player from leaving his old trail on the map. */
+  var trailInk = { defs: null, byPlayer: {} };
   function paintTrails(){
-    gTrails.innerHTML = "";
-    var defs = svgEl("defs", {});
-    gTrails.appendChild(defs);
+    if (!trailInk.defs || trailInk.defs.parentNode !== gTrails){
+      gTrails.innerHTML = "";
+      trailInk = { defs: svgEl("defs", {}), byPlayer: {} };
+      gTrails.appendChild(trailInk.defs);
+    }
+    var defs = trailInk.defs;
+    var drew = {};
     players.forEach(function(p){
       if (teamFilter && p.team !== teamFilter) return;
       if (sel !== null && sel !== p.i) return;
@@ -3473,22 +3526,56 @@
       }
       if (run.length > 1) runs.push(run);
       var rgb = rgbOf(p);
+      var box = trailInk.byPlayer[p.i] || (trailInk.byPlayer[p.i] = { grads: [], paths: [] });
+      drew[p.i] = true;
+      var live = {};                  // which pooled runs this frame actually drew, BY INDEX: a run can be skipped
       runs.forEach(function(pts, ri){
         if (pts.length < 2) return;
         var d = pts.map(function(q, i){ return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join(" ");
-        // fade along the trail: transparent at the tail, solid at the head, never a hard cut
         var gid = "trailgrad" + p.i + "_" + ri;
+        // fade along the trail: transparent at the tail, solid at the head, never a hard cut
         var tail = pts[0], tip = pts[pts.length - 1];
-        var grad = svgEl("linearGradient", { id:gid, gradientUnits:"userSpaceOnUse",
-          x1:tail[0], y1:tail[1], x2:tip[0], y2:tip[1] });
-        grad.appendChild(svgEl("stop", { offset:"0%",   "stop-color":"rgba(" + rgb + ",0)" }));
-        grad.appendChild(svgEl("stop", { offset:"45%",  "stop-color":"rgba(" + rgb + ",0.22)" }));
-        grad.appendChild(svgEl("stop", { offset:"100%", "stop-color":"rgba(" + rgb + ",0.75)" }));
-        defs.appendChild(grad);
-        gTrails.appendChild(svgEl("path", { d:d, fill:"none", stroke:"url(#" + gid + ")",
-          "stroke-width":(sel === p.i ? TRAIL_W + 1.1 : TRAIL_W).toFixed(1),
-          "stroke-linecap":"round", "stroke-linejoin":"round", opacity: sel === p.i ? 1 : .9 }));
+        var grad = box.grads[ri];
+        if (!grad){
+          grad = svgEl("linearGradient", { id:gid, gradientUnits:"userSpaceOnUse" });
+          grad.appendChild(svgEl("stop", { offset:"0%" }));
+          grad.appendChild(svgEl("stop", { offset:"45%" }));
+          grad.appendChild(svgEl("stop", { offset:"100%" }));
+          defs.appendChild(grad);
+          box.grads[ri] = grad;
+        }
+        grad.setAttribute("x1", tail[0]); grad.setAttribute("y1", tail[1]);
+        grad.setAttribute("x2", tip[0]);  grad.setAttribute("y2", tip[1]);
+        var stops = grad.childNodes;
+        if (stops[0]) stops[0].setAttribute("stop-color", "rgba(" + rgb + ",0)");
+        if (stops[1]) stops[1].setAttribute("stop-color", "rgba(" + rgb + ",0.22)");
+        if (stops[2]) stops[2].setAttribute("stop-color", "rgba(" + rgb + ",0.75)");
+        var path = box.paths[ri];
+        if (!path){
+          path = svgEl("path", { fill:"none", "stroke-linecap":"round", "stroke-linejoin":"round" });
+          gTrails.appendChild(path);
+          box.paths[ri] = path;
+        }
+        path.setAttribute("d", d);
+        path.setAttribute("stroke", "url(#" + gid + ")");
+        path.setAttribute("stroke-width", (sel === p.i ? TRAIL_W + 1.1 : TRAIL_W).toFixed(1));
+        path.setAttribute("opacity", sel === p.i ? 1 : .9);
+        if (path.style.display === "none") path.style.display = "";
+        live[ri] = true;
       });
+      // whatever this player had last frame and does not have now is hidden, not deleted
+      for (var m = 0; m < box.paths.length; m++){
+        if (live[m]) continue;
+        if (box.paths[m] && box.paths[m].style.display !== "none") box.paths[m].style.display = "none";
+      }
+    });
+    // and a player filtered out of this frame keeps none of his ink on the map
+    Object.keys(trailInk.byPlayer).forEach(function(k){
+      if (drew[k]) return;
+      var box2 = trailInk.byPlayer[k];
+      for (var i2 = 0; i2 < box2.paths.length; i2++){
+        if (box2.paths[i2] && box2.paths[i2].style.display !== "none") box2.paths[i2].style.display = "none";
+      }
     });
   }
 
@@ -3526,6 +3613,12 @@
       el.innerHTML = '<div class="ring"></div><div class="nose"></div>' + face + '<div class="hp">100</div>';
       el.addEventListener("click", function(ev){ ev.stopPropagation(); focusToggle(p.i); });
       markersHost.appendChild(el);
+      /* THE THREE PARTS A FRAME WRITES ARE FOUND ONCE. paintMarkers runs on every frame of a playing clock and used to
+         query for its ring, its nose and its badge each time — thirty-six selectors a frame. They belong to this
+         element, which lives as long as the match does, so they are found here and written by reference. */
+      el.__ring = el.querySelector(".ring");
+      el.__nose = el.querySelector(".nose");
+      el.__hp = el.querySelector(".hp");
       p.el = el;
     });
   }
@@ -3567,8 +3660,8 @@
          the sheet, so no player-coloured border can survive on a map that is drawn by team again. The health badge
          keeps the team colour: it is a reading (100% of that side's health), not an identity. */
       var pcColour = EACH_TRAIL ? "rgb(" + rgbOf(p) + ")" : "";
-      var ring = el.querySelector(".ring");
-      if (ring) ring.style.borderColor = pcColour;
+      var ring = el.__ring;
+      if (ring && ring.__ink !== pcColour){ ring.__ink = pcColour; ring.style.borderColor = pcColour; }
       var q = at(p, clockT), q2 = at(p, Math.min(DURATION, clockT + 15));
       // With the map turned, a point mirrors (left = 100 - left, top = 100 - top) and its direction turns 180deg. The
       // element is never rotated, so the portrait and the HP badge stay upright — that is the whole reason the
@@ -3576,10 +3669,10 @@
       el.style.left = (FLIP ? 100 - q[0] / 10 : q[0] / 10) + "%";
       el.style.top = (FLIP ? 100 - q[1] / 10 : q[1] / 10) + "%";
       var ang = Math.atan2(q2[1] - q[1], q2[0] - q[0]) * 180 / Math.PI + 90 + (FLIP ? 180 : 0);
-      var nose = el.querySelector(".nose");
+      var nose = el.__nose;
       if (nose){ nose.style.transform = "rotate(" + ang + "deg)"; nose.style.borderBottomColor = pcColour; }
-      var hp = el.querySelector(".hp");
-      if (hp) hp.textContent = Math.round(health) + "%";
+      var hp = el.__hp, hpText = Math.round(health) + "%";
+      if (hp && hp.__hp !== hpText){ hp.__hp = hpText; hp.textContent = hpText; }
     });
   }
 
@@ -3698,8 +3791,15 @@
   function paintEvents(){
     var host = document.getElementById("pane-events");
     var shown = EVENTS.filter(function(e){ return e.t <= clockT; }).slice(-40).reverse();
-    if (!shown.length){ host.innerHTML = '<div class="ev"><span class="t">&mdash;</span><span class="tx">nothing yet</span></div>'; return; }
-    setHTML(host, shown.map(function(e){
+    /* The feed changes when a new event crosses the clock, when the focus or the team filter changes, or when a name
+       or an item icon arrives (both call panesDirty). Nothing else in it moves, so nothing else costs a rebuild. */
+    var sig = EVENTS.length + "|" + (shown.length ? shown[0].t : "-") + "|" + shown.length + "|" + sel + "|" +
+      teamFilter + "|" + MATCH.id;
+    if (sig === evSig) return;
+    evSig = sig;
+    if (!shown.length){ setHTML(host, '<div class="ev"><span class="t">&mdash;</span><span class="tx">nothing yet</span></div>'); evShown = shown; return; }
+    evShown = shown;
+    setHTML(host, shown.map(function(e, i){
       /* LOGO + NAME, then the kill's own icon, then logo + name: the two portraits alone said nothing about who was
          who, and the sentence under them repeated both names a third time. The whole sentence is still in the title. */
       var icon = e.kind === "kill" ? killIcon(e) : (ICONS[e.kind] || ICONS.objective);
@@ -3711,24 +3811,47 @@
       var foc = sel !== null && ((e.who && e.who.i === sel) || (e.whom && e.whom.i === sel));
       return '<div class="ev ' + (e.team === 1 ? "amber" : "sapphire") + (foc ? " foc" : (sel !== null ? " off" : "")) +
         '" data-t="' + e.t +
-        '" data-i="' + shown.indexOf(e) + '" title="' + esc(rowTitle(e)) + '">' +
+        '" data-i="' + i + '" title="' + esc(rowTitle(e)) + '">' +
         '<span class="t">' + fmt(e.t) + '</span>' + left + icon + right + ttk + '</div>';
     }).join(""));
-    // a row is a seek: the clock lands on the event and the play stops, so the frame means what was clicked
-    Array.prototype.forEach.call(host.querySelectorAll(".ev[data-t]"), function(row){
-      var ev = shown[Number(row.getAttribute("data-i"))];
-      row.addEventListener("click", function(){
+    /* THE LISTENERS BELONG TO THE HOST, NOT TO THE ROWS. Four per row went down with every rebuild — 40 rows, four
+       times a second, 640 registrations a second that were all thrown away again. One delegated listener answers for
+       whichever row the pointer is on, and `data-i` still names the event it came from, because `evShown` is the array
+       that was rendered. `mouseover`/`mouseout` rather than `mouseenter`/`mouseleave`: only the first pair bubbles. */
+    if (!host.__bound){
+      host.__bound = true;
+      var rowOf = function(ev){ return ev && ev.target && ev.target.closest ? ev.target.closest(".ev[data-t]") : null; };
+      host.addEventListener("click", function(ev){
+        var row = rowOf(ev);
+        if (!row) return;
         seekTo(Number(row.getAttribute("data-t")) || 0);
-        pingEvent(ev);
+        var one = evShown[Number(row.getAttribute("data-i"))];
+        if (one) pingEvent(one);
         row.classList.remove("ack");
         void row.offsetWidth;              // restart the wipe on a repeated click instead of ignoring it
         row.classList.add("ack");
       });
-      row.addEventListener("animationend", function(){ row.classList.remove("ack"); });
+      host.addEventListener("animationend", function(ev){
+        var row = rowOf(ev);
+        if (row) row.classList.remove("ack");
+      });
       // the other half of the tie: hovering a feed row lights the mark for the same moment on the band
-      row.addEventListener("mouseenter", function(){ hotAt(Number(row.getAttribute("data-t")) || 0); });
-      row.addEventListener("mouseleave", clearHot);
-    });
+      host.addEventListener("mouseover", function(ev){
+        var row = rowOf(ev);
+        // `mouseover` fires on every child the pointer crosses, and `mouseenter` fired once per row: the row is the
+        // thing that changed or nothing did
+        if (!row || row === host.__hotRow) return;
+        host.__hotRow = row;
+        hotAt(Number(row.getAttribute("data-t")) || 0);
+      });
+      host.addEventListener("mouseout", function(ev){
+        var row = rowOf(ev);
+        if (!row) return;
+        if (ev.relatedTarget && row.contains(ev.relatedTarget)) return;   // still in this row
+        if (host.__hotRow === row) host.__hotRow = null;
+        clearHot();
+      });
+    }
   }
 
   function paintStats(){
@@ -3748,6 +3871,17 @@
   function paintNet(){
     var host = document.getElementById("pane-net");
     var rows = players.map(function(p){ return { p: p, w: worthAt(p, clockT) }; });
+    /* WHAT THIS PANE SHOWS IS A ROUNDED NUMBER AND A PERCENTAGE. Both were rebuilt four times a second from figures
+       that move every few seconds at best (the record's economy samples are ~3 minutes apart and interpolated), so the
+       key is the pair actually printed: each player's thousands() and its share of the leader. */
+    var maxNw = 1;
+    rows.forEach(function(r){ if (r.w > maxNw) maxNw = r.w; });
+    if (!(maxNw > 0)) maxNw = 1;
+    var sig = MATCH.id + "|" + sel + "|" + teamFilter + "|" + rows.map(function(r){
+      return (r.w === null || r.w === undefined) ? "-" : thousands(r.w) + ":" + Math.round(r.w / maxNw * 100);
+    }).join(",");
+    if (sig === nwSig) return;
+    nwSig = sig;
     var known = rows.filter(function(r){ return r.w !== null && r.w !== undefined; });
     var missing = rows.filter(function(r){ return r.w === null || r.w === undefined; });
     known.sort(function(a, b){ return b.w - a.w; });
@@ -3807,6 +3941,16 @@
   function paintObjectives(){
     var host = document.getElementById("pane-objectives");
     var slots = (ASSET && ASSET.objective_positions) || {};
+    /* THE LIST ONLY CHANGES WHEN A STRUCTURE FALLS. Everything else in it is the asset's own slots, so the key is how
+       many of them are down at this clock, the off-map rows, and the identity of the map asset itself. */
+    var down = 0;
+    Object.keys(OBJ_BY_KEY).forEach(function(k){ var o = OBJ_BY_KEY[k]; if (o && o.t <= clockT) down++; });
+    var offDown = 0;
+    OBJ_OFFMAP.forEach(function(o){ if (o.t && o.t <= clockT) offDown++; });
+    var sig = MATCH.id + "|" + Object.keys(slots).length + "|" + down + "|" + OBJ_OFFMAP.length + "|" + offDown +
+      "|" + sel + "|" + teamFilter;
+    if (sig === obSig) return;
+    obSig = sig;
     var names = Object.keys(slots).sort();
     var out = '<div class="phead"><span>Objectives</span><span class="v">' + names.length + ' slots</span></div>';
     if (!names.length) out += '<div class="prow"><span class="nm">the map asset did not load</span></div>';
@@ -3977,6 +4121,12 @@
 
   function paintCreeps(){
     var host = document.getElementById("pane-creeps");
+    /* Two shapes, one key: the demo's own density (which moves on its 30 s samples) or the fixed lane template that
+       says there is no source. Neither changes between two frames of the same bucket. */
+    var sig = MATCH.id + "|" + (DEMO.ok && DEMO.rows && DEMO.rows.creeps ? "demo:" + bucketNow(30) : "none") +
+      "|" + LANES.length + "|" + teamFilter;
+    if (sig === crSig) return;
+    crSig = sig;
     if (DEMO.ok && DEMO.rows && DEMO.rows.creeps && DEMO.rows.creeps.length){ paintCreepsDemo(host); return; }
     var out = '<div class="phead"><span>Troopers</span><span class="v">' + (LANES.length || 3) + ' lanes</span></div>';
     if (LANES.length){
@@ -4006,6 +4156,11 @@
   function paintDamage(){
     var host = document.getElementById("pane-damage");
     if (!host) return;
+    /* WHOLE MATCH, NOT THE CLOCK — the pane says so two paragraphs up — so it is built once per match and once per
+       change of focus or filter, instead of being rebuilt inside every frame of a playing clock. */
+    var sig = MATCH.id + "|" + players.length + "|" + (DEMO.id || "-") + "|" + sel + "|" + teamFilter;
+    if (sig === dmSig) return;
+    dmSig = sig;
     var kinds = {}, sources = {}, have = false;
     players.forEach(function(p){
       if (!p.damageKinds) return;
@@ -4088,6 +4243,11 @@
 
   function paintKills(){
     var host = document.getElementById("pane-kills");
+    /* The bars are whole-match buckets and cannot move; the list is "kills up to the clock", which changes when a kill
+       passes it. One game second is the finest thing it can show, and one is enough. */
+    var sig = MATCH.id + "|" + DURATION + "|" + COLUMNS + "|" + EVENTS.length + "|" + bucketNow(1) + "|" + sel;
+    if (sig === klSig) return;
+    klSig = sig;
     var buckets = 9, out = "";
     var per = (COLUMNS - 1) / (buckets - 1);
     var max = 1;
@@ -5077,19 +5237,38 @@
     // new pixel: 32 rebuilds of the group per real second at 1x, against a clock that moves 8 game seconds a second.
     // At 1 Hz the same clock asks for 8 a second at 1x, half that at 0.5x, and none while the clock is paused. A seek
     // that lands between two samples still interpolates — that is minionDots' fractional case, not this gate.
-    var sig = DEMO.id + "|" + Math.round(clockT);
+    var sig = DEMO.id + "|" + Math.round(clockT) + "|" + MINION_R;
     if (sig === minionSig) return;
     var dots = minionDots(minionTracks(), clockT);
     minionSig = sig;
-    host.innerHTML = "";
-    for (var i = 0; i < dots.length; i++){
+    /* THE DOTS ARE MOVED, NOT REMADE. Every body alive at this second used to be a fresh <circle> — up to a hundred of
+       them, cleared and recreated on each game second the clock crosses, which at 1x is eight times a real second. A
+       pool is grown to the widest frame the match ever has and then only its coordinates and colour are written; the
+       circles a frame does not need are hidden. Nothing about the picture changes: same radius, same two colours, same
+       opacity for a held position as for an interpolated one. */
+    if (minionPool.length && minionPool[0].parentNode !== host) minionPool = [];   // the host was emptied elsewhere
+    while (minionPool.length < dots.length){
+      var made = svgEl("circle", {});
+      host.appendChild(made);
+      minionPool.push(made);
+    }
+    for (var i = 0; i < minionPool.length; i++){
+      var el = minionPool[i];
+      if (i >= dots.length){
+        if (el.style.display !== "none") el.style.display = "none";
+        continue;
+      }
       var d = dots[i];
       // the two side colours the whole page uses, and the same opacity whether a dot is interpolated or held: a held
       // dot is still a real sighting, and dimming it would invent a confidence the record does not carry
-      host.appendChild(svgEl("circle", { cx: plotX(d.x), cy: plotY(d.y), r: MINION_R,
-        fill: d.team === 1 ? "rgba(77,127,224,.88)" : "rgba(232,146,12,.88)" }));
+      el.setAttribute("cx", plotX(d.x));
+      el.setAttribute("cy", plotY(d.y));
+      el.setAttribute("r", MINION_R);
+      el.setAttribute("fill", d.team === 1 ? "rgba(77,127,224,.88)" : "rgba(232,146,12,.88)");
+      if (el.style.display === "none") el.style.display = "";
     }
   }
+  var minionPool = [];
 
   function paintDemo(){
     var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: false };
@@ -10609,6 +10788,7 @@
     });
     // the caches that decide whether a paint happens at all: a stale one is a blank frame, not a slow one
     heatSig = ""; structSig = ""; demoSig = ""; blocksSig = "";
+    panesDirty();               // every pane key is per match: a new match rebuilds all of them
     // every host that holds per-match ink, emptied rather than overwritten
     ["gHeat", "gTrails", "gDeaths", "gStructures", "gZiplines", "gCamps", "gObjectives", "gFrame",
      "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemZips", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
