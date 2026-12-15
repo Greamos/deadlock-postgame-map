@@ -1662,7 +1662,7 @@
     return { path: pts, hp: hp, jump: jump };
   }
 
-  function boardDocumentFrom(rows, itemRows, deathRows, id){
+  function boardDocumentFrom(rows, itemRows, deathRows, id, resultRows){
     if (!rows || !rows.length) throw new Error("the board family is empty");
     // the record path does not go through demoArtifacts, so the board family's frame is undone here as well; the paths
     // and the death positions below are the two things that would otherwise be drawn from the provider's frame
@@ -1737,7 +1737,23 @@
     /* THE KILL FEED. Every track is in hand by now, so the deaths go on last: a death's place is its victim's own row
        in its own track, which is the only coordinate a `deaths` row can borrow without inventing one. */
     boardDeaths(players, paths, deathRows);
-    return { match_info: { match_id: Number(id), duration_s: last, players: players, from_board: true } };
+    /* WHO WON, AND BY HOW MUCH. The `result` family is two rows, one per side: that side's score and a win flag. The
+       document publishes the same two facts as `winning_team` and `team_score`, so they go into the same fields and
+       every reader below — the strip's winner stamp, the career panel's won/lost, the band's two sides — is unchanged.
+       The score is the game's own `CCItadelTeam.m_iScore`; the game's document carries `team_score: []` for this mode,
+       so nothing external can corroborate it and `result_check` prints that rather than pretending otherwise.
+       A set exported before the family existed has no rows and gets `winning_team: null`, which is what the header
+       already words as "no winner in the record" — never a guess. */
+    var win = null, score = [];
+    (resultRows || []).forEach(function(r){
+      var team = Number(r.team);
+      if (team !== 0 && team !== 1) return;
+      score[team] = Number(r.score);
+      if (Number(r.win) === 1) win = team;
+    });
+    var mi = { match_id: Number(id), duration_s: last, players: players, winning_team: win, from_board: true };
+    if (score.length === 2 && isFinite(score[0]) && isFinite(score[1])) mi.team_score = score;
+    return { match_info: mi };
   }
 
   /* THE DEATHS FAMILY, IN THE DOCUMENT'S OWN SHAPE. One row per hero death — `t victim killer a1..a5 assists headshot`,
@@ -1855,11 +1871,12 @@
     }).then(function(man){
       // the replay names this document carries, before its rows: the roster is drawn from them below
       if (namesFromReplay(man)) namesArrived();
-      var fams = demoManifestFams(man), board = null, items = null, deaths = null;
+      var fams = demoManifestFams(man), board = null, items = null, deaths = null, result = null;
       for (var i = 0; i < fams.length; i++){
         if (fams[i].id === "board") board = fams[i];
         if (fams[i].id === "items") items = fams[i];
         if (fams[i].id === "deaths") deaths = fams[i];
+        if (fams[i].id === "result") result = fams[i];
       }
       if (!board) throw new Error("the companion lists no board family for this match");
       var take = function(f){
@@ -1875,9 +1892,10 @@
       return Promise.all([
         take(board),
         take(items).catch(function(){ return null; }),
-        take(deaths).catch(function(){ return null; })
+        take(deaths).catch(function(){ return null; }),
+        take(result).catch(function(){ return null; })
       ]).then(function(parts){
-        return boardDocumentFrom(parts[0], parts[1], parts[2], id);
+        return boardDocumentFrom(parts[0], parts[1], parts[2], id, parts[3]);
       });
     });
   }
@@ -2230,8 +2248,8 @@
   // These are the FALLBACK widths, for a match with no companion (the provider path, where `DEMO_FAMILIES` below is the
   // plan) — a companion's own index overrides them, because the index describes the rows actually on disk; see
   // demoManifestFams. `fow` is the one local family with no provider counterpart, so 1 is simply its only width now.
-  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1, deaths: 1 };
-  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow", "deaths"];
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1, deaths: 1, result: 1 };
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow", "deaths", "result"];
   /* THE ONE FAMILY THE PROVIDER DOES NOT HAVE, and the reason this list is not the same list as a job's.
      `minions` is one row per body per second — 68,085 rows over 1,994 s of a real match, against 5,066 for the whole
      creepCells family — so it is not an aggregate `/matches/demo/query` returns and it is not something to ask that
@@ -2239,12 +2257,12 @@
      never counted in "one job for N families", never looked for among a job's result urls, and never written to the
      browser cache (see demoCacheRows). Everything below that builds a provider request asks demoProviderIds(), not
      DEMO_DRAW, so growing DEMO_DRAW can never make the page ask api.deadlock-api.com for a family it does not have. */
-  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true, deaths: true };
+  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true, deaths: true, result: true };
   /* THE FAMILIES THAT ARE A RECORD, NOT A LAYER. `board`, `items` and `deaths` are read by the record path — the match's
      roster, scoreboard, band, paths, builds and kill feed — and are never painted as a layer of their own, so the layer
      pass must not spend a megabyte fetching them again on every open. One list, kept beside the one above so the two
      cannot drift far apart. */
-  var DEMO_RECORD = { board: true, items: true, deaths: true };
+  var DEMO_RECORD = { board: true, items: true, deaths: true, result: true };
   /* ---------------- the two frames, and the one place they are reconciled ----------------
      EVERY x/y THE DEMO FAMILIES CARRY IS IN THE PROVIDER'S QUERY FRAME, NOT IN WORLD COORDINATES. The SQL builds
      `cell * 512 + vec + ORIGIN`, and `cell * 512 + vec` is the entity's raw world position plus 32768 (boon's

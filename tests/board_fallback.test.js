@@ -151,6 +151,14 @@ const DEATH_FILE = BOARD_DIR.dir && fs.existsSync(path.join(BOARD_DIR.dir, DEATH
   ? path.join(BOARD_DIR.dir, DEATH_ARTIFACT)
   : null;
 
+/* The winner and the two scores. `10.parquet` in this artifact set: two rows, `t team score win`. Optional on purpose,
+   like the death feed: a set exported before the family existed has no 10.parquet and the page must still say, in its
+   own words, that the record has no winner rather than invent one. */
+const RESULT_ARTIFACT = "10.parquet";
+const RESULT_FILE = BOARD_DIR.dir && fs.existsSync(path.join(BOARD_DIR.dir, RESULT_ARTIFACT))
+  ? path.join(BOARD_DIR.dir, RESULT_ARTIFACT)
+  : null;
+
 const STORE_DIR = path.join(os.homedir(), ".local", "share", "poststats-local");
 const METADATA = (() => {
   const list = process.env.BOARD_METADATA
@@ -770,7 +778,12 @@ test("js/page.js boots in node:vm and draws the match from the replay's board fa
   t.diagnostic(`drew ${cards} player cards, ${rowsSeen.length} decoded rows, ${entries.length} roster entries`);
 });
 
-test("the header says the record came from the replay, and the board says there is no winner in it", { skip: SKIP }, async (t) => {
+/* THE WINNER, AND WHERE THE OLD ASSERTION WENT. This test used to require the literal words "no winner in the record",
+   because a replay's board family really did carry no winner. The `result` family closed that gap: the record now
+   states the winner and both scores, so the same test asserts the opposite fact when the artifact is present and keeps
+   the old wording for a set exported before the family existed (10.parquet absent). Both halves are the truth about
+   their own fixture, and the second one is what stops a missing artifact from being drawn as a made-up winner. */
+test("the header says the record came from the replay, and the board states the winner the record carries", { skip: SKIP }, async (t) => {
   const page = await caseAPage();
 
   assert.equal(
@@ -783,10 +796,16 @@ test("the header says the record came from the replay, and the board says there 
   assert.match(srcTitle, /No metadata document for this match/, "the source line's title does not explain that there was no document");
   assert.match(srcTitle, /no winner, no team score, no damage matrix/, "the source line's title does not name what the board cannot carry");
 
-  // the board's own strip: no winner, and a kill tally instead of a team score
+  // the board's own strip: the winner the `result` family states, or the honest absence when that artifact is missing
   const strip = page.html("rb");
-  assert.match(strip, /no winner in the record/, "the board claims a winner the replay's board cannot know");
-  assert.match(strip, /kills<\/small>/, "the board does not fall back to the kill tally");
+  if (RESULT_FILE) {
+    assert.match(strip, /won by /, "the record carries a winner but the strip does not state one");
+    assert.doesNotMatch(strip, /no winner in the record/, "the strip still says there is no winner while the record has one");
+    t.diagnostic("winner from the result family: " + (strip.match(/won by [^<]*/) || ["?"])[0]);
+  } else {
+    assert.match(strip, /no winner in the record/, "the board claims a winner the replay's board cannot know");
+    assert.match(strip, /kills<\/small>/, "the board does not fall back to the kill tally");
+  }
   assert.ok(strip.indexOf("<b>" + EXPECT_CLOCK + "</b>") >= 0, "the board's own duration is not 1994 s");
 
   // it really did ask for the family and the artifact, and never got a document
@@ -1852,11 +1871,20 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
     losses.push(`OBJECTIVE FEED — the timeline's objective markers exist only in B: ${objMarkers} of them, e.g. ` +
       `${quoted(madeB.examples.get("<title> objective marker (timeline tooltip)"))}. The fact: objectives[].`);
   }
+  /* THE CAREER PANEL NO LONGER LOSES THE MATCH. It used to read "won 0 / 1" here against the document's "won 1 / 1",
+     because a record with no winner is recorded as a loss. The `result` family fixed the winner, so what is left is a
+     soul total that differs by a percent — a sampling difference between a 5 s series and the document's own figure, not
+     a missing fact. The line stays honest about which of the two it is. */
   if (textOfNode(A, "pvSeasonCard") !== textOfNode(B, "pvSeasonCard")) {
+    const wonA = /won (\d+) \/ (\d+)/.exec(textOfNode(A, "pvSeasonCard"));
+    const wonB = /won (\d+) \/ (\d+)/.exec(textOfNode(B, "pvSeasonCard"));
+    const sameWon = wonA && wonB && wonA[1] === wonB[1] && wonA[2] === wonB[2];
     losses.push(`CAREER RECORD — #pvSeasonCard (written at load, though the career tab is not the view either run booted) A: ${quoted(textOfNode(A, "pvSeasonCard").slice(0, 130))} / ` +
-      `B: ${quoted(textOfNode(B, "pvSeasonCard").slice(0, 130))}. The fact: the winner. Both runs record k / d / a ` +
-      "8 / 7 / 9 for this player, so the kills are not what differs here \u2014 a replay-only match is recorded as a loss " +
-      "because it has no winner to record, not because it counted no kills.");
+      `B: ${quoted(textOfNode(B, "pvSeasonCard").slice(0, 130))}. ` +
+      (sameWon
+        ? `Both runs now agree on the win/loss record (${wonA[1]} / ${wonA[2]} either way), so what differs is the soul total and its per-minute figure: ` +
+          "a 5 s sampling of the board against the document's own number, not a missing fact."
+        : "The fact: the winner — a record with no winner is recorded as a loss."));
   }
   if (!pA.rankHits.length && !pB.rankHits.length) {
     losses.push("RANKS — no rank or badge text is drawn in EITHER card (the board card has no such field), so this loss is invisible " +
