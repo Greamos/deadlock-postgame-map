@@ -713,24 +713,33 @@
       return "";
     }
   }
-  /* ONE BOUNDED RE-READ for a match the helper is still preparing. A cold match is a 200-400 MB download and a 5 s
-     parse — about a minute — so after 45 s either the layers are there or the reader reloads and reads the note
-     again. It fires once per match, is cancelled by opening another one, and does nothing if the reader closed the
-     panel or the helper gave up in the meantime. No timer, no poll, no request loop. */
-  var PREPARED = { id: "", timer: 0 };
-  // The wait is a named constant so the test can shrink it; nothing else reads it.
-  var PREPARED_WAIT_MS = 45000;
+  /* THREE BOUNDED RE-READS for a match the helper is still preparing. A cold match is not one number: measured on the
+     public box, a short one was ready 16 s after the first byte and a 45-minute one took 110 s (250 MB down, 69 s of
+     parsing). One re-read at 45 s therefore missed both ends. So: three attempts at 30, 60 and 90 seconds, then the
+     note stands and the reader reloads. Each attempt re-reads the match, which re-runs the trigger, so `fetching` is
+     refreshed rather than trusted; the schedule stops when the reader moved on, when the rows are already in memory,
+     when the helper stopped fetching, or when the last attempt is spent. One timer at a time, per match. */
+  var PREPARED = { id: "", timer: 0, attempt: 0 };
+  // The waits are a named constant so the test can shrink them; nothing else reads it.
+  var PREPARED_WAIT_MS = [30000, 60000, 90000];
   function watchPrepared(id){
-    if (PREPARED.timer){
-      if (PREPARED.id === id) return;
-      clearTimeout(PREPARED.timer);
-    }
+    if (PREPARED.id === id && PREPARED.timer) return;   // already watching this match
+    if (PREPARED.timer) clearTimeout(PREPARED.timer);
     PREPARED.id = id;
+    PREPARED.attempt = 0;
+    armPrepared();
+  }
+  function armPrepared(){
+    var id = PREPARED.id;
+    var wait = PREPARED_WAIT_MS[Math.min(PREPARED.attempt, PREPARED_WAIT_MS.length - 1)];
     PREPARED.timer = setTimeout(function(){
       PREPARED.timer = 0;
       if (String(HASH.m || "").trim() !== id || filesHave(id) || LOCAL.state !== "fetching") return;
+      if (DEMO.ok) return;
+      PREPARED.attempt++;
       loadInto(id);   // the same re-read `companionArrived` does, for the same reason: a source turned up
-    }, PREPARED_WAIT_MS);
+      if (PREPARED.attempt < PREPARED_WAIT_MS.length) armPrepared();
+    }, wait);
   }
   // The provider's path -> the helper's path, or "" when the helper does not serve that document. Same document, same
   // shape: the cache key stays the API url, so a match cached from either source reads back identically.
