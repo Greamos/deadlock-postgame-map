@@ -5241,6 +5241,8 @@
     if (sig === minionSig) return;
     var dots = minionDots(minionTracks(), clockT);
     minionSig = sig;
+    PROBE_FRAME.minions++;
+    PROBE_FRAME.dots += dots.length;
     /* THE DOTS ARE MOVED, NOT REMADE. Every body alive at this second used to be a fresh <circle> — up to a hundred of
        them, cleared and recreated on each game second the clock crosses, which at 1x is eight times a real second. A
        pool is grown to the widest frame the match ever has and then only its coordinates and colour are written; the
@@ -5440,15 +5442,41 @@
   }
 
 
+  /* PROBE (frame): remove once the numbers are recorded.
+     "It feels the same" is not a measurement, and the panel has no devtools. So every five seconds this says, in the one
+     channel the game reads: how many full repaints ran, how long they took in total, how many times the trooper dots
+     were rebuilt and how many dots they drew, and how many animation frames the page saw. `paintms` is the JS cost of
+     the repaint only — if the frame count is far below 60 while the game stutters, the cost is compositing a 2560x1440
+     CEF surface and not this code. The title is borrowed and handed back, as the storage probe does. */
+  var PROBE_FRAME = { paints: 0, paintMs: 0, minions: 0, dots: 0, frames: 0 };
   function paintAll(){
+    var t0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    paintAllWork();
+    PROBE_FRAME.paints++;
+    PROBE_FRAME.paintMs += ((typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()) - t0;
+  }
+  function paintAllWork(){
     paintHeat(); paintTrails(); paintDeaths(); paintStructures(); paintDemo(); paintMarkers();
     paintEvents(); paintNet(); paintObjectives(); paintCreeps(); paintDamage(); paintKills();
     paintActiveView();          // the scoreboard / dossier / VS numbers, in the same frame as the map
   }
+  setInterval(function(){
+    var p = PROBE_FRAME, was = "";
+    try { was = String(document.title || ""); } catch (e) { was = ""; }
+    try {
+      document.title = "2DPS-ERROR: frame probe paints=" + p.paints + " paintms=" + Math.round(p.paintMs) +
+        " minionpaints=" + p.minions + " dots=" + p.dots + " frames=" + p.frames;
+    } catch (e) { /* the document is the casualty */ }
+    if (was.indexOf("2DPS:MATCH") === 0 || was.indexOf("2DPS:CLOSE") === 0){
+      setTimeout(function(){ try { document.title = was; } catch (e) {} }, 100);
+    }
+    p.paints = 0; p.paintMs = 0; p.minions = 0; p.dots = 0; p.frames = 0;
+  }, 5000);
 
   /* ---------------- clock ---------------- */
   function tick(ts){
     LOOP.frames++;
+    PROBE_FRAME.frames++;
     var mine = LOOP.gen;                        // the generation this callback belongs to
     if (!last) last = ts;
     var dt = (ts - last) / 1000; last = ts;
