@@ -1664,6 +1664,9 @@
 
   function boardDocumentFrom(rows, itemRows, deathRows, id){
     if (!rows || !rows.length) throw new Error("the board family is empty");
+    // the record path does not go through demoArtifacts, so the board family's frame is undone here as well; the paths
+    // and the death positions below are the two things that would otherwise be drawn from the provider's frame
+    rows = demoToWorld("board", rows);
     if (rows.length > DEMO_MAX_LOCAL_ROWS) throw new Error(rows.length + " board rows is over the family ceiling");
     var box = {}, slots = [];
     rows.forEach(function(r){
@@ -1950,7 +1953,7 @@
       setArt("artTunnels", assets.images && assets.images.mid_tunnels, 0);
       setArt("artRats", assets.images && assets.images.rat_tunnels, 0);
       setArtMode(artMode);
-      ASSET = assets;
+      ASSET = assetToWorld(assets);
       var line = document.getElementById("matchLine");
       // an auto-opened match keeps saying where its id came from, even once the duration is known: the reader never
       // asked for this match, so the header owes them the reason it is on screen at all
@@ -2170,6 +2173,13 @@
         demoLoad(id).then(function(){
           demoClusters = null; demoSig = "";
           renderDemoMenu(); paintDemo(); paintCreeps();
+          /* THE OBJECTIVE FALLS, from the family, when the record had none. Only on this path: a document carries
+             `objectives[]` and its own rows are exact to the second, so a match with a document keeps them and this
+             never runs (`objectiveFallsFromDemo` also refuses to add a second set). The two readers that show them are
+             the objectives pane and the band's markers, and neither is repainted by `paintDemo`. */
+          if (!(info.objectives && info.objectives.length) && objectiveFallsFromDemo()){
+            buildBandMarks(); paintObjectives();
+          }
         });
       } else {
         DEMO = { ok: false, why: filesHave(id) ? "no families in the files you picked" : "no companion",
@@ -2235,6 +2245,74 @@
      pass must not spend a megabyte fetching them again on every open. One list, kept beside the one above so the two
      cannot drift far apart. */
   var DEMO_RECORD = { board: true, items: true, deaths: true };
+  /* ---------------- the two frames, and the one place they are reconciled ----------------
+     EVERY x/y THE DEMO FAMILIES CARRY IS IN THE PROVIDER'S QUERY FRAME, NOT IN WORLD COORDINATES. The SQL builds
+     `cell * 512 + vec + ORIGIN`, and `cell * 512 + vec` is the entity's raw world position plus 32768 (boon's
+     `world_position` subtracts it), so a row's pair is `world + (ORIGIN + 32768)`. The companion declares that pair as
+     `localdemo::frame()` and its own unit test pins it to (-1075.394, +1075.188); the provider's own aggregates are in
+     the same frame because the page's SQL adds the same ORIGIN to the same grid.
+
+     The page draws with plotX/plotY, which is the RAW-WORLD projection the map asset publishes (world ±10752 edge to
+     edge). So every layer read straight from an artifact sat 1075.394 units left and 1075.188 units up of the body it
+     describes — 50/1000 of the map, which is 51 px on the 1024 px art. That is what "the troopers, the lane bosses and
+     the camps are all off" was; the structures looked right because they come from the asset's own table.
+
+     MEASURED, on match 154432237, against the game's own post-game document: board-minus-document is (-1075.45, +1075.21)
+     median over 2 288 sampled player-seconds and (-1077.55, +1059.50) on a death's position, i.e. exactly this pair on
+     both axes and both sources.
+
+     The conversion is done ONCE, here, on the rows themselves, and not in the painters: a painter that had to remember
+     the frame would be a second opinion, and the panes that read the same rows would not have it. */
+  var DEMO_SHIFT = [-1075.394, 1075.188];
+  /* THE ASSET'S OWN TABLE IS IN THE ARTIFACT FRAME, AND THIS IS WHERE IT IS CONVERTED — once, at load, for the one
+     table that needs it. Measured on match 154432237: `objective_positions` matches the artifact rows AS THEY ARE
+     WRITTEN to within 40 world units, while `neutral_camps` and `zipline_paths` match the CONVERTED rows to 165 and
+     63 — so one JSON publishes three tables in two frames, and no single nudge could ever be right for all of them.
+     This is exactly what the +54/+50 that used to be baked onto the structures was approximating: the shift in plot
+     units is 1075.394 / 21.504 = 50.01 and 1075.188 / 21.504 = 50.00. So the bake is gone, structures are converted
+     here, and camps and cables are left alone because they were already world. */
+  function assetToWorld(assets){
+    if (!assets || !assets.objective_positions) return assets;
+    // u = (x + 10752) / 21504 and v = (10752 - y) / 21504, and world = artifact - shift, so du = -shift.x / 21504 and
+    // dv = +shift.y / 21504
+    var du = -DEMO_SHIFT[0] / 21504, dv = DEMO_SHIFT[1] / 21504;
+    Object.keys(assets.objective_positions).forEach(function(k){
+      var at = assets.objective_positions[k];
+      if (!at || at.left_relative === undefined || at.top_relative === undefined) return;
+      at.left_relative += du;
+      at.top_relative += dv;
+    });
+    return assets;
+  }
+  /* Which families carry a POSITION from the entity streams — m_cellX/m_vecX on a trooper, a boss, a camp, a structure,
+     a hero pawn, a zipline node, an individual minion — plus `fow`, whose position is the game's own 0-255 minimap
+     quantisation. THAT FORMULA IS WORLD (`q * 21504 / 255 - 10752`) BUT THE WRITER DOES NOT STOP THERE: `localdemo`'s fow
+     arm adds `SHIFT` to it, in its own words "so a row lands where the troopers land" — so the fog rows in an artifact
+     are in the same frame as everything else, and leaving them out of this list would put the one family that is
+     *supposed* to be world exactly 1 520 units from the heroes it marks. Measured on match 154432237: fow against the
+     board's own rows (both raw) is 65.9 units median — the same frame; fow against the document's `match_paths` (world)
+     is 1 526.7 — one shift away. `items` and `deaths` carry no position at all. `creepCells` is the one position family
+     left alone: its `cx`/`cy` are integer cell indices in the artifact's frame, and it is the key of its own grouping —
+     shifting x/y while leaving the cells would make the two disagree inside one row. With the Troopers switch gone (see
+     replay.html) its only reader is the Troopers pane's lane table, which is the one thing on this page still
+     attributed in the artifact frame. */
+  var DEMO_WORLD_FAMS = ["board", "minions", "creeps", "creepsBoss", "neutrals", "objectives", "ziplines", "fow"];
+  /* world = artifact - shift, per axis. In place: these row objects are the page's own decode product and nothing else
+     holds them — `parquetRows` builds a fresh object per row and every reader below reads the same object. */
+  function demoToWorld(id, rows){
+    if (!rows || !rows.length || DEMO_WORLD_FAMS.indexOf(id) < 0) return rows;
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i];
+      if (!r) continue;
+      if (r.x !== null && r.x !== undefined && isFinite(Number(r.x))) r.x = Number(r.x) - DEMO_SHIFT[0];
+      if (r.y !== null && r.y !== undefined && isFinite(Number(r.y))) r.y = Number(r.y) - DEMO_SHIFT[1];
+    }
+    return rows;
+  }
+  function demoWorldRows(rows){
+    Object.keys(rows || {}).forEach(function(id){ demoToWorld(id, rows[id]); });
+    return rows;
+  }
   var demoSig = "", demoClusters = null, demoClustersId = "";
   // What a provider job may carry: the descriptors in DEMO_FAMILIES this page draws, minus anything local-only.
   function demoProviderIds(){
@@ -2267,6 +2345,12 @@
       if (Number(f.s) > 0) DEMO_S[f.id] = Number(f.s);
       out.push(f);
     }
+    /* THE INDEX PUBLISHES THE FRAME TOO, so this page never has to assume one. `shift` is the companion's own
+       `localdemo::frame()` — the pair a row's x/y is offset by from world — and an index that carries it wins over the
+       constant above, exactly as `s` wins over DEMO_S. An index written before the key existed is read with the
+       measured pair, which is the same number on every artifact this build has produced. */
+    var sh = man && man.shift;
+    if (sh && isFinite(Number(sh[0])) && isFinite(Number(sh[1]))) DEMO_SHIFT = [Number(sh[0]), Number(sh[1])];
     return out;
   }
   /* THE GRAMMAR A CACHED ENTRY WAS WRITTEN IN: the bucket width of every family this page draws. The stamp (`q`) covers
@@ -2276,6 +2360,10 @@
   function demoGrammar(){
     var out = [], keys = Object.keys(DEMO_S).sort();
     for (var i = 0; i < keys.length; i++) out.push(keys[i] + DEMO_S[keys[i]]);
+    /* THE FRAME IS PART OF THE GRAMMAR. Entries written before this page converted coordinates hold the provider's frame,
+       and reading one would draw every cached layer 1075 units off with nothing to tell it from a wrong artifact. With
+       it here, the frame change is a cache miss by construction instead of a stale picture. */
+    out.push("sh" + DEMO_SHIFT[0].toFixed(3) + "," + DEMO_SHIFT[1].toFixed(3));
     return out.join(".");
   }
   /* One GET per family, decoded by the same reader. A family over ITS ceiling is dropped rather than fatal: losing
@@ -2300,7 +2388,8 @@
       parts.forEach(function(part){
         if (!part.rows) return;
         if (part.rows.length > demoCeiling(part.id)) return;
-        rows[part.id] = part.rows; kept++;
+        // the frame is undone here, where an artifact's rows become the page's rows, and nowhere else
+        rows[part.id] = demoToWorld(part.id, part.rows); kept++;
       });
       if (!kept) throw new Error("every family was over its row ceiling");
       return rows;
@@ -2473,12 +2562,19 @@
 
   /* Every successful decode, from either source, lands here: one cache key, one repaint, one note. */
   function demoAdopt(rows, why, q){
+    // a provider job's aggregates are in the same query frame as an artifact's rows, so the same conversion applies —
+    // and it is applied BEFORE the cache write below, so what is stored is world coordinates and a cache hit needs none
+    rows = demoWorldRows(rows);
     DEMO = { ok: true, why: why, id: MATCH.id, q: q, rows: rows };
     demoClusters = null; demoSig = "";
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
     zipSortedCache = null; zipSortedId = ""; zipSig = "";
     cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id + ":" + demoGrammar(), demoCacheRows(rows));
     renderDemoMenu(); paintDemo(); paintCreeps();
+    // the same derivation on the provider path, and the same two readers
+    if (!(MI && MI.objectives && MI.objectives.length) && objectiveFallsFromDemo()){
+      buildBandMarks(); paintObjectives();
+    }
     var total = 0;
     for (var k in rows) if (Object.prototype.hasOwnProperty.call(rows, k)) total += rows[k].length;
     var b = document.getElementById("btnDemoFetch");
@@ -2742,6 +2838,60 @@
     });
     OBJECTIVES.sort(function(a, b){ return a.t - b.t; });
     OBJ_OFFMAP.sort(function(a, b){ return a.t - b.t; });
+  }
+
+  /* ---------------- falls derived from the objectives family ----------------
+     THE FAMILY DOES NOT CARRY A SLOT, SO A LANE CANNOT BE DERIVED FROM IT. `objectives` is written every 10 s, one row per
+     (bucket, owner team, class) with `n` = how many packet sightings of that class the bucket carried and `x`/`y` = the
+     MEAN position of the ones it saw. There is no entity id and no health column, so "lane 3's Walker fell at 08:32" is
+     not in it: a row's centroid is a mean over the visible SUBSET of that class, and the subset is not recoverable —
+     measured on 154432237, 58 of the 74 walker buckets are the mean of some subset of the three published lane slots to
+     within 150 units, and the ones that are not include the lane-2 slot the map asset publishes no position for.
+
+     WHAT IT DOES SAY, EXACTLY: a class that stops appearing has stopped existing. So a class whose last row is followed
+     by silence to the end of the recording is a fall, at the end of that bucket — localised to one 10 s sample, and by
+     CLASS ONLY. That is why these rows carry no map position: the strip can mark the moment, and the pane can list it,
+     but a cross would have to name a lane the record never named. `derived: true` is on every one of them so a reader
+     can tell a derived fall from a recorded one, and the strip's title says the same.
+     A class still present in the last bucket of the recording did not fall inside it, and is not listed. */
+  var OBJ_DERIVED_KIND = { 0: "Walker", 1: "Patron", 2: "Barracks", 3: "Mid boss" };
+  function objectiveFallsFromDemo(){
+    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.objectives) || [];
+    if (!rows.length) return 0;
+    var s = DEMO_S.objectives || 10, by = {}, top = -1, i;
+    for (i = 0; i < rows.length; i++){
+      var r = rows[i], b = Number(r.b), key = Number(r.team) + "/" + Number(r.kind);
+      if (!isFinite(b)) continue;
+      if (b > top) top = b;
+      var g = by[key] || (by[key] = { team: Number(r.team), kind: Number(r.kind), rows: 0, last: -1 });
+      g.rows += 1;
+      if (b > g.last) g.last = b;
+    }
+    var added = 0;
+    Object.keys(by).forEach(function(k){
+      var g = by[k];
+      // still there at the end of the recording: not a fall
+      if (g.last >= top - 1) return;
+      // one or two sightings is a blip in the replication, not a structure
+      if (g.rows < 3) return;
+      var label = (OBJ_DERIVED_KIND[g.kind] || ("Objective class " + g.kind));
+      var owner = g.team === 0 ? 1 : g.team === 1 ? 2 : 0;
+      /* THE BUCKET IT WAS LAST SEEN IN, not the bucket after it: a structure that falls at 1 455 s can still be
+         replicated in 1 460-1 470 (measured on team 1's walkers on this match), so the fall is at or just before that
+         bucket's start and the row's own second is the bucket, not the silence that follows it. */
+      var e = { t: g.last * s, id: -1, owner: owner, key: "", slot: "",
+        kind: label, label: label + (owner ? " \u00b7 " + teamLabel(owner) : " \u00b7 neutral"),
+        firstDamage: 0, playerDamage: 0, creepDamage: 0, spiritDamage: 0, derived: true,
+        window: s };
+      OBJECTIVES.push(e);
+      OBJ_OFFMAP.push(e);
+      added += 1;
+    });
+    if (added){
+      OBJECTIVES.sort(function(a, b){ return a.t - b.t; });
+      OBJ_OFFMAP.sort(function(a, b){ return a.t - b.t; });
+    }
+    return added;
   }
 
   /* ---------------- the damage matrix: which source did the killing ----------------
@@ -3326,11 +3476,21 @@
       out += '<div class="phead"><span>No map position</span><span class="v">' + OBJ_OFFMAP.length + '</span></div>';
       OBJ_OFFMAP.forEach(function(o){
         var down = !!o.t && o.t <= clockT;
-        var title = o.kind + " \u00b7 " + teamLabel(o.owner) + " \u00b7 " + objDamageTitle(o) +
-          " \u00b7 /v1/assets/map publishes no position for team_objective_id " + o.id + ", so this one has no marker";
-        out += '<div class="obj ' + (o.owner === 1 ? "t1" : "t2") + (down ? " down" : "") + '" title="' + esc(title) + '">' +
-          '<span class="d"></span><span class="nm">' + o.kind.toLowerCase() + ' &middot; ' + teamLabel(o.owner) + '</span>' +
-          '<span class="t">' + (o.t ? "fell " + fmt(o.t) : "standing") + '</span></div>';
+        /* A DERIVED FALL IS A DIFFERENT FACT FROM A RECORDED ONE and says so in its own words: the second is one bucket
+           either side of the truth (the family is a 10 s aggregate) and it names a class, not a lane, because the row it
+           comes from is a mean over an unknown visible subset. */
+        var title = o.derived
+          ? o.kind + (o.owner ? " \u00b7 " + teamLabel(o.owner) : "") + " \u00b7 derived from the demo's objectives family: "
+            + "every structure of this class stopped appearing after " + fmt(o.t - o.window) + ", so the last of them fell at "
+            + fmt(o.t) + " \u00b1 " + o.window + " s. The family carries no entity id and no health, so which lane it was, "
+            + "and what destroyed it, are not in the record"
+          : o.kind + " \u00b7 " + teamLabel(o.owner) + " \u00b7 " + objDamageTitle(o) +
+            " \u00b7 /v1/assets/map publishes no position for team_objective_id " + o.id + ", so this one has no marker";
+        out += '<div class="obj ' + (o.owner === 1 ? "t1" : o.owner === 2 ? "t2" : "tn") + (down ? " down" : "") +
+          '" title="' + esc(title) + '">' +
+          '<span class="d"></span><span class="nm">' + o.kind.toLowerCase() +
+          (o.owner ? " &middot; " + teamLabel(o.owner) : "") + (o.derived ? " &middot; derived" : "") + '</span>' +
+          '<span class="t">' + (o.t ? (o.derived ? "\u00b1" : "") + "fell " + fmt(o.t) : "standing") + '</span></div>';
       });
     }
     out += '<div class="psub">Positions are the map asset\u2019s own, the same JSON that publishes radius 10752. Which slot fell, and when, is <code>match_info.objectives[]</code>: <code>team_objective_id</code> is Valve\u2019s ECitadelTeamObjective kind, filtered by <code>team</code>, the owner that lost it. The only number those two tables share is the lane, so Lane&lt;n&gt; joins <code>team&lt;T&gt;_tier1_&lt;n&gt;</code> and <code>_tier2_&lt;n&gt;</code>. Ids 2 and 6 are the lane-2 slots this three-lane map does not publish, and ids 10\u201315 (titan shield generators, barrack bosses) have no published position at all \u2014 they are listed above with their enum kind and no marker, rather than guessed onto the map. A row\u2019s title carries its player / creep / spirit damage split.</div>';
@@ -3841,7 +4001,11 @@
         d: "M" + x.toFixed(1) + " " + (cy - h).toFixed(1) + " L" + (x + h).toFixed(1) + " " +
         cy.toFixed(1) + " L" + x.toFixed(1) + " " + (cy + h).toFixed(1) + " L" + (x - h).toFixed(1) + " " +
         cy.toFixed(1) + " Z", fill: "#FFED79", opacity: ".9" });
-      el.appendChild(svgEl("title", {})).textContent = o.label + " fell at " + fmt(o.t) + " (" + teamLabel(o.owner) + ")";
+      el.appendChild(svgEl("title", {})).textContent = o.derived
+        ? o.kind + " fell at " + fmt(o.t) + " \u00b1 " + o.window + " s (derived: every " + o.kind.toLowerCase() +
+          " of " + (o.owner ? teamLabel(o.owner) : "no side") + " stopped appearing in the demo's objectives family, " +
+          "which carries no lane and no health)"
+        : o.label + " fell at " + fmt(o.t) + " (" + teamLabel(o.owner) + ")";
       og.appendChild(el);
     });
     MID_BOSS.forEach(function(mb){
@@ -3970,6 +4134,11 @@
     if (!host) return;
     host.innerHTML = "";
     var use = !!(on && DEMO.ok && DEMO.rows && DEMO.rows.objectives && DEMO.rows.objectives.length);
+    /* A BUCKET INDEX IS NOT A SECOND. This layer was written when `objectives` was a 60 s aggregate and read its buckets as
+       `b * 60`; the family is 10 s now (measured: 10 s rows on match 154432237), and a hard 60 would have drawn every fall
+       six buckets late and hidden every structure that had not been observed for an hour. The width comes from the index
+       that wrote the rows, like every other rate on this page, with the fallback only for a match that has no index. */
+    var bucketS = DEMO_S.objectives || 10;
     // exactly one of the two structure layers is on screen: the demo's own positions, or the published slots
     if (assetHost) assetHost.style.display = use ? "none" : "";
     if (!use) return;
@@ -3977,9 +4146,9 @@
       var last = null, fell = 0, i;
       for (i = 0; i < c.rows.length; i++){
         var r = c.rows[i];
-        if (r.b * 60 > clockT) break;
+        if (r.b * bucketS > clockT) break;
         last = r;
-        if (!fell && r.n === 0) fell = r.b * 60;
+        if (!fell && r.n === 0) fell = r.b * bucketS;
       }
       if (!last) return;                                   // not observed yet at this second
       var mid = (c.team === 2 && c.kind === 3);
@@ -3999,7 +4168,7 @@
       var slot = nearestSlotName(c.x, c.y);
       var ttl = svgEl("title", {});
       ttl.textContent = (slot || "no published slot") + " \u00b7 inferred name \u00b7 health " + last.n +
-        " at " + fmt(last.b * 60) + (fell ? " \u00b7 fell " + fmt(fell) : "") +
+        " at " + fmt(last.b * bucketS) + (fell ? " \u00b7 fell " + fmt(fell) : "") +
         " \u00b7 demo objectives, team " + c.team + " kind " + c.kind;
       g.appendChild(ttl);
       host.appendChild(g);
@@ -4861,25 +5030,19 @@
      Units are the plot's own 0..1000 grid, the same units left_relative is expressed in: 1 unit = 0.1% of the plot,
      which is the same for the SVG's 1000-unit viewBox and for the HTML overlays' percentage positions. That is why
      one pair of numbers can move both without them drifting apart. */
-  /* THE SHIPPED OFFSET BELONGS TO THE ASSET'S OWN TABLE, NOT TO EVERY LAYER — and that is measured, three ways.
-     /v1/assets/map publishes two families of numbers that are NOT in the same frame:
-       - `zipline_paths` gives the cables, whose `origin` plus local points are world positions;
-       - `objective_positions` (and `neutral_camps`, `entities`, which come from the same map-entity lump) give the
-         structures and camps.
-     The distance from a published tower to the published cable it stands beside is the test, over the twelve non-core
-     slots on match 154432237:
-       · unshifted, median 1 121 world units — the crosses sit a lane away from the lanes they belong to;
-       · shifted by the shipped +54 / +50 plot units, median 67 units, and the best integer pair in a ±80 search is
-         +54 / +49 (56 units). The owner's eye landed on +54 / +50 on 2026-12-13 and the arithmetic agrees with it to
-         one unit, which is why the number is that one and not a new one.
-     SO THE SHIFT IS NOT AN ART FIX. Everything drawn from the cable frame — trails, deaths, ziplines, minion bodies,
-     fog of war, the demo centroids — is correct unshifted: 38 522 trooper positions score 0.409 on the art's own ink
-     at 0/0 against 0.062 at +54/+50, and the same art is the game's own 1024 px minimap render (`minimap_midtown_mid`,
-     transcoded from `panorama/images/minimap/base/minimap_midtown_mid_psd.vtex_c` in pak01, RGBA8, one mip). Its ink
-     box is centred within 0.7 px of the ±10752 square, so the art was never the thing that was shifted.
-     The two Calibrate rows are nudges ON TOP of this, and 0/0 there means "as shipped"; the first row moves the asset's
-     table (structures and camps together, because they are one table), the second moves every layer. */
-  var CAL_BAKED = { a: { dx: 0, dy: 0 }, s: { dx: 54, dy: 50 } };
+  /* THE SHIPPED OFFSET IS GONE, AND THE TWO FRAMES ARE NOW ONE. What was baked here as +54 / +50 was the artifact
+     frame's own displacement in plot units (1075.394 / 21.504 = 50.01 and 1075.188 / 21.504 = 50.00), and it was only
+     ever right for `objective_positions` — the one table in `/v1/assets/map` that is written in the artifact frame. The
+     other two are already world: `neutral_camps` matches the converted artifact rows to 165 units and `zipline_paths`
+     to 63, while `objective_positions` matched the raw ones to 40. Applying one nudge to "the structures and the camps
+     together" therefore had to be wrong for one of them, which is why the camps read as off.
+     So the conversion moved to where the data is: `assetToWorld()` shifts the one table once at load, `demoToWorld()`
+     shifts every artifact row once at decode, and everything on the page is in world coordinates and the art's own
+     frame. The distances that proved it: a published tower to its published cable is 1 121 units unshifted and 67 with
+     the conversion; the page's drawn path point against the game's own coordinate for all 85 deaths is a median
+     2.70/1000 of the map, and 70.39 with the artifact conversion disabled.
+     The two Calibrate rows remain as nudges ON TOP of this, and 0/0 there means "as converted". */
+  var CAL_BAKED = { a: { dx: 0, dy: 0 }, s: { dx: 0, dy: 0 } };
   var CAL_VERSION = 3;
   var CAL = { s: { dx: 0, dy: 0 }, a: { dx: 0, dy: 0 }, bright: false };
   var CAL_SEL = "s", CAL_RANGE = 60;
@@ -4935,7 +5098,6 @@
     // own nudge, in ONE transform, so the three compose and never overwrite each other
     var tdx = adx + st.dx + CAL_BAKED.s.dx, tdy = ady + st.dy + CAL_BAKED.s.dy;
     calSvg(document.getElementById("gStructures"), tdx, tdy);
-    calSvg(document.getElementById("gCamps"), tdx, tdy);
     calHtml(document.getElementById("markers"), adx, ady);
     calHtml(document.getElementById("pings"), adx, ady);
     var arts = ["artBase", "artTunnels", "artRats"];

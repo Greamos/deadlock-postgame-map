@@ -709,6 +709,15 @@ function routeA(url, page, req) {
   if (url === LOCAL_BASE + "/match/" + MATCH_ID + "/demo/" + SLOT_ARTIFACT) return spec(REPO.artifact);
   // the kill feed: served when the artifact set has it, 404 when it does not — which is what the page has to survive
   if (url === LOCAL_BASE + "/match/" + MATCH_ID + "/demo/" + DEATH_ARTIFACT) return REPO.deaths ? spec(REPO.deaths) : NOT_FOUND;
+  /* AND THE LAYER FAMILIES, out of the fixture directory. These used to 404 here, which made `demoLoad` fail with
+     "creeps HTTP 404": the Demo group was drawn LOCKED, every demo layer was absent from both runs, and the panes that
+     read those families showed their fallback text. A file that is not in the set still 404s, which is what the page's
+     "one optional artifact is absent, never fatal" path is for. */
+  const layer = /^\/match\/\d+\/demo\/([0-9]+\.parquet)$/.exec(url.slice(LOCAL_BASE.length));
+  if (layer && BOARD_DIR.dir) {
+    const file = path.join(BOARD_DIR.dir, layer[1]);
+    return fs.existsSync(file) ? spec(new Uint8Array(fs.readFileSync(file))) : NOT_FOUND;
+  }
   return undefined;
 }
 
@@ -853,6 +862,68 @@ test("the net-worth series is one sample every 5 s: ~399 per player, and its las
   assert.deepStrictEqual(problems, [], "the band's board series disagrees with the artifact:\n  " + problems.join("\n  "));
 });
 
+function sortNumeric(list) { return list.sort((x, y) => x - y); }
+
+/* ── the frame: the artifact's x/y undone before it is plotted ────────────────────────────────────────────────────────
+   Every family in an artifact is written in the provider's QUERY frame — `cell * 512 + vec + ORIGIN`, i.e. the entity's
+   raw world position plus (-1075.394, +1075.188) — while `plotX`/`plotY` are the raw-world projection the map asset
+   publishes. So a row drawn straight from an artifact sat 1 075 units left and 1 075 up of the body it describes: 50/1000
+   of the map per axis, 71/1000 as a distance, which is what "the troopers are off" looked like. The page undoes that
+   shift once, at the decode seam (`demoToWorld`), and this is the instrument for it.
+
+   THE REFERENCE IS THE GAME'S OWN DEATH POSITIONS, not the document's `match_paths`. Why: `death_details[].death_pos` is
+   a raw world coordinate the game reported, and it agrees with the board rows on all 85 deaths for all twelve players
+   (median 74 units apart once the shift is removed, 1 520 before). The document's *paths* do not — for slots 1, 2, 6 and
+   7 they disagree with the document's own death positions by 400-1 200 units all match, so a path-vs-path comparison
+   would be measuring that, not the frame. The subject here is what the PAGE drew for a player (its own converted rows),
+   and the yardstick is where the game said that player died. */
+function plotOf(x, y) { return [((Number(x) + 10752) / 21504) * 1000, ((21504 / 2 - Number(y)) / 21504) * 1000]; }
+
+test("the artifact's frame is undone before it is plotted: the drawn path meets the game's own death positions", { skip: SKIP }, async (t) => {
+  const page = await caseAPage();
+  const entries = bySlot(rosterEntries(page));
+  const tracks = rowsBySlot(artifactRows(page));
+  const doc = JSON.parse(REPO.metadata).match_info;
+
+  const ds = [];
+  let deaths = 0;
+  for (const player of doc.players || []) {
+    const slot = Number(player.player_slot);
+    const entry = entries.get(slot), track = tracks.get(slot);
+    if (!entry || !track) continue;
+    const indexOfT = new Map(track.map((row, i) => [Math.round(Number(row.t)), i]));
+    for (const dd of player.death_details || []) {
+      const pos = dd && dd.death_pos;
+      if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue;
+      deaths += 1;
+      // the page's path point for the second the death is recorded at, else the nearest second either side
+      const want = Math.round(Number(dd.game_time_s));
+      let best = Infinity;
+      for (const dt of [0, -1, 1]) {
+        const i = indexOfT.get(want + dt);
+        const p = i === undefined ? null : entry.path[i];
+        if (!p) continue;
+        const want2 = plotOf(pos.x, pos.y);
+        best = Math.min(best, Math.hypot(p[0] - want2[0], p[1] - want2[1]));
+      }
+      if (Number.isFinite(best)) ds.push(best);
+    }
+  }
+  sortNumeric(ds);
+  const median = ds.length ? ds[Math.floor(ds.length / 2)] : NaN;
+  const worst = ds.length ? ds[ds.length - 1] : NaN;
+  /* 10/1000 OF THE MAP, measured at 3.4 (74 world units). The frame alone would put this at 71, so a dropped conversion
+     misses this ceiling by seven times and the measurement itself has three times the room it needs. */
+  const FRAME_TOL = 10;
+  const problems = [];
+  if (!ds.length) problems.push("no death could be compared: the document or the roster is missing what this needs");
+  else if (!(median <= FRAME_TOL)) {
+    problems.push(`the page's path is a median ${median.toFixed(1)}/1000 of the map from where the game says that player died, over a ${FRAME_TOL} ceiling — the artifact's frame is not being undone before plotting (that shift is 71/1000)`);
+  }
+  t.diagnostic(`${ds.length} of ${deaths} deaths compared against the drawn path: median ${Number.isFinite(median) ? median.toFixed(2) : "?"}, worst ${Number.isFinite(worst) ? worst.toFixed(1) : "?"} (ceiling ${FRAME_TOL})`);
+  assert.deepStrictEqual(problems, [], "the drawn path is not in the game's frame:\n  " + problems.join("\n  "));
+});
+
 test("each player's finals are the artifact's last row for that account", { skip: SKIP }, async (t) => {
   const page = await caseAPage();
   const entries = bySlot(rosterEntries(page));
@@ -910,12 +981,15 @@ function artifactDeathRows(page) {
 /* Every kill marker the band created, by its own text: `<title> A killed B at MM:SS`, plus the extras a replay's death
    feed carries `(headshot, assisted by C)`. The shape is the page's (`clockBand`'s marker title), not this test's. */
 function killMarkerTexts(page) {
-  const out = [];
+  /* ONE TEXT ONCE. The band is rebuilt whenever something it shows changes (a derived objective fall lands late, a
+     switch flips), so the same marker is created more than once in a run; the artefact is the SET of moments drawn, not
+     how many times the page rebuilt the group. */
+  const out = new Set();
   for (const node of page.created) {
     const text = textOf(node.innerHTML || node.textContent || "");
-    if (/ killed .* at \d\d:\d\d$/.test(text)) out.push(text);
+    if (/ killed .* at \d\d:\d\d$/.test(text)) out.add(text);
   }
-  return out;
+  return Array.from(out);
 }
 
 const SKIP_DEATHS = !REPO.deaths ? "no deaths artifact (9.parquet) in the fixture set: nothing to draw a kill feed from" : SKIP;
@@ -984,6 +1058,14 @@ function routeB(url, page, req) {
   // the fallback must never be reached: if it is, these answer, and the request log says so
   if (url === LOCAL_BASE + "/match/" + MATCH_ID + "/demo.json") return { status: 200, text: REPO.manifest };
   if (url === LOCAL_BASE + "/match/" + MATCH_ID + "/demo/" + SLOT_ARTIFACT) return spec(REPO.artifact);
+  // the demo LAYER families, so both runs draw the same layers out of the same files: this comparison is about the
+  // RECORD (a document against the replay's own board), and a layer that only one run could read would be a fixture
+  // difference wearing the costume of a parity loss
+  const layer = /^\/match\/\d+\/demo\/([0-9]+\.parquet)$/.exec(url.slice(LOCAL_BASE.length));
+  if (layer && BOARD_DIR.dir) {
+    const file = path.join(BOARD_DIR.dir, layer[1]);
+    return fs.existsSync(file) ? spec(new Uint8Array(fs.readFileSync(file))) : NOT_FOUND;
+  }
   return undefined;
 }
 
@@ -1001,6 +1083,172 @@ function caseBPage() {
   }
   return caseB;
 }
+
+/* ── one trooper layer, and the switches that are left ───────────────────────────────────────────────────────────────
+   The owner asked why there were two trooper layers and said he wants only the accurate one. The answer in the code was
+   that `Troopers` was the `creeps` family — ONE CENTROID PER SIDE PER 30 s BUCKET, 199 rows for a whole match — while
+   `Individual minions` was the `minions` family, one row per body per second, 68 085 rows. The three bucket aggregates
+   came off the map (their switches are gone from the shipped markup), the per-body family is now the Troopers switch,
+   and the families themselves are still read: the Creeps pane builds its lane table from `creeps` and `creepCells`, which
+   is why the data was kept and only the switch dropped. */
+const SKIP_LAYERS = BOARD_DIR.dir && !fs.existsSync(path.join(BOARD_DIR.dir, "0.parquet"))
+  ? "no layer families in the fixture set (0.parquet..): the Demo group and the panes cannot be exercised"
+  : SKIP;
+
+/* ── the fog family and the board are in ONE frame, and both are converted ─────────────────────────────────────────────
+   `fow`'s position starts life as the game's 0-255 minimap quantisation (`world = q * 21504 / 255 - 10752`), but the
+   companion's writer adds SHIFT to it before it is a row ("so a row lands where the troopers land"), so a fog row is in
+   the same provider frame as every other family and the page must convert it too. Measured on match 154432237: fow
+   against the board's own rows, both raw, is 65.9 units median; against the document's world coordinates it is 1 526.7.
+   Both arrays are in the page's hands after the load, so this compares them directly: the fog icon for a hero and that
+   hero's own position are the same place on the map, which they only are if both were converted. */
+const SKIP_FOW = BOARD_DIR.dir && !fs.existsSync(path.join(BOARD_DIR.dir, "8.parquet"))
+  ? "no fog artifact (8.parquet) in the fixture set: there is nothing to compare against the board"
+  : SKIP;
+test("fog of war and the board are the same frame: the fog icon sits on the hero it marks", { skip: SKIP_FOW }, async (t) => {
+  const page = await caseAPage();
+  const board = artifactRows(page);
+  const fow = (Array.from(page.pushed.keys()) || []).find((arr) =>
+    Array.isArray(arr) && arr.length > 100 && arr[0] && typeof arr[0] === "object" && "vis" in arr[0] && "hero" in arr[0]);
+  assert.ok(fow, "the page never decoded the fog family: its rows are not in the instrument");
+  const slotOfHero = new Map();
+  const boardAt = new Map();
+  for (const row of board) {
+    slotOfHero.set(Number(row.hero), Number(row.slot));
+    boardAt.set(Number(row.slot) + "@" + Number(row.t), row);
+  }
+  const ds = [];
+  for (const row of fow) {
+    const slot = slotOfHero.get(Number(row.hero));
+    if (slot === undefined) continue;
+    const b = boardAt.get(slot + "@" + Number(row.t));
+    if (!b || !Number.isFinite(Number(b.x)) || !Number.isFinite(Number(row.x))) continue;
+    ds.push(Math.hypot(Number(row.x) - Number(b.x), Number(row.y) - Number(b.y)));
+  }
+  sortNumeric(ds);
+  const median = ds.length ? ds[Math.floor(ds.length / 2)] : NaN;
+  /* 250 WORLD UNITS, measured at 66.7 (p90 94.6, max 190.8) over all 9 752 sightings: the fog position is a quantised
+     minimap icon, so it is tens of units from the hero's own position by construction. Converting either family and not
+     the other puts this at ~1 520, which is the number that makes this a frame test and not a tolerance. */
+  const TOL = 250;
+  const problems = [];
+  if (!ds.length) problems.push("no sighting could be matched to a board row: the fog family or the board is missing");
+  else if (!(median <= TOL)) {
+    problems.push(`${ds.length} sightings sit a median ${median.toFixed(0)} world units from the hero's own position, over a ${TOL} ceiling — ` +
+      "the fog family and the board family are not in the same frame: one of them is being converted and the other is not (the shift between them is 1 520 units)");
+  }
+  t.diagnostic(`DBG board0 ${JSON.stringify({t: board[0].t, slot: board[0].slot, x: board[0].x, y: board[0].y})} fow0 ${JSON.stringify({t: fow[0].t, hero: fow[0].hero, x: fow[0].x, y: fow[0].y})}`);
+  t.diagnostic(`${ds.length} fog sightings matched to a board row: median ${Number.isFinite(median) ? median.toFixed(1) : "?"} world units (ceiling ${TOL})`);
+  assert.deepStrictEqual(problems, [], "the fog layer and the board disagree about the frame:\n  " + problems.join("\n  "));
+});
+
+/* ── the derived objective falls, against the document's own objectives[] ─────────────────────────────────────────────
+   A replay-only match has no `objectives[]`, so the page derives falls from the `objectives` family: a class that stops
+   appearing has stopped existing, and the fall is the last 10 s bucket that class was seen in. That is a coarser fact
+   than the document's — one bucket either side, and by CLASS rather than by lane, because the family is a per-(bucket,
+   team, class) aggregate with no entity id and no health column — so this compares it at the resolution it claims:
+   ±10 s, printed on every run, with every class listed whether it agrees or not.
+
+   THE DOCUMENT'S COUNTERPART for a class is its LAST fall of that class: three walkers fall per side and the family only
+   says when the last of them stopped being replicated. The mid boss is a single entity, so its own `destroyed_time_s` is
+   the counterpart. */
+const SKIP_OBJ = BOARD_DIR.dir && !fs.existsSync(path.join(BOARD_DIR.dir, "3.parquet"))
+  ? "no objectives artifact (3.parquet) in the fixture set: no fall can be derived"
+  : SKIP;
+test("the derived objective falls agree with the document's objectives[] within one bucket", { skip: SKIP_OBJ }, async (t) => {
+  const page = await caseAPage();
+  const pane = textOf(page.html("pane-objectives"));
+  const doc = JSON.parse(REPO.metadata).match_info;
+
+  // `walker · The Hidden King · derived ±fell 22:50` — the pane's own row for a derived fall
+  const derived = [];
+  // the side is optional because a neutral class (the mid boss) has none
+  const re = /(walker|patron|barracks|mid boss)(?:\s*\u00b7\s*(the hidden king|the archmother))?\s*\u00b7\s*derived\s*\u00b1fell\s*(\d\d):(\d\d)/gi;
+  let m;
+  while ((m = re.exec(pane)) !== null) {
+    derived.push({
+      kind: m[1].toLowerCase(),
+      side: (m[2] || "").toLowerCase(),
+      t: Number(m[3]) * 60 + Number(m[4]),
+    });
+  }
+
+  // the document's counterparts
+  const WALKER_IDS = [5, 6, 7, 8];
+  const lastWalker = { 0: 0, 1: 0 };
+  for (const o of doc.objectives || []) {
+    const id = Number(o.team_objective_id), t = Number(o.destroyed_time_s) || 0;
+    if (WALKER_IDS.indexOf(id) < 0 || !t) continue;
+    const team = Number(o.team) === 0 ? 0 : 1;
+    if (t > lastWalker[team]) lastWalker[team] = t;
+  }
+  const midBoss = Math.max(0, ...(doc.mid_boss || []).map((b) => Number(b.destroyed_time_s) || 0));
+  const want = {
+    "walker|the hidden king": lastWalker[0],
+    "walker|the archmother": lastWalker[1],
+    "mid boss|": midBoss,
+  };
+
+  /* THE TOLERANCE IS THE FAMILY'S OWN BUCKET WIDTH, read from the index that wrote the rows rather than assumed: it is
+     10 s on the sets this build writes, and an older set declares what it actually used. A bucket is the whole of the
+     resolution the derivation claims, so this is not a fudge factor — a wider family is honestly a coarser answer. */
+  const idx = JSON.parse(REPO.manifest);
+  const objFam = ((idx.families || []).find((f) => f.id === "objectives")) || {};
+  const TOL = Number(objFam.s) > 0 ? Number(objFam.s) : 10;
+  const lines = [];
+  const problems = [];
+  let compared = 0, within = 0;
+  for (const d of derived) {
+    const key = d.kind + "|" + d.side;
+    const ref = want[key];
+    compared += 1;
+    if (ref === undefined) { lines.push(`${key} at ${fmtOf(d.t)} — the document has no counterpart for this class`); continue; }
+    const dt = d.t - ref;
+    const ok = Math.abs(dt) <= TOL;
+    if (ok) within += 1;
+    lines.push(`${key} derived ${fmtOf(d.t)} vs document ${fmtOf(ref)} — ${dt >= 0 ? "+" : ""}${dt} s ${ok ? "OK" : "OUT"}`);
+    if (!ok) {
+      problems.push(`${key}: derived ${fmtOf(d.t)}, the document's last fall of that class ${fmtOf(ref)} (${dt >= 0 ? "+" : ""}${dt} s, over the ±${TOL} s one ${TOL} s bucket can explain)`);
+    }
+  }
+  if (!derived.length) problems.push("#pane-objectives lists no derived fall: the objectives family did not reach the page");
+  t.diagnostic(`derived falls vs the document, tolerance ±${TOL} s: ${lines.join("; ")}`);
+  t.diagnostic(`${compared} derived fall(s) compared, ${within} within ±${TOL} s`);
+  assert.deepStrictEqual(problems, [], "the derived falls disagree with the document beyond one bucket:\n  " + problems.join("\n  "));
+});
+
+test("the Demo group is one trooper layer over per-body rows, and the bucket families are read by a pane instead", { skip: SKIP_LAYERS }, async (t) => {
+  const switches = Array.from(REPLAY_HTML_TEXT.matchAll(/data-demo-row title="([\s\S]*?)">\s*<span class="lb">([^<]*)<\/span><button class="sw" data-demo="([a-z]+)"/g),
+    (m) => ({ title: m[1], label: m[2], key: m[3] }));
+  const problems = [];
+  const want = ["hp", "minions", "ziplines", "fow"];
+  const have = switches.map((sw) => sw.key);
+  if (JSON.stringify(have) !== JSON.stringify(want)) {
+    problems.push(`the Demo group's switches are ${JSON.stringify(have)}, expected ${JSON.stringify(want)} — the bucket aggregates (creeps, creepsBoss, neutrals) must not be layers beside a per-body one`);
+  }
+  const troopers = switches.find((sw) => sw.key === "minions");
+  if (!troopers) problems.push("no per-body trooper switch in the shipped markup");
+  else {
+    if (troopers.label !== "Troopers") problems.push(`the per-body switch is labelled ${JSON.stringify(troopers.label)}, not "Troopers"`);
+    // the tooltip has to say what it is now, not what it was beside
+    for (const [what, needle] of [
+      ["that it is one row per body per second", /one dot per body per second/],
+      ["that the 30 s centroid is gone", /no longer drawn/],
+    ]) {
+      if (!needle.test(troopers.title)) problems.push(`the Troopers tooltip does not say ${what}: ${JSON.stringify(troopers.title.slice(0, 90))}`);
+    }
+  }
+
+  /* AND THE FAMILIES ARE STILL READ. With the layer families served, the Creeps pane builds its lane table out of
+     `creeps` + `creepCells`; if removing the switch had also removed the data, this pane would be the fallback text. */
+  const page = await caseAPage();
+  const pane = textOf(page.html("pane-creeps"));
+  if (pane.indexOf("Troopers by lane") < 0) {
+    problems.push(`#pane-creeps reads ${JSON.stringify(pane.slice(0, 120))} — it is not reading the creeps family, so the switch removal took the data with it`);
+  }
+  t.diagnostic(`Demo group: ${switches.map((sw) => sw.label + "=" + sw.key).join(", ")}; #pane-creeps ${pane.length}ch`);
+  assert.deepStrictEqual(problems, [], "the trooper layer is not what it should be:\n  " + problems.join("\n  "));
+});
 
 test("with the document present the same twelve players load, and no board artifact is asked for", { skip: SKIP }, async (t) => {
   const page = await caseBPage();
@@ -1586,7 +1834,11 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
     losses.push(`OBJECTIVES — #pane-objectives is ${paneState.objectives.a.length}ch in A and ${paneState.objectives.b.length}ch in B; ` +
       "the rows it repeats differ like this (segment: A count -> B count): " +
       delta.map((row) => `${quoted(row.segment.slice(0, 46))} ${row.a} -> ${row.b}`).join("; ") +
-      ". The fact: objectives[] (who took what, and when) — the map asset supplies the positions, the record supplies the falls.");
+      ". The fact: objectives[] (who took what, and when). HALF OF THIS IS NOW DERIVED rather than lost: A reads the " +
+      "`objectives` family and derives a fall per CLASS — every walker of a side stopped being replicated after bucket b, " +
+      "so the last of them fell at b × 10 s, ±10 s (3 falls on this match, all within 6 s of the document's). What the " +
+      "family cannot say is WHICH LANE: it is one row per (bucket, team, class) with no entity id and no health, so the " +
+      "asset's per-slot rows stay \"standing\" in A and B lines up twelve slot-level falls where A lines up three class-level ones.");
   }
   if (madeA.counts.get("<title> kill marker (timeline tooltip)") === undefined && madeB.counts.get("<title> kill marker (timeline tooltip)")) {
     losses.push(`DEATH FEED — A creates ${A.created.length} nodes and NONE of the kill markers; ` +
@@ -1619,8 +1871,10 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
   say(`    - #pane-stats, #pane-creeps, #pane-damage, #pane-net carry the SAME text in both runs (souls and K/D/A read 00:00 because the`);
   say(`      clock is at 0). #pane-kills differs only by the duration in its own header: A ${quoted(paneState.kills.a.slice(0, 44))} / ` +
     `B ${quoted(paneState.kills.b.slice(0, 44))}.`);
-  const killA = madeA.counts.get("<title> kill marker (timeline tooltip)") || 0;
-  const killB = madeB.counts.get("<title> kill marker (timeline tooltip)") || 0;
+  /* DISTINCT MOMENTS, not node creations: the band is rebuilt whenever something it shows changes — a derived objective
+     fall lands a moment after the roster — so the same kill marker is created more than once in a replay-only run. */
+  const killA = killMarkerTexts(A).length;
+  const killB = killMarkerTexts(B).length;
   say(`    - #pane-events reads ${quoted(paneState.events.a)} in A and ${quoted(paneState.events.b)} in B. Both are empty at the load`);
   say(`      clock, and neither is empty for want of events: A holds ${killA} deaths read from the artifact and B holds the document's 85. The`);
   say("      pane lists only events at or before the clock, which this run leaves at 00:00.");
@@ -1645,8 +1899,9 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
   say("      replay's own frame() publishes). A's ping is therefore 50/1000 of the map up-left of where B's would be. It sits");
   say("      on the victim's own trail, which is where every other layer A draws from the board family is; converting one");
   say("      layer and not the others would separate a ping from the trail it belongs to, so nothing is converted here.");
-  say(`    - controls present in B and not in A: none. Present in A and not in B: none — both runs load the same replay.html, and the`);
-  say(`      only created node kind that differs is B's objective markers (${objMarkers}); the kill markers exist in both (section 2).`);
+  say(`    - controls present in B and not in A: none. Present in A and not in B: none — both runs load the same replay.html, and no`);
+  say(`      created node KIND exists on one side only. Both runs mark objective falls (section 2); what still differs there is the`);
+  say(`      count and the precision, below.`);
 
   assert.equal(rosterEntries(A).length, rosterEntries(B).length, "both runs must have a roster for this comparison to mean anything");
 });
