@@ -445,7 +445,10 @@
   var PUBLIC_BASE = "https://2d-poststats.fly.dev";
   // `home` says whether the base in use is the loopback one, because the header's sentence differs: "on this machine"
   // and "on the box that parses for everyone" are different claims and only one of them is true at a time.
-  var LOCAL = { ok: false, why: "not asked", root: "", until: 0, home: true };
+  // `state` is what `/seen` said about this match: `fetching`, `cached` or `waiting`, read from the helper's own
+  // `x-poststats` header. That is the only way to tell "no demo exists" from "its replay is downloading right now",
+  // and the two deserve different sentences.
+  var LOCAL = { ok: false, why: "not asked", root: "", until: 0, home: true, state: "" };
 
   /* ---------------- art goes through the helper ----------------
      Measured in the game's own CEF on 2026-12-14: every number, name and row this page draws arrives from the local
@@ -696,7 +699,38 @@
   function pingLocal(){
     var id = String(HASH.m || "").trim();
     if (!LOCAL.ok || !id) return;
-    fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" }).catch(function(){});
+    fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" }).then(function(r){
+      LOCAL.state = readHeader(r, "x-poststats");
+      if (LOCAL.state === "fetching") watchPrepared(id);
+    }).catch(function(){});
+  }
+  /* A header a cross-origin answer may not expose: the helper sets `access-control-expose-headers` for this one, and
+     a browser that still refuses it leaves the state empty instead of throwing in a promise chain. */
+  function readHeader(response, name){
+    try {
+      return (response && response.headers && response.headers.get(name)) || "";
+    } catch (e) {
+      return "";
+    }
+  }
+  /* ONE BOUNDED RE-READ for a match the helper is still preparing. A cold match is a 200-400 MB download and a 5 s
+     parse — about a minute — so after 45 s either the layers are there or the reader reloads and reads the note
+     again. It fires once per match, is cancelled by opening another one, and does nothing if the reader closed the
+     panel or the helper gave up in the meantime. No timer, no poll, no request loop. */
+  var PREPARED = { id: "", timer: 0 };
+  // The wait is a named constant so the test can shrink it; nothing else reads it.
+  var PREPARED_WAIT_MS = 45000;
+  function watchPrepared(id){
+    if (PREPARED.timer){
+      if (PREPARED.id === id) return;
+      clearTimeout(PREPARED.timer);
+    }
+    PREPARED.id = id;
+    PREPARED.timer = setTimeout(function(){
+      PREPARED.timer = 0;
+      if (String(HASH.m || "").trim() !== id || filesHave(id) || LOCAL.state !== "fetching") return;
+      loadInto(id);   // the same re-read `companionArrived` does, for the same reason: a source turned up
+    }, PREPARED_WAIT_MS);
   }
   // The provider's path -> the helper's path, or "" when the helper does not serve that document. Same document, same
   // shape: the cache key stays the API url, so a match cached from either source reads back identically.
@@ -5554,6 +5588,16 @@
       : "Needs the local companion: api.deadlock-api.com has no route for these \u2014 the artifacts come from " +
         "the match's demo file, archived locally.";
     if (!DEMO.ok){
+      // A MATCH THAT IS BEING PREPARED IS NOT A MATCH WITHOUT A REPLAY. The companion said `fetching` on the trigger,
+      // so these four layers are late rather than absent, and a reader told the difference waits instead of concluding
+      // the mod is broken.
+      if (LOCAL.ok && LOCAL.state === "fetching"){
+        menuStat(note, "This match is being prepared: the companion is fetching its replay now \u2014 a 200\u2013400 MB " +
+          "download and a few seconds of parsing, about a minute in all. The map, the board and the events above are " +
+          "already drawn from the match record; these four layers arrive with the replay, and this page re-reads once " +
+          "by itself in 45 seconds. " + (gateNote ? gateNote + " " : ""));
+        return;
+      }
       menuStat(note, ((other ? "The files you picked are for match " + other + ", not this one (" + DEMO.why + ")"
         : !LOCAL.ok ? "No companion answered on " + LOCAL_BASE
         : "The companion had no demo for this match (" + DEMO.why + ")") + ", so the four layers stay off. " +
