@@ -761,6 +761,68 @@ window.addEventListener("load", function () {
                    " dpr=" + devicePixelRatio +
                    " client=" + document.documentElement.clientWidth + "x" + document.documentElement.clientHeight;
 });
+
+/* PROBE (storage): remove once the numbers are recorded.
+   The page keeps everything it caches in localStorage, and one match's document is 1.4 MB against a budget of about
+   5 MB — so whether that cache works at all depends on two things nobody has measured in this panel: how much room
+   it has, and whether anything written to it survives the game closing. Both are answered by a counter: the number
+   read here is what the LAST launch wrote, and the number after it is what this launch leaves for the next one.
+   IndexedDB is asked the same question, because it is the only shelf in this panel that could hold a whole match.
+
+   THE TITLE IS BORROWED, NOT TAKEN. It is also the page's channel for `2DPS:MATCH <id>` (which the pak compares with
+   the match it asked for) and `2DPS:CLOSE`, so a probe line that overwrote either would break the one repair that
+   catches a stale document. Each line is therefore written and then the title it displaced is put back, which the
+   host sees as one extra change and no loss. */
+(function () {
+  function borrow(text) {
+    var was = "";
+    try { was = String(document.title || ""); } catch (e) { was = ""; }
+    try { document.title = text; } catch (e) { return; }
+    if (was.indexOf("2DPS:MATCH") === 0 || was.indexOf("2DPS:CLOSE") === 0) {
+      setTimeout(function () { try { document.title = was; } catch (e) { /* nothing left to write to */ } }, 120);
+    }
+  }
+  var keys = -1, boots = 0, wrote = "no";
+  try {
+    keys = localStorage.length;
+    boots = Number(localStorage.getItem("ps2d:probe:boots") || 0) || 0;
+    localStorage.setItem("ps2d:probe:boots", String(boots + 1));
+    wrote = "yes";
+  } catch (e) {
+    wrote = "threw:" + String((e && e.name) || e).slice(0, 24);
+  }
+  var idb = "no";
+  try { idb = window.indexedDB ? "yes" : "no"; } catch (e) { idb = "threw"; }
+  setTimeout(function () {
+    borrow("2DPS-ERROR: storage probe ls keys=" + keys + " boots=" + boots + " write=" + wrote + " idb=" + idb);
+  }, 1500);
+  if (idb !== "yes") return;
+  try {
+    var open = indexedDB.open("ps2d-probe", 1);
+    open.onupgradeneeded = function () {
+      try { open.result.createObjectStore("kv"); } catch (e) { /* already there */ }
+    };
+    open.onerror = function () { borrow("2DPS-ERROR: storage probe idb=open-failed"); };
+    open.onsuccess = function () {
+      var db = open.result, seen = 0;
+      try {
+        var tx = db.transaction("kv", "readwrite");
+        var store = tx.objectStore("kv");
+        var get = store.get("boots");
+        get.onsuccess = function () {
+          seen = Number(get.result) || 0;
+          try { store.put(seen + 1, "boots"); } catch (e) { /* full */ }
+          borrow("2DPS-ERROR: storage probe idb boots=" + seen);
+        };
+        tx.oncomplete = function () { try { db.close(); } catch (e) {} };
+      } catch (e) {
+        borrow("2DPS-ERROR: storage probe idb=tx-threw");
+      }
+    };
+  } catch (e) {
+    borrow("2DPS-ERROR: storage probe idb=threw");
+  }
+})();
 </script>
 <script src="js/core.js?v=180"></script>
 <script src="js/page.js?v=180"></script>

@@ -6609,8 +6609,21 @@
      newer timestamp than this document, only while nothing else is loading, and never after the person closed the
      card. A loopback read every four seconds is the cheapest thing on this page; the game's own request is the one
      that is rationed. */
+  /* THE FIRST CALL IS ON THE SAME TICK AS THE LOAD, AND THE PROBE ANSWERS LATER. `boot()` starts this immediately
+     after `openMatch()`, while `probeLocal()` is a promise that has not resolved, so `LOCAL.ok` is false at that
+     moment: the early return below ended the chain before it began, on every open, and the switch this whole block
+     exists for never ran. Measured on a live panel with the companion up — no `/recent` request in ninety seconds,
+     while the companion's own fifteen-second scan showed in the same counters. So the question is put to the probe
+     instead of to the flag, and the chain is started once, by whatever gets the first "yes". */
+  var CLAIM_LOOP = false;
   function watchClaims(){
+    if (!localProbe){ probeLocal().then(function(up){ if (up) watchClaims(); }); return; }
     if (!LOCAL.ok) return;                     // no companion: there is nothing to ask, and nothing to switch to
+    if (CLAIM_LOOP) return;                    // one chain, however many callers; a second is a doubled poll
+    CLAIM_LOOP = true;
+    pollClaims();
+  }
+  function pollClaims(){
     fetch(LOCAL_BASE + "/recent", { mode: "cors", cache: "no-store" }).then(function(r){
       return r.ok ? r.json() : null;
     }).then(function(doc){
@@ -6628,7 +6641,7 @@
       AUTO.why = AUTO_WORD_CLICK;
       openMatch(id, false);
     }).catch(function(){}).then(function(){
-      setTimeout(watchClaims, CLAIM_EVERY);
+      setTimeout(pollClaims, CLAIM_EVERY);
     });
   }
 
