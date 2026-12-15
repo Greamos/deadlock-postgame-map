@@ -11055,6 +11055,7 @@
       paintAll();
       paintStats();
       if (VIEW === "board") renderBoard();
+      veilShow();                    // the versus sheet, over a map that is already drawn behind it
       fetchNames();                  // never awaited: a name arrives when it arrives, and its absence changes nothing
       restartLoop();                 // one chain, restarted: never a second one beside it
     }).catch(function(e){
