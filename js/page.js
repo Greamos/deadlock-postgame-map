@@ -746,7 +746,13 @@
   // and quietly fallen back to the single centroid. 8,000 leaves room for a longer match and still does the ceiling's
   // real job: a query that lost its GROUP BY returns six figures, not six thousand, and fails here rather than painting
   // a title. Decoding 5,066 rows costs well under a frame.
-  var DEMO_MAX_ROWS = 8000;
+  //
+  // RAISED to 20,000 for one family: fog of war is a 1 Hz sample now, 9 752 rows measured on the 1,994 s match that
+  // every figure in this file comes from — a number 8,000 would have silently DROPPED (`demoArtifacts` returns early on
+  // an over-ceiling family, so the layer vanishes rather than thinning). 20,000 is 2.05x that measurement, which at the
+  // measured 4.89 rows per match-second covers a 68-minute match, and it is still four orders below the failure this
+  // guard exists for (the same family read per tick is 15,872 rows a second, 31.6 M a match).
+  var DEMO_MAX_ROWS = 20000;
   // And a second ceiling, for the one family that is a sample and not an aggregate. Measured on a real artifact:
   // 68,085 rows for 1,994 s, about one row per body per second, with a busy second holding 129 bodies. 250,000 rows is
   // then the same kind of guard the 8,000 is — a file that lost its identity column comes back as one row per tick and
@@ -786,7 +792,7 @@
     // every schema this route has seen and is empty when the patch does not use it: 0 rows is the answer, not a failure.
     { id: "neutrals", s: 60, table: "CNPC_TrooperNeutral", groups: ["camp"], coords: true, est: 0 },
     // Four tables with the selfsame columns, one query: kind 0 walker, 1 guardian, 2 shrine, 3 boss.
-    { id: "objectives", s: 60, groups: ["team", "kind"], coords: true, est: 32, parts: [
+    { id: "objectives", s: 10, groups: ["team", "kind"], coords: true, est: 32, parts: [
       { kind: 0, table: "CNPC_Boss_Tier2" },
       { kind: 1, table: "CNPC_Boss_Tier3" },
       { kind: 2, table: "CNPC_BarrackBoss" },
@@ -2011,8 +2017,12 @@
   var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
   var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false, fow: false };
   // the bucket width each family is written with (`minions` is a 1 Hz sample, not a bucket), and the families this
-  // page knows how to draw: an artifact whose id is not in this list is ignored, never guessed at
-  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 60, minions: 1, board: 1, items: 1, fow: 2 };
+  // page knows how to draw: an artifact whose id is not in this list is ignored, never guessed at.
+  //
+  // These are the FALLBACK widths, for a match with no companion (the provider path, where `DEMO_FAMILIES` below is the
+  // plan) — a companion's own index overrides them, because the index describes the rows actually on disk; see
+  // demoManifestFams. `fow` is the one local family with no provider counterpart, so 1 is simply its only width now.
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1 };
   var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow"];
   /* THE ONE FAMILY THE PROVIDER DOES NOT HAVE, and the reason this list is not the same list as a job's.
      `minions` is one row per body per second — 68,085 rows over 1,994 s of a real match, against 5,066 for the whole
@@ -2050,10 +2060,24 @@
     for (var i = 0; i < fams.length; i++){
       var f = fams[i];
       if (!f || !f.artifact || DEMO_DRAW.indexOf(f.id) < 0) continue;
-      if (f.s && !DEMO_S[f.id]) DEMO_S[f.id] = f.s;
+      // THE INDEX WINS, not the table above. The index is written beside the artifacts and names the bucket width they
+      // were actually written with; the table is what a match with no companion falls back to. The guard used to be
+      // `&& !DEMO_S[f.id]`, which could never fire for a family this page already knew — so a helper that changed a
+      // family's width (objectives 60 s -> 10 s, fog of war 2 s -> 1 s) would have had its rows bucketed and repainted
+      // at the old width, and an aggregate family would have shown half the match.
+      if (Number(f.s) > 0) DEMO_S[f.id] = Number(f.s);
       out.push(f);
     }
     return out;
+  }
+  /* THE GRAMMAR A CACHED ENTRY WAS WRITTEN IN: the bucket width of every family this page draws. The stamp (`q`) covers
+     the query set; a width that moved inside a stamp does not move it, and rows bucketed at 60 s must never be painted
+     at 10 s or 2 s rows at 1 s — the reader would show the wrong slice of the match, not a stale one. So the key carries
+     both, and a rate change is a cache miss by construction instead of a wrong picture for up to `DEMO_TTL_MS`. */
+  function demoGrammar(){
+    var out = [], keys = Object.keys(DEMO_S).sort();
+    for (var i = 0; i < keys.length; i++) out.push(keys[i] + DEMO_S[keys[i]]);
+    return out.join(".");
   }
   /* One GET per family, decoded by the same reader. A family over ITS ceiling is dropped rather than fatal: losing
      creepCells falls back to the single centroid, and losing one family must never cost the others. A LOCAL family is
@@ -2108,7 +2132,7 @@
         var q = String((man && man.q) || "dm2");
         var fams = demoManifestFams(man).filter(function(f){ return !DEMO_RECORD[f.id]; });
         // an entry written under an older stamp is a miss, not a decode with the wrong grammar
-        var cached = cacheGet(CACHE_PREFIX + "demo:" + q + ":" + id, TTL_MATCH);
+        var cached = cacheGet(CACHE_PREFIX + "demo:" + q + ":" + id + ":" + demoGrammar(), TTL_MATCH);
         if (cached && cached.creeps){
           // A cache hit must not be the reason a layer is missing: the local families were never written to the cache,
           // so they are read again here, from the index that was fetched anyway. With no companion listing them this
@@ -2132,7 +2156,7 @@
         if (!fams.length) throw new Error("no drawable family in " + q);
         return demoArtifacts(fams).then(function(rows){
           DEMO = { ok: true, why: filesHave(id) ? "files" : "companion", id: id, q: q, rows: rows };
-          cachePut(CACHE_PREFIX + "demo:" + q + ":" + id, demoCacheRows(rows));
+          cachePut(CACHE_PREFIX + "demo:" + q + ":" + id + ":" + demoGrammar(), demoCacheRows(rows));
           // the pre-stamp key this page used before; dropping it keeps an old shape from ever being read again
           try { localStorage.removeItem(CACHE_PREFIX + "demo:" + id); } catch (e) { /* no cache */ }
           return DEMO;
@@ -2247,7 +2271,7 @@
     demoClusters = null; demoSig = "";
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
     zipSortedCache = null; zipSortedId = ""; zipSig = "";
-    cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id, demoCacheRows(rows));
+    cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id + ":" + demoGrammar(), demoCacheRows(rows));
     renderDemoMenu(); paintDemo(); paintCreeps();
     var total = 0;
     for (var k in rows) if (Object.prototype.hasOwnProperty.call(rows, k)) total += rows[k].length;
@@ -2693,6 +2717,18 @@
   function rgbOf(p){
     if (!EACH_TRAIL || !p) return p && p.team === 1 ? "232,146,12" : "77,127,224";
     return TRAIL_RGB[(Number(p.i) || 0) % TRAIL_RGB.length];
+  }
+
+  /* THE RING AROUND A PORTRAIT. The timeline draws six a side and the board draws twelve, and each of those is a
+     player drawn as himself, so his ring carries the colour his trail and his marker do - from rgbOf() above, never
+     from a palette of its own. Nothing is returned when the switch is off, and then the two rules that have always
+     drawn those rings (team amber, team sapphire in the sheet) are exactly what is used: a reader who never touches
+     the switch sees no change at all.
+     The callers put it in the markup as `--ring:rgb(...)` rather than as an inline box-shadow, because the sheet owns
+     the ring's SHAPE: an inline shadow would also beat the timeline's hover ring (2px ink) and the per-side rule, and
+     a portrait that stops answering the mouse is a worse trade than one that answers in a different colour. */
+  function ringColour(p){
+    return EACH_TRAIL ? "rgb(" + rgbOf(p) + ")" : "";
   }
 
   function paintTrails(){
@@ -4230,7 +4266,9 @@
       // each icon carries its player's deaths at the clock (paintBlocks writes the number): a row of portraits that
       // also reads as the team's death list, without a second table for it
       host.innerHTML = list.map(function(p){
-        return '<span class="av' + (team === 2 ? " t2" : "") + '" title="' + esc(p.name) + '">' +
+        var ring = ringColour(p);
+        return '<span class="av' + (team === 2 ? " t2" : "") + '"' + (ring ? ' style="--ring:' + ring + '"' : "") +
+          ' title="' + esc(p.name) + '">' +
           (p.icon ? '<img src="' + esc(p.icon) + '" alt="">' : initials(p.hero)) + '<em class="d"></em></span>';
       }).join("");
       BLOCK[team].dots = host.querySelectorAll(".av");
@@ -4245,6 +4283,11 @@
         });
       });
     });
+    /* THE DOM WAS JUST REPLACED, so everything paintBlocks last wrote into it - the death count under each portrait
+       and the dead/dim classes - is gone with the old nodes. Clearing its signature is what makes the next paint fill
+       them again instead of deciding from a stale signature that there was nothing to write; without it the counts
+       vanish on every focus click (afterFocus rebuilds the band) and on every switch click. */
+    blocksSig = "";
   }
 
   function paintBlocks(t){
@@ -4598,23 +4641,25 @@
      Units are the plot's own 0..1000 grid, the same units left_relative is expressed in: 1 unit = 0.1% of the plot,
      which is the same for the SVG's 1000-unit viewBox and for the HTML overlays' percentage positions. That is why
      one pair of numbers can move both without them drifting apart. */
-  /* THE SHIPPED OFFSET IS ZERO, and that is a measurement rather than a default. The history is kept because it is why
-     the number exists at all: the owner's eye moved a structure cross onto its base pocket on 2026-12-13 and landed on
-     +54 / +50, and a nearest-feature fit over the 16 published slots agreed a shift was there, so +54 / +50 was baked
-     — but onto the STRUCTURES ALONE. Every other layer stayed on the published grid, which is exactly what "the map
-     does not line up with its layers" looks like: the crosses sat 54 / 50 away from the trails, camps and ziplines.
-
-     Measured 2026-12-15 against the art the page actually draws (`minimap_midtown_mid.png`, 1024 px = the ±10752
-     square) with 38 522 trooper positions out of the replay (t 300..1500 s, inside the radius):
-       - troopers landing on the art's own ink: 0/0 = 0.409, +54/+50 = 0.062, so the bake draws the lanes off the
-         corridors they are drawn on;
-       - troopers outside the art's silhouette: 0/0 = 0.112, +54/+50 = 0.010. That fit is degenerate — it pushes
-         everything into the largest dark mass and walks to the edge of the search — so it is recorded, not used;
-       - the check that needs no fit at all: at 0/0 the published team1_titan (0.5095 / 0.0757) lands inside the art's
-         own top base, with team1_core behind it at (0.4095 / 0.0), which is where the game puts a core.
-     So every layer is drawn on the published grid, and the cross lands where the table says it does. The two Calibrate
-     rows remain for an eye that still sees an offset, and 0/0 there means "as shipped". */
-  var CAL_BAKED = { a: { dx: 0, dy: 0 }, s: { dx: 0, dy: 0 } };
+  /* THE SHIPPED OFFSET BELONGS TO THE ASSET'S OWN TABLE, NOT TO EVERY LAYER — and that is measured, three ways.
+     /v1/assets/map publishes two families of numbers that are NOT in the same frame:
+       - `zipline_paths` gives the cables, whose `origin` plus local points are world positions;
+       - `objective_positions` (and `neutral_camps`, `entities`, which come from the same map-entity lump) give the
+         structures and camps.
+     The distance from a published tower to the published cable it stands beside is the test, over the twelve non-core
+     slots on match 154432237:
+       · unshifted, median 1 121 world units — the crosses sit a lane away from the lanes they belong to;
+       · shifted by the shipped +54 / +50 plot units, median 67 units, and the best integer pair in a ±80 search is
+         +54 / +49 (56 units). The owner's eye landed on +54 / +50 on 2026-12-13 and the arithmetic agrees with it to
+         one unit, which is why the number is that one and not a new one.
+     SO THE SHIFT IS NOT AN ART FIX. Everything drawn from the cable frame — trails, deaths, ziplines, minion bodies,
+     fog of war, the demo centroids — is correct unshifted: 38 522 trooper positions score 0.409 on the art's own ink
+     at 0/0 against 0.062 at +54/+50, and the same art is the game's own 1024 px minimap render (`minimap_midtown_mid`,
+     transcoded from `panorama/images/minimap/base/minimap_midtown_mid_psd.vtex_c` in pak01, RGBA8, one mip). Its ink
+     box is centred within 0.7 px of the ±10752 square, so the art was never the thing that was shifted.
+     The two Calibrate rows are nudges ON TOP of this, and 0/0 there means "as shipped"; the first row moves the asset's
+     table (structures and camps together, because they are one table), the second moves every layer. */
+  var CAL_BAKED = { a: { dx: 0, dy: 0 }, s: { dx: 54, dy: 50 } };
   var CAL_VERSION = 3;
   var CAL = { s: { dx: 0, dy: 0 }, a: { dx: 0, dy: 0 }, bright: false };
   var CAL_SEL = "s", CAL_RANGE = 60;
@@ -4664,13 +4709,13 @@
   }
   function applyCal(){
     var a = CAL.a, st = CAL.s, i;
-    // the art is the shifted thing, so the shipped offset belongs to every layer, not to the structures alone
     var adx = a.dx + CAL_BAKED.a.dx, ady = a.dy + CAL_BAKED.a.dy;
     for (i = 0; i < CAL_GROUPS.length; i++) calSvg(document.getElementById(CAL_GROUPS[i]), adx, ady);
-    // structures carry the shipped offset plus all-ink plus their own nudge, in ONE transform, so the three compose
-    // and never overwrite each other
-    calSvg(document.getElementById("gStructures"),
-      adx + st.dx + CAL_BAKED.s.dx, ady + st.dy + CAL_BAKED.s.dy);
+    // the asset's own table — structures and the camps beside them — carries the shipped offset plus all-ink plus its
+    // own nudge, in ONE transform, so the three compose and never overwrite each other
+    var tdx = adx + st.dx + CAL_BAKED.s.dx, tdy = ady + st.dy + CAL_BAKED.s.dy;
+    calSvg(document.getElementById("gStructures"), tdx, tdy);
+    calSvg(document.getElementById("gCamps"), tdx, tdy);
     calHtml(document.getElementById("markers"), adx, ady);
     calHtml(document.getElementById("pings"), adx, ady);
     var arts = ["artBase", "artTunnels", "artRats"];
@@ -5144,6 +5189,15 @@
     eachSave();
     paintTrails();
     paintMarkers();   // the marker rings are the same twelve colours, so they turn with the switch
+    /* THE TWO SURFACES THAT ARE BUILT RATHER THAN PAINTED. The band's twelve portraits and the board's twelve rows
+       carry their ring in the markup that made them, so the switch rebuilds them; a rebuild leaves the band's death
+       counts and dead/dim classes to the next paint, which buildBlocks has just asked for (it clears blocksSig), and
+       paintTimeline() writes them now rather than at the next tick - the switch also works with the clock stopped. */
+    if (DURATION){
+      buildTimeline();
+      paintTimeline();
+    }
+    if (VIEW === "board") renderBoard();
   });
 
   document.getElementById("swFlip").addEventListener("click", function(){
@@ -9447,11 +9501,14 @@
     var t = clockT, s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
     var bits = sampleBits(s, p), kit = kitHtml(p, t), nm = nameOf(p);
     /* The portrait is the one real <img> on the card, so it can report its own failure: it becomes the same empty
-       face box a player with no portrait already gets, which is a visible placeholder rather than a blank column. */
+       face box a player with no portrait already gets, which is a visible placeholder rather than a blank column.
+       Its ring is the player's own colour when the switch is on - the placeholder too, because a row whose art was
+       refused is still that player's row - and the sheet's team ring when it is off (ringColour returns "" then). */
+    var ring = ringColour(p), ringAttr = ring ? ' style="--ring:' + ring + '"' : "";
     var face = p.icon
-      ? '<img class="face" src="' + esc(p.icon) + '" alt="" onerror="this.className=&#39;face ph&#39;;' +
+      ? '<img class="face" src="' + esc(p.icon) + '" alt=""' + ringAttr + ' onerror="this.className=&#39;face ph&#39;;' +
         'this.removeAttribute(&#39;src&#39;)">'
-      : '<span class="face ph"></span>';
+      : '<span class="face ph"' + ringAttr + "></span>";
     return '<button class="pc" data-i="' + p.i + '" title="' + esc(cardTitle(p, t)) + ' \u00b7 opens this player on the map">' +
       face +
       '<span class="who"><span class="top"><b>' + esc(p.name) + "</b><i>" + (lvl ? "LV " + esc(lvl) : "") + "</i></span>" +
@@ -9841,6 +9898,14 @@
   if (pickOpenBtn) pickOpenBtn.addEventListener("click", function(){ openMatch(pickInput.value, true); });
 
   setView(cacheGet(VIEW_STORE, Infinity) || "map", false);
+
+  /* A LINK IS A LINK ON THE FIRST LOAD TOO. `#v=` was only read on a hash CHANGE, so a shared link opened whichever view
+     the browser had stored last and looked exactly like a deep link that does not work — which is the one case a link is
+     used. The stored view stays the default and a hash naming a real view overrides it before anything is drawn. */
+  (function(){
+    var hv = /(?:^|[#&])v=([a-z]+)/.exec(location.hash);
+    if (hv && VIEWS[hv[1]]) setView(hv[1], false);
+  })();
 
   /* A HASH CHANGE IS NOT A RELOAD. Chromium treats `#v=vs` typed into the address bar as a same-document navigation, so
      boot() never runs again and the page keeps the tab it had — which looks exactly like a broken deep link. Read the

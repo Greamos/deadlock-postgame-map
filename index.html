@@ -446,7 +446,7 @@ are never sent anywhere.</p>
     // every schema this route has seen and is empty when the patch does not use it: 0 rows is the answer, not a failure.
     { id: "neutrals", s: 60, table: "CNPC_TrooperNeutral", groups: ["camp"], coords: true, est: 0 },
     // Four tables with the selfsame columns, one query: kind 0 walker, 1 guardian, 2 shrine, 3 boss.
-    { id: "objectives", s: 60, groups: ["team", "kind"], coords: true, est: 32, parts: [
+    { id: "objectives", s: 10, groups: ["team", "kind"], coords: true, est: 32, parts: [
       { kind: 0, table: "CNPC_Boss_Tier2" },
       { kind: 1, table: "CNPC_Boss_Tier3" },
       { kind: 2, table: "CNPC_BarrackBoss" },
