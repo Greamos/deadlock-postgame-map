@@ -437,7 +437,15 @@
      this page requires. The probe is one request with an immediate answer — a refused connection on 127.0.0.1
      fails at once, it does not wait for a timeout — and it never blocks a render. */
   var LOCAL_BASE = "http://127.0.0.1:47615";
-  var LOCAL = { ok: false, why: "not asked", root: "", until: 0 };
+  /* THE PUBLIC HELPER, for every reader who is not the person running one on their own PC. Same contract, same routes,
+     a different address: a match anyone opens is parsed on that box, so a reader with the pak and nothing installed
+     still gets the trooper layer, the fog, the ziplines, the kill feed and the names. Empty string = no public source,
+     which is exactly what this page did before it existed. Set it to the deployed helper's origin, no trailing slash
+     (`docs/PUBLIC_HELPER.md` in DeadLockMods is where that box comes from). */
+  var PUBLIC_BASE = "https://2d-poststats.fly.dev";
+  // `home` says whether the base in use is the loopback one, because the header's sentence differs: "on this machine"
+  // and "on the box that parses for everyone" are different claims and only one of them is true at a time.
+  var LOCAL = { ok: false, why: "not asked", root: "", until: 0, home: true };
 
   /* ---------------- art goes through the helper ----------------
      Measured in the game's own CEF on 2026-12-14: every number, name and row this page draws arrives from the local
@@ -614,13 +622,21 @@
      (`not running` / `answered, but not healthy`) that the header prints — a companion that is genuinely absent is
      reported as absent, not as a page still trying. */
   var LOCAL_PROBE_WAITS = [250, 500, 1000];
-  function probeOnce(){
-    return fetchIn(LOCAL_BASE + "/health", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
-      "the local companion").then(function(r){
+  /* ONE PROBE, TWO ADDRESSES. `probeAt` is the old `probeOnce` with the base as an argument; what changed is who it is
+     asked about first. The loopback helper wins when it answers — it is the fastest thing there is, it needs no
+     network, and it is the only source that can name a match the provider has never ingested — and when it does not,
+     the public box is asked the same question. That box is where a reader who installed nothing gets the replay layers
+     from, and a miss on both leaves the page on the provider path in exactly the time it took before. */
+  function probeAt(base){
+    return fetchIn(base + "/health", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+      LOCAL.home ? "the local companion" : "the public companion").then(function(r){
       return r.ok ? r.json() : null;
     }).then(function(h){
       LOCAL.ok = !!(h && h.ok);
       LOCAL.root = (h && h.cache && h.cache.root) || "";
+      // The base that answered is the base every later read uses, in one assignment: `localUrl`, `probeLocal`,
+      // `pingLocal`, `demoLoad` and `boardDocument` all build their URLs from this variable at call time.
+      if (LOCAL.ok) LOCAL_BASE = base;
       LOCAL.why = LOCAL.ok ? "running" : "answered, but not healthy";
       // the helper's own gate, if it has one: seconds or milliseconds, and absent until it learns to report it
       LOCAL.until = 0;
@@ -636,6 +652,15 @@
       LOCAL.ok = false;
       LOCAL.why = "not running";
       return false;
+    });
+  }
+  function probeOnce(){
+    var home = LOCAL_BASE;
+    LOCAL.home = true;
+    return probeAt(home).then(function(ok){
+      if (ok || !PUBLIC_BASE || PUBLIC_BASE === home) return ok;
+      LOCAL.home = false;
+      return probeAt(PUBLIC_BASE);
     });
   }
   /* The honest last word is the last attempt's, so the wording above is left exactly as it was. */
@@ -2109,7 +2134,7 @@
         // Every source that answered, named: the copy bundled with the page is not "api" and not this browser's cache.
         src.textContent = SOURCE.local ? "local" : SOURCE.bundled ? "bundled" : SOURCE.api ? "api" : reads ? "browser cache" : "api";
         var parts = [];
-        if (SOURCE.local) parts.push(SOURCE.local + " from the local companion at " + LOCAL_BASE);
+        if (SOURCE.local) parts.push(SOURCE.local + " from " + (LOCAL.home ? "the local companion" : "the public companion") + " at " + LOCAL_BASE);
         if (SOURCE.bundled) parts.push(SOURCE.bundled + " from the copy shipped beside this page (assets/)");
         if (SOURCE.browser) parts.push(SOURCE.browser + " from this browser's cache");
         if (SOURCE.api) parts.push(SOURCE.api + " from api.deadlock-api.com");
