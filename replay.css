@@ -532,6 +532,23 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   text-transform:uppercase;color:var(--ink44);background:transparent;border:0;padding:5px 12px;cursor:pointer}
 .bmenu button:hover{color:var(--ink);background:rgba(255,239,215,.04)}
 .bmenu button.on{color:var(--brand);background:rgba(95,230,158,.09)}
+/* THE HEADER'S ONE MENU: the same small dropdown the scoreboard uses, opened from the right edge because the hamburger
+   sits at the end of the header. The team filter keeps the shape it has always had — .bmenu button is a full-width row,
+   so the three filter buttons are put back to inline — and the two state colours are restated at a specificity that
+   beats .bmenu button. */
+.hubBtn::after{content:"";width:0;height:0;margin-left:6px;display:inline-block;vertical-align:middle;
+  border-left:3px solid transparent;border-right:3px solid transparent;border-top:4px solid currentColor;opacity:.7}
+.hub{left:auto;right:0;width:238px}
+.hub .mrow{border-top:0;padding:3px 12px 7px}
+.hub .mrow .lb{flex:0 0 auto;font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;
+  text-transform:uppercase;color:var(--ink27)}
+.hub .filt{margin-left:auto;display:flex;gap:4px}
+.hub .filt button{display:inline-block;width:auto;font-family:var(--f-block);font-size:8px;letter-spacing:1px;
+  text-transform:uppercase;padding:3px 6px;color:var(--ink44);background:transparent;border:1px solid var(--ink11)}
+.hub .filt button:hover{color:var(--ink);border-color:var(--ink27)}
+.hub .filt button.on[data-t="0"]{color:var(--ink);border-color:var(--ink27);background:var(--ink11)}
+.hub .filt button.on[data-t="1"]{color:#10130D;background:var(--amber);border-color:var(--amber)}
+.hub .filt button.on[data-t="2"]{color:#10130D;background:var(--sapphire);border-color:var(--sapphire)}
 /* a row's numbers line is the stats[] triple, which is not what the other two modes are about */
 .board.bv-farm .pc .nums,.board.bv-damage .pc .nums{display:none}
 /* the key to the stacked bars: a swatch, a name, and the share it carries on a typical row */

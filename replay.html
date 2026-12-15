@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=179">
+<link rel="stylesheet" href="replay.css?v=180">
 </head>
 <body>
 <div class="wrap">
@@ -21,24 +21,40 @@
        match_paths yet. The page says so here instead of drawing twelve markers stacked on the map's corner. -->
   <span class="match" id="mapNote"></span>
   <span class="sp"></span>
-  <!-- The team filter names the teams the way the game does: the metadata's team 0 is The Hidden King, team 1
-       The Archmother (citadel_main_english.txt). Amber and Sapphire are the patron colours, and a colour is not
-       a team name. -->
-  <span class="filt">
-    <button data-t="0" class="on">Both</button>
-    <button data-t="1" title="The Hidden King">Hidden King</button>
-    <button data-t="2" title="The Archmother">Archmother</button>
-  </span>
   <span class="views" id="views" title="The map, the board the pak replaced, a scoreboard, one player's dossier, or two players against each other">
     <button data-v="map" class="on">Map</button>
     <button data-v="board">Board</button>
     <button data-v="table" title="A scoreboard: twelve rows, every cell read at the playhead">Table</button>
     <button data-v="player" title="The focused player's own match: kills, deaths, purchases, farm and damage by source">Player</button>
     <button data-v="vs" title="Two players, the same numbers, one row each">VS</button>
-    <button data-v="season" title="Your career as this browser has recorded it: agents, results, the players you keep an eye on">Career</button>
   </span>
-  <span class="menuWrap">
-    <button class="btn" id="btnMenu">Settings</button>
+  <!-- ONE MENU INSTEAD OF SEVEN CONTROLS. At 2048 wide the header carried the brand, the match, the source, three
+       team-filter buttons, six view buttons, Settings, Notes and Close on one line, and the last of them fell off the
+       panel. What stays is what the page IS (the title), what you switch BETWEEN (the five views) and the way out.
+       Nothing moved out of reach: every view is still `#v=`, and this menu reads the live state when it opens. -->
+  <span class="menuWrap" id="hubWrap">
+    <button class="btn hubBtn" id="btnHub" aria-haspopup="true" aria-expanded="false" title="Team filter, Career, Settings and Notes">&#9776;</button>
+    <div class="bmenu hub" id="hub">
+      <!-- The team filter names the teams the way the game does: the metadata's team 0 is The Hidden King, team 1
+           The Archmother (citadel_main_english.txt). Amber and Sapphire are the patron colours, and a colour is not a
+           team name. Same three buttons, same handler, same .filt styling: they moved, they were not rewritten. -->
+      <div class="grp">team filter</div>
+      <div class="mrow">
+        <span class="lb">Show</span>
+        <span class="filt">
+          <button data-t="0" class="on">Both</button>
+          <button data-t="1" title="The Hidden King">Hidden King</button>
+          <button data-t="2" title="The Archmother">Archmother</button>
+        </span>
+      </div>
+      <div class="grp">views</div>
+      <button data-v="season" title="Your career as this browser has recorded it: agents, results, the players you keep an eye on">Career &middot; your record</button>
+      <div class="grp">page</div>
+      <button id="btnMenu" title="Every switch the map has, grouped by the tab it belongs to">Settings</button>
+      <button id="btnNotes" title="What this page reads, what it refuses to guess, and why it returns a compact answer">Notes</button>
+    </div>
+    <!-- the settings panel keeps its own .menu and its own anchor: same wrap, so it still opens under the header's
+         right edge, and the hamburger above it is the only thing that opens it -->
     <div class="menu" id="menu">
           <div class="h"><span>Settings</span><button class="x" id="menuX">&times;</button></div>
           <!-- A row says what it does in four words. What will not fit in four words is that row's title, read on
@@ -74,7 +90,7 @@
             <span class="lb">Trail width</span><span class="step" data-num="TRAIL_W"><button data-d="-1">&minus;</button><b>2.4 px</b><button data-d="1">+</button></span></div>
           <div class="mrow" data-set="map" title="How long a death ping lives, in game seconds: 5 to 60.">
             <span class="lb">Death ping linger</span><span class="step" data-num="DEATH_LINGER"><button data-d="-5">&minus;</button><b>30 s</b><button data-d="5">+</button></span></div>
-          <div class="grp" data-set="map" title="These four layers come out of the match's own demo file, so they need the local companion: api.deadlock-api.com has no route for them. Each is a per-bucket aggregate, not a body count.">Demo</div>
+          <div class="grp" data-set="map" title="These six layers come out of the match's own demo file, so they need the local companion: api.deadlock-api.com has no route for them. Not all of them are aggregates: the first four are per-bucket centroids, and minion positions and zipline ownership are per-entity samples.">Demo</div>
           <div class="mrow" data-set="map" data-demo-row title="Where a team's troopers were on average in each 30 s bucket: a centroid per bucket, faded by age. It is not a body count and not a path.">
             <span class="lb">Troopers</span><button class="sw" data-demo="creeps"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="Lane-boss pushes, 30 s buckets: where each boss was, when it was there.">
@@ -85,6 +101,8 @@
             <span class="lb">Objective health</span><button class="sw" data-demo="hp"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="Individual bodies, one row per body per second: the dots interpolate between 1 Hz samples and a body disappears when its entity index stops appearing. Where an index jumps 800+ units in one second the track is CUT rather than drawn as a teleport, because that is a recycled index and a different body. Colour is the side and nothing else: no lane, no camp and no neighbourhood is inferred from a position.">
             <span class="lb">Minions</span><button class="sw" data-demo="minions"><span class="knob"></span></button></div>
+          <div class="mrow" data-set="map" data-demo-row title="Who owns each zipline node, from the demo's change rows: a node appears when it is first seen and changes colour when its owner flips. Ownership holds until a row says otherwise, so a node never expires. Neighbouring nodes of one lane that share an owner are joined into a line in that owner's colour, and a stretch where the owners differ is left as a gap rather than painted as one side's or as nobody's. Drawn OVER the static cable paths, which stay exactly as the map asset publishes them.">
+            <span class="lb">Zip ownership</span><button class="sw" data-demo="ziplines"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" id="demoFetchRow" style="display:none"><span class="lb">Fetch from provider</span>
             <button class="mini" id="btnDemoFetch">fetch demo</button></div>
           <div class="mrow" data-set="map" id="demoCancelRow" style="display:none"><span class="lb">Provider job</span>
@@ -137,7 +155,6 @@
           </div>
         </div>
       </span>
-  <button class="btn" id="btnNotes">Notes</button>
   <!-- In the game the page sits in a CEF panel that Panorama draws; this is how it gives the screen back, over the
        title channel (no Panorama chrome on top of the page, so nothing can overlap the header). In a plain browser
        the button is inert and the title simply changes. -->
@@ -188,6 +205,8 @@
           <path d="M500 240 L500 420" fill="none" stroke="#8fa07f" stroke-width="8" stroke-linecap="round"/>
           <path d="M500 620 L500 800" fill="none" stroke="#8fa07f" stroke-width="8" stroke-linecap="round"/>
         </g>
+        <!-- zipline OWNERSHIP from the demo: nodes and lane lines, over the static ribbons the map asset publishes -->
+        <g id="gDemZips"></g>
         <g id="gZiplines">
           <path d="M250 800 L500 520" fill="none" stroke="rgba(255,239,215,.22)" stroke-width="2" stroke-dasharray="7 7"/>
           <path d="M750 800 L500 520" fill="none" stroke="rgba(255,239,215,.22)" stroke-width="2" stroke-dasharray="7 7"/>
@@ -281,6 +300,7 @@
       <span><i style="background:var(--bad)"></i>Death</span>
       <span><i style="background:var(--gold)"></i>Objective</span>
       <span id="legendMinions" class="off">Minion <i style="background:rgba(232,146,12,.88)"></i><i style="background:rgba(77,127,224,.88)"></i></span>
+      <span id="legendZips" class="off">Zip owner <i style="background:rgba(232,146,12,.9)"></i><i style="background:rgba(77,127,224,.9)"></i><i style="background:rgba(255,239,215,.45)"></i></span>
       <span id="legendHeat" class="off">Heat ramp <span class="ramp">
         <b style="background:rgba(232,146,12,.25)"></b><b style="background:rgba(232,146,12,.5)"></b>
         <b style="background:rgba(232,146,12,.8)"></b><b style="background:rgba(226,96,63,.9)"></b>
@@ -719,7 +739,7 @@ window.addEventListener("load", function () {
                    " client=" + document.documentElement.clientWidth + "x" + document.documentElement.clientHeight;
 });
 </script>
-<script src="js/core.js?v=179"></script>
-<script src="js/page.js?v=179"></script>
+<script src="js/core.js?v=180"></script>
+<script src="js/page.js?v=180"></script>
 </body>
 </html>

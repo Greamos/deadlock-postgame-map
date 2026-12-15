@@ -19,8 +19,11 @@
   document.addEventListener("click", function(ev){
     var t = ev.target;
     if (!t || !t.closest) return;
-    var viewBtn = t.closest("#views button");
+    // the header's five, and the Career row that now lives behind the hamburger: one selector, one handler, so a view
+    // cannot be reachable by a button that does nothing
+    var viewBtn = t.closest("#views button, #hub [data-v]");
     if (viewBtn){
+      if (viewBtn.closest("#hub")) hubOpen(false);
       setView(viewBtn.getAttribute("data-v"));
       return;
     }
@@ -1614,16 +1617,17 @@
   }
 
   /* ---------------- the demo layers: what the provider cannot answer ----------------
-     Trooper positions, lane-boss squads, neutral camps and structure health exist in the match's own demo file and
-     nowhere else — api.deadlock-api.com has no route for any of them. The local companion archives those artifacts for
-     a match it has seen; this page reads them only when it answers. If it does not, DEMO stays {ok:false} and every
-     painter below returns immediately, so a machine without a companion draws exactly what it drew before. */
+     Trooper positions, lane-boss squads, neutral camps, structure health, individual minions and zipline ownership exist
+     in the match's own demo file and nowhere else — api.deadlock-api.com has no route for any of them. The local
+     companion archives those artifacts for a match it has seen; this page reads them only when it answers. If it does
+     not, DEMO stays {ok:false} and every painter below returns immediately, so a machine without a companion draws
+     exactly what it drew before. */
   var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
-  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false };
+  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false };
   // the bucket width each family is written with (`minions` is a 1 Hz sample, not a bucket), and the families this
   // page knows how to draw: an artifact whose id is not in this list is ignored, never guessed at
   var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 60, minions: 1 };
-  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions"];
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines"];
   /* THE ONE FAMILY THE PROVIDER DOES NOT HAVE, and the reason this list is not the same list as a job's.
      `minions` is one row per body per second — 68,085 rows over 1,994 s of a real match, against 5,066 for the whole
      creepCells family — so it is not an aggregate `/matches/demo/query` returns and it is not something to ask that
@@ -1631,7 +1635,7 @@
      never counted in "one job for N families", never looked for among a job's result urls, and never written to the
      browser cache (see demoCacheRows). Everything below that builds a provider request asks demoProviderIds(), not
      DEMO_DRAW, so growing DEMO_DRAW can never make the page ask api.deadlock-api.com for a family it does not have. */
-  var DEMO_LOCAL = { minions: true };
+  var DEMO_LOCAL = { minions: true, ziplines: true };
   var demoSig = "", demoClusters = null, demoClustersId = "";
   // What a provider job may carry: the descriptors in DEMO_FAMILIES this page draws, minus anything local-only.
   function demoProviderIds(){
@@ -1844,6 +1848,7 @@
     DEMO = { ok: true, why: why, id: MATCH.id, q: q, rows: rows };
     demoClusters = null; demoSig = "";
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
+    zipSortedCache = null; zipSortedId = ""; zipSig = "";
     cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id, demoCacheRows(rows));
     renderDemoMenu(); paintDemo(); paintCreeps();
     var total = 0;
@@ -3527,6 +3532,155 @@
   }
 
   var minionSig = "";
+  /* ---------------- zipline ownership: the companion's `ziplines` family ----------------
+     These rows are CHANGES, not a series: one row when a node is first observed, and one more each time its owner flips
+     — about 4,000 rows for a match. `t, node, team, lane, x, y`, coordinates already in the map frame, team 2 meaning
+     nobody owns it. So the page holds, per node, the latest row at or before the playhead and draws THAT: a node is a
+     marker, and the nodes of one lane are joined into a line in the colour of the lane's owner.
+
+     Three rules, because each one is a guess somebody would otherwise make silently:
+       · A NODE DOES NOT EXPIRE. Ownership holds until a row says it changed, so a node first seen at 0:30 is still the
+         same node at 40:00 with the same colour. The clock only moves the cutoff: `latest row with t <= clockT` per
+         node, and a node with no row yet is not drawn at all.
+       · A LINE IS COLOURED WHERE THE NODES AGREE, AND GAPPED WHERE THEY DO NOT. Nodes carry their own team, and a real
+         lane is split: measured on a full match, the three lanes hold 119, 93 and 122 nodes and every one of them has
+         both sides on it, so "majority owner" would paint all three grey and the colour would say nothing. Instead a lane
+         is drawn as RUNS of consecutive nodes that share an owner — a run of two or more is one line in that owner's
+         colour, neutral runs grey — and the stretch between two different owners is left as a GAP, because the record
+         does not say who owns it and grey would claim it is nobody's. Order along a lane is by projection on the axis
+         between the two farthest-apart nodes of that lane, so a line follows the lane instead of zig-zagging by node id.
+       · THIS ADDS TO THE MAP, IT DOES NOT REPLACE IT. The static `zipline_paths` ribbons from /v1/assets/map stay
+         drawn underneath — a node is a point, not a ribbon — so a match whose index has no such family, or a machine
+         with no companion, shows exactly the geometry it showed before and the switch has nothing to add. That is the
+         fallback: `drawZiplines(assets.zipline_paths)` in loadMatch, untouched. */
+  var zipSortedCache = null, zipSortedId = "", zipSig = "";
+
+  function zipSorted(){
+    if (zipSortedCache && zipSortedId === DEMO.id) return zipSortedCache;
+    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.ziplines) || [], out = [];
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i], t = Number(r.t), x = Number(r.x), y = Number(r.y), lane = Number(r.lane);
+      if (!isFinite(t) || !isFinite(x) || !isFinite(y)) continue;
+      if (r.node === undefined || r.node === null || r.node === "") continue;
+      var team = Number(r.team);
+      // 0 and 1 are the two sides; anything else is unowned. A team of 2 is the documented neutral value and is kept,
+      // and so is any other number, because "not one of the two sides" is exactly what neutral means here
+      if (team !== 0 && team !== 1) team = 2;
+      out.push({ t: t, node: String(r.node), team: team, lane: isFinite(lane) ? lane : -1, x: x, y: y });
+    }
+    out.sort(function(a, b){ return a.t - b.t; });
+    zipSortedCache = out; zipSortedId = DEMO.id;
+    return out;
+  }
+  // How many changes have happened at or before the clock. A binary search, so the painter can keep a cheap signature.
+  function zipCut(sorted, tNow){
+    var lo = 0, hi = sorted.length;
+    while (lo < hi){ var mid = (lo + hi) >> 1; if (sorted[mid].t <= tNow) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+  // The ownership state at one instant: for each node, the latest of the first `cut` rows.
+  function ziplineState(sorted, cut){
+    var by = {}, out = [];
+    for (var i = 0; i < cut; i++) by[sorted[i].node] = sorted[i];   // time-ordered, so the last write is the latest
+    for (var k in by) if (Object.prototype.hasOwnProperty.call(by, k)) out.push(by[k]);
+    out.sort(function(a, b){ return (a.lane - b.lane) || (a.node < b.node ? -1 : a.node > b.node ? 1 : 0); });
+    return out;
+  }
+  /* The nodes of each lane, ordered ALONG the lane. Ordering is what makes a lane a line: the axis is the pair of nodes
+     furthest apart in that lane, and everyone else is placed by projection onto it, so the line follows the lane rather
+     than the order the rows happened to arrive in. A lane of one node is not a line and is left to the marker. */
+  function ziplineLaneGroups(nodes){
+    var byLane = {}, lanes = [];
+    for (var i = 0; i < nodes.length; i++){
+      var n = nodes[i];
+      if (n.lane < 0) continue;                       // no lane id: a marker, never a line
+      if (!byLane[n.lane]) byLane[n.lane] = { lane: n.lane, nodes: [] };
+      byLane[n.lane].nodes.push(n);
+    }
+    Object.keys(byLane).forEach(function(k){
+      var pts = byLane[k].nodes;
+      if (pts.length < 2) return;                     // one node is a point, and the marker already draws it
+      var a = pts[0], stop = pts[1], best = -1, i, j;
+      for (i = 0; i < pts.length; i++) for (j = i + 1; j < pts.length; j++){
+        var dx = pts[j].x - pts[i].x, dy = pts[j].y - pts[i].y, d = dx * dx + dy * dy;
+        if (d > best){ best = d; a = pts[i]; stop = pts[j]; }
+      }
+      var ax = stop.x - a.x, ay = stop.y - a.y, len2 = ax * ax + ay * ay;
+      var ordered = pts.slice().sort(function(p, q){
+        var dp = len2 ? ((p.x - a.x) * ax + (p.y - a.y) * ay) / len2 : 0;
+        var dq = len2 ? ((q.x - a.x) * ax + (q.y - a.y) * ay) / len2 : 0;
+        return dp - dq;
+      });
+      lanes.push({ lane: byLane[k].lane, pts: ordered });
+    });
+    lanes.sort(function(p, q){ return p.lane - q.lane; });
+    return lanes;
+  }
+  /* And the drawable runs: consecutive nodes of one lane that share an owner. A run of two or more is a line, in that
+     owner's colour (team 2 neutral grey); a boundary between two owners is a gap, because nothing in the record says who
+     owns the stretch between them and grey would claim it belongs to nobody. */
+  function ziplineLanes(nodes){
+    var groups = ziplineLaneGroups(nodes), runs = [];
+    groups.forEach(function(L){
+      var run = [L.pts[0]], i;
+      for (i = 1; i < L.pts.length; i++){
+        if (L.pts[i].team === run[run.length - 1].team) run.push(L.pts[i]);
+        else {
+          if (run.length > 1) runs.push({ lane: L.lane, team: run[0].team, pts: run });
+          run = [L.pts[i]];
+        }
+      }
+      if (run.length > 1) runs.push({ lane: L.lane, team: run[0].team, pts: run });
+    });
+    return runs;
+  }
+  function zipWord(team){ return team === 0 ? "Hidden King" : team === 1 ? "Archmother" : "nobody"; }
+  function zipColour(team, alpha){
+    var rgb = team === 0 ? "232,146,12" : team === 1 ? "77,127,224" : "255,239,215";
+    return "rgba(" + rgb + "," + alpha + ")";
+  }
+
+  function paintDemoZiplines(on){
+    var host = document.getElementById("gDemZips");
+    if (!host) return;
+    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.ziplines) || null;
+    if (!on || !DEMO.ok || !rows || !rows.length){
+      if (zipSig !== "off"){ host.innerHTML = ""; zipSig = "off"; }
+      return;
+    }
+    var sorted = zipSorted(), cut = zipCut(sorted, clockT);
+    // only a change mattering to the picture moves the signature: rows applied, not the clock running
+    var sig = DEMO.id + "|" + cut;
+    if (sig === zipSig) return;
+    zipSig = sig;
+    var nodes = ziplineState(sorted, cut), runs = ziplineLanes(nodes), i;
+    host.innerHTML = "";
+    for (i = 0; i < runs.length; i++){
+      var R = runs[i], d = "";
+      for (var p = 0; p < R.pts.length; p++){
+        d += (p ? "L" : "M") + plotX(R.pts[p].x).toFixed(1) + " " + plotY(R.pts[p].y).toFixed(1);
+      }
+      var line = svgEl("path", { d: d, fill: "none", stroke: zipColour(R.team, 0.72), "stroke-width": "2.2",
+        "stroke-linecap": "round", "stroke-linejoin": "round" });
+      var lt = svgEl("title", {});
+      lt.textContent = "zipline lane " + R.lane + " \u00b7 " + (R.team === 2 ? "neutral run" : zipWord(R.team) + " run") +
+        " of " + R.pts.length + " nodes at " + fmt(clockT) +
+        " \u00b7 consecutive nodes of one lane that share an owner, joined in lane order \u2014 not a measured cable path";
+      line.appendChild(lt);
+      host.appendChild(line);
+    }
+    for (i = 0; i < nodes.length; i++){
+      var n = nodes[i];
+      var dot = svgEl("circle", { cx: plotX(n.x), cy: plotY(n.y), r: n.team === 2 ? 2.2 : 2.8,
+        fill: zipColour(n.team, n.team === 2 ? 0.55 : 0.95) });
+      var ttl = svgEl("title", {});
+      ttl.textContent = "zipline node " + n.node + " \u00b7 lane " + (n.lane < 0 ? "none" : n.lane) + " \u00b7 " +
+        (n.team === 2 ? "neutral" : "owned by " + zipWord(n.team)) + " since " + fmt(n.t);
+      dot.appendChild(ttl);
+      host.appendChild(dot);
+    }
+  }
+
   function paintDemoMinions(on){
     var host = document.getElementById("gDemMinions");
     if (!host) return;
@@ -3552,9 +3706,9 @@
   }
 
   function paintDemo(){
-    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false, minions: false };
+    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false };
     var sig = (DEMO.id || "-") + "|" + (on.creeps ? 1 : 0) + (on.boss ? 1 : 0) + (on.neutral ? 1 : 0) +
-      (on.hp ? 1 : 0) + (on.minions ? 1 : 0) + "|" + bucketNow(30) + "|" + bucketNow(60);
+      (on.hp ? 1 : 0) + (on.minions ? 1 : 0) + (on.ziplines ? 1 : 0) + "|" + bucketNow(30) + "|" + bucketNow(60);
     if (sig === demoSig) return;
     demoSig = sig;
     // a lane front is strictly better than one dot per side: it is only skipped when the artifact has no cells at all
@@ -3565,6 +3719,7 @@
     // the one layer here that is per-second rather than per-bucket: it keeps its own signature and is also driven
     // from the marker frame, because a clock at 8x with 1 Hz samples is a slideshow at this page's paint cadence
     paintDemoMinions(on.minions);
+    paintDemoZiplines(on.ziplines);
   }
 
   /* The two blocks: team name, souls, K / D, structures standing, and six hero icons dimmed to .25 while that
@@ -3736,6 +3891,7 @@
       // the minion dots are the one overlay that reads the clock at sub-second resolution; the call is a no-op unless
       // the layer is on and the quarter-second it was last drawn at has changed
       if (DEMO_ON.minions) paintDemoMinions(true);
+      if (DEMO_ON.ziplines) paintDemoZiplines(true);
       if (Math.floor(clockT) % 2 === 0) paintAll();
     }
     // a callback from an older generation, or one whose frame was cancelled, never re-arms the chain
@@ -3826,11 +3982,72 @@
   menu.addEventListener("click", function(){ setTimeout(uixSave, 0); });
   document.getElementById("btnMenu").addEventListener("click", function(ev){
     ev.stopPropagation();
+    hubOpen(false);                       // one popover at a time: the panel takes over from the menu that opened it
     menu.classList.toggle("on");
     this.classList.toggle("on", menu.classList.contains("on"));
     if (menu.classList.contains("on")) selectCal(CAL_SEL || "s");
   });
   document.getElementById("menuX").addEventListener("click", function(){ menu.classList.remove("on"); document.getElementById("btnMenu").classList.remove("on"); });
+
+  /* ---------------- the header's one menu ----------------
+     At 2048 wide the header carried brand + match + source + three team-filter buttons + six view buttons + Settings +
+     Notes + Close on one line, and the last of them fell off the panel. What is left is what the page IS (the title),
+     what you switch BETWEEN (the five views) and the way out; everything you open occasionally is behind this button.
+
+     Two rules, because a menu is where a control goes to be forgotten:
+       · NO VIEW LIVES ONLY IN HERE. The Career row calls the same setView() the header buttons call — through the same
+         delegated selector they use — so the hash, the header, `.wrap[data-view]` and the panel cannot disagree, and
+         `#v=season` opens nothing this menu cannot also reach.
+       · IT OPENS SAYING WHAT IS TRUE. syncHub() reads live state (VIEW, teamFilter, the notes drawer, the settings
+         panel) every time it opens and after every view change, so a mark can never be stale. */
+  var hub = document.getElementById("hub"), btnHub = document.getElementById("btnHub"),
+      hubWrap = document.getElementById("hubWrap");
+  function hubIsOpen(){ return !!(hub && hub.classList.contains("on")); }
+  function hubOpen(on){
+    if (!hub) return;
+    hub.classList.toggle("on", !!on);
+    if (btnHub){
+      btnHub.setAttribute("aria-expanded", on ? "true" : "false");
+      btnHub.classList.toggle("on", !!on);
+    }
+    if (on){
+      // ONE POPOVER AT A TIME, both ways round: the settings panel is anchored in the same wrap, so opening the menu
+      // over it would stack two panels in one place
+      var panel = document.getElementById("menu"), setBtn = document.getElementById("btnMenu");
+      if (panel && panel.classList.contains("on")){
+        panel.classList.remove("on");
+        if (setBtn) setBtn.classList.remove("on");
+      }
+      syncHub();
+    }
+  }
+  function syncHub(){
+    if (!hub) return;
+    Array.prototype.forEach.call(hub.querySelectorAll("[data-v]"), function(b){
+      b.classList.toggle("on", b.getAttribute("data-v") === VIEW);
+    });
+    // the filter is one set of buttons whether the menu is open or shut, but its mark is written here as well so a
+    // filter changed by any other path still reads correctly the next time the menu opens
+    Array.prototype.forEach.call(hub.querySelectorAll(".filt button"), function(b){
+      b.classList.toggle("on", Number(b.getAttribute("data-t")) === teamFilter);
+    });
+    // the Notes row carries state because the drawer can be open behind the menu. The Settings row does not: opening
+    // this menu closes that panel (they share one anchor), so a mark for it could never be true, and a control that
+    // pretends to be a state when it is an action is worse than a plain one.
+    var notes = document.getElementById("btnNotes"), drawer = document.getElementById("drawer");
+    if (notes && drawer) notes.classList.toggle("on", drawer.classList.contains("on"));
+  }
+  if (btnHub) btnHub.addEventListener("click", function(ev){
+    ev.stopPropagation();
+    hubOpen(!hubIsOpen());
+  });
+  // a click anywhere outside the wrap closes it: the same rule the settings panel and the scoreboard's menu follow
+  document.addEventListener("click", function(ev){
+    if (!hubIsOpen()) return;
+    if (hubWrap && hubWrap.contains(ev.target)) return;   // a row inside decides for itself what happens next
+    hubOpen(false);
+  });
+  syncHub();
   document.addEventListener("click", function(ev){
     if (!menu.classList.contains("on")) return;
     if (menu.contains(ev.target) || ev.target.id === "btnMenu") return;
@@ -3904,7 +4121,7 @@
   var FLIP = false;
 
   var CAL_GROUPS = ["gTrails", "gDeaths", "gZiplines", "gCamps", "gObjectives", "gHeat",
-    "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemObj"];
+    "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemZips", "gDemObj"];
 
   function calLoad(){
     var saved = cacheGet(CACHE_PREFIX + "cal", Infinity);
@@ -4044,11 +4261,11 @@
     });
   });
   /* ---------------- the Demo group ----------------
-     Four switches over data that only exists when the companion answered. When it did not, the rows go .locked and the
-     switches go disabled rather than disappearing: a group that is absent reads as a bug, a group that says why it
-     cannot work reads as a decision. */
+     One switch per family, over data that only exists when the companion answered. When it did not — or when the index
+     arrived without that one family — the row goes .locked and its switch goes disabled rather than disappearing: a
+     group that is absent reads as a bug, a group that says why it cannot work reads as a decision. */
   var DEMO_KEY_FAM = { creeps: ["creeps", "creepCells"], boss: ["creepsBoss"], neutral: ["neutrals"],
-    hp: ["objectives"], minions: ["minions"] };
+    hp: ["objectives"], minions: ["minions"], ziplines: ["ziplines"] };
   function renderDemoMenu(){
     var rows = document.querySelectorAll(".mrow[data-demo-row]"), i;
     for (i = 0; i < rows.length; i++){
@@ -4071,6 +4288,11 @@
           var lk = document.getElementById("legendMinions");
           if (lk) lk.classList.add("off");
           minionSig = "";
+        }
+        if (key === "ziplines"){
+          var zk = document.getElementById("legendZips");
+          if (zk) zk.classList.add("off");
+          zipSig = "";
         }
       }
     }
@@ -4099,9 +4321,9 @@
       return;
     }
     var r = DEMO.rows || {}, bits = [];
-    ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions"].forEach(function(k){
+    ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines"].forEach(function(k){
       if (r[k]) bits.push(r[k].length + " " + ({ creeps: "trooper", creepCells: "cell", creepsBoss: "lane-boss",
-        neutrals: "neutral", objectives: "objective", minions: "minion sample" })[k]);
+        neutrals: "neutral", objectives: "objective", minions: "minion sample", ziplines: "zip change" })[k]);
     });
     menuStat(note, "Decoded " + bits.join(", ") + " rows" +
       (DEMO.why === "browser cache" ? " from this browser's cache" : "") + ". " + head + (gateNote ? " " + gateNote : ""));
@@ -4304,6 +4526,10 @@
         var key = document.getElementById("legendMinions");
         if (key) key.classList.toggle("off", !DEMO_ON.minions);
       }
+      if (k === "ziplines"){
+        var zkey = document.getElementById("legendZips");
+        if (zkey) zkey.classList.toggle("off", !DEMO_ON.ziplines);
+      }
       demoSig = "";
       minionSig = "";
       paintDemo();
@@ -4393,6 +4619,7 @@
       b.classList.add("on");
       teamFilter = Number(b.dataset.t);
       paintAll(); paintStats();
+      hubOpen(false);                     // the thing the filter changes is the map, so get out of its way
     });
   });
 
@@ -4511,6 +4738,7 @@
   });
 
   document.getElementById("btnNotes").addEventListener("click", function(){
+    hubOpen(false);
     document.getElementById("drawer").classList.toggle("on");
   });
   document.getElementById("drawerX").addEventListener("click", function(){
@@ -4519,7 +4747,11 @@
   /* The page is a transport: left/right step 5 s, space plays or pauses. Escape still closes the notes drawer.
      A focused button, select or field keeps its own keys, so the speed menu and the switches still work. */
   document.addEventListener("keydown", function(ev){
-    if (ev.key === "Escape"){ document.getElementById("drawer").classList.remove("on"); return; }
+    if (ev.key === "Escape"){
+      document.getElementById("drawer").classList.remove("on");
+      hubOpen(false);
+      return;
+    }
     var tag = (ev.target && ev.target.tagName) || "";
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON") return;
     // with the Display menu open the arrows belong to the selected calibration row, not to the clock
@@ -5387,7 +5619,7 @@
     if (view === "map" && noMap && noMap.classList.contains("no-map")){ view = "board"; VIEW = "board"; }
     var wrap = document.querySelector(".wrap");
     if (wrap) wrap.setAttribute("data-view", VIEW);
-    Array.prototype.forEach.call(document.querySelectorAll("#views button"), function(b){
+    Array.prototype.forEach.call(document.querySelectorAll("#views button, #hub [data-v]"), function(b){
       b.classList.toggle("on", b.getAttribute("data-v") === VIEW);
     });
     var who = document.getElementById("dockWho");
@@ -8767,6 +8999,7 @@
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     demoClusters = null; demoClustersId = "";
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
+    zipSortedCache = null; zipSortedId = ""; zipSig = "";
     sel = null; hoverCol = -1; clockT = 0; VS = { a: null, b: null };
     setMapReady(false);
     ["rb", "bcols"].forEach(function(id){
@@ -8777,7 +9010,7 @@
     heatSig = ""; structSig = ""; demoSig = ""; blocksSig = "";
     // every host that holds per-match ink, emptied rather than overwritten
     ["gHeat", "gTrails", "gDeaths", "gStructures", "gZiplines", "gCamps", "gObjectives", "gFrame",
-     "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
+     "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemZips", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
      "markers", "pings", "tb1Heroes", "tb2Heroes", "pickList",
      "pane-events", "pane-objectives", "pane-creeps", "pane-damage", "pane-kills", "pane-stats", "pane-net",
      "sbWrap", "pvHead", "pvPick", "pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "vsPick", "vsRows"
