@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=178">
+<link rel="stylesheet" href="replay.css?v=179">
 </head>
 <body>
 <div class="wrap">
@@ -83,6 +83,8 @@
             <span class="lb">Neutral camps</span><button class="sw" data-demo="neutral"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="Objective health over time, 60 s buckets, from the boss tables in the demo.">
             <span class="lb">Objective health</span><button class="sw" data-demo="hp"><span class="knob"></span></button></div>
+          <div class="mrow" data-set="map" data-demo-row title="Individual bodies, one row per body per second: the dots interpolate between 1 Hz samples and a body disappears when its entity index stops appearing. Where an index jumps 800+ units in one second the track is CUT rather than drawn as a teleport, because that is a recycled index and a different body. Colour is the side and nothing else: no lane, no camp and no neighbourhood is inferred from a position.">
+            <span class="lb">Minions</span><button class="sw" data-demo="minions"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" id="demoFetchRow" style="display:none"><span class="lb">Fetch from provider</span>
             <button class="mini" id="btnDemoFetch">fetch demo</button></div>
           <div class="mrow" data-set="map" id="demoCancelRow" style="display:none"><span class="lb">Provider job</span>
@@ -198,6 +200,8 @@
         <g id="gDemCreeps"></g>
         <g id="gDemBoss"></g>
         <g id="gDemNeutral"></g>
+        <!-- individual bodies, one dot each: the only demo layer that is a sample and not a per-bucket centroid -->
+        <g id="gDemMinions"></g>
         <g id="gStructures"></g>
         <g id="gDemObj"></g>
         <g id="gObjectives">
@@ -276,6 +280,7 @@
       <span><i style="background:var(--sapphire)"></i>Archmother</span>
       <span><i style="background:var(--bad)"></i>Death</span>
       <span><i style="background:var(--gold)"></i>Objective</span>
+      <span id="legendMinions" class="off">Minion <i style="background:rgba(232,146,12,.88)"></i><i style="background:rgba(77,127,224,.88)"></i></span>
       <span id="legendHeat" class="off">Heat ramp <span class="ramp">
         <b style="background:rgba(232,146,12,.25)"></b><b style="background:rgba(232,146,12,.5)"></b>
         <b style="background:rgba(232,146,12,.8)"></b><b style="background:rgba(226,96,63,.9)"></b>
@@ -714,7 +719,7 @@ window.addEventListener("load", function () {
                    " client=" + document.documentElement.clientWidth + "x" + document.documentElement.clientHeight;
 });
 </script>
-<script src="js/core.js?v=178"></script>
-<script src="js/page.js?v=178"></script>
+<script src="js/core.js?v=179"></script>
+<script src="js/page.js?v=179"></script>
 </body>
 </html>

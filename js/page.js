@@ -591,6 +591,11 @@
   // real job: a query that lost its GROUP BY returns six figures, not six thousand, and fails here rather than painting
   // a title. Decoding 5,066 rows costs well under a frame.
   var DEMO_MAX_ROWS = 8000;
+  // And a second ceiling, for the one family that is a sample and not an aggregate. Measured on a real artifact:
+  // 68,085 rows for 1,994 s, about one row per body per second, with a busy second holding 129 bodies. 250,000 rows is
+  // then the same kind of guard the 8,000 is — a file that lost its identity column comes back as one row per tick and
+  // is refused here instead of being decoded into the frame — and not a limit a real match reaches.
+  var DEMO_MAX_LOCAL_ROWS = 250000;
   var DEMO_TTL_MS = 30 * 24 * 3600 * 1000;  // rows are cached: a second open of the match costs no job
   var DEMO_MISS_TTL_MS = 3600 * 1000;       // a match with no demo is not asked about again for an hour
   var DEMO_WAIT_S = 20;          // what the client should wait before asking again while queued/running
@@ -1614,53 +1619,118 @@
      a match it has seen; this page reads them only when it answers. If it does not, DEMO stays {ok:false} and every
      painter below returns immediately, so a machine without a companion draws exactly what it drew before. */
   var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
-  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false };
-  // the bucket width each family is written with, and the families this page knows how to draw: an artifact whose id is
-  // not in this list is ignored, never guessed at
-  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 60 };
-  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives"];
+  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false };
+  // the bucket width each family is written with (`minions` is a 1 Hz sample, not a bucket), and the families this
+  // page knows how to draw: an artifact whose id is not in this list is ignored, never guessed at
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 60, minions: 1 };
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions"];
+  /* THE ONE FAMILY THE PROVIDER DOES NOT HAVE, and the reason this list is not the same list as a job's.
+     `minions` is one row per body per second — 68,085 rows over 1,994 s of a real match, against 5,066 for the whole
+     creepCells family — so it is not an aggregate `/matches/demo/query` returns and it is not something to ask that
+     route for. It is LOCAL: read from the companion's index when that index lists it, never added to a submission,
+     never counted in "one job for N families", never looked for among a job's result urls, and never written to the
+     browser cache (see demoCacheRows). Everything below that builds a provider request asks demoProviderIds(), not
+     DEMO_DRAW, so growing DEMO_DRAW can never make the page ask api.deadlock-api.com for a family it does not have. */
+  var DEMO_LOCAL = { minions: true };
   var demoSig = "", demoClusters = null, demoClustersId = "";
+  // What a provider job may carry: the descriptors in DEMO_FAMILIES this page draws, minus anything local-only.
+  function demoProviderIds(){
+    var out = [];
+    for (var i = 0; i < DEMO_FAMILIES.length; i++){
+      var id = DEMO_FAMILIES[i].id;
+      if (DEMO_DRAW.indexOf(id) >= 0 && !DEMO_LOCAL[id]) out.push(id);
+    }
+    return out;
+  }
 
   /* The manifest carries `q`, the contract stamp, and every family the helper archived. Two things follow from that:
      a cache entry is only valid for the stamp that wrote it (ps2d:demo:<q>:<id>), and a family this page does not draw
      is skipped rather than guessed at, so a helper that grows a family does not break a reader that is behind it. The
      served demo.json is fetched every time — it is a few hundred bytes on loopback and it is the only thing that says
      which stamp, and therefore which cache entry, applies. */
+  /* The families this manifest says are on disk and this page knows how to draw. A helper that grows a family it has
+     no artifact for, or one this page is behind on, is skipped rather than guessed at; `minions` arrives here like any
+     other, and the only thing that makes it different is where it is allowed to come from. */
+  function demoManifestFams(man){
+    var fams = (man && man.families) ? man.families : [], out = [];
+    for (var i = 0; i < fams.length; i++){
+      var f = fams[i];
+      if (!f || !f.artifact || DEMO_DRAW.indexOf(f.id) < 0) continue;
+      if (f.s && !DEMO_S[f.id]) DEMO_S[f.id] = f.s;
+      out.push(f);
+    }
+    return out;
+  }
+  /* One GET per family, decoded by the same reader. A family over ITS ceiling is dropped rather than fatal: losing
+     creepCells falls back to the single centroid, and losing one family must never cost the others. A LOCAL family is
+     optional by construction — an artifact that is not served, or does not decode, is simply absent, because the five
+     families the provider path also carries must not fail for it. */
+  function demoArtifacts(fams){
+    var jobs = fams.map(function(f){
+      var read = fetch(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }).then(function(r){
+        if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
+        return r.arrayBuffer();
+      }).then(function(buf){
+        return { id: f.id, rows: parquetRows(new Uint8Array(buf)) };
+      });
+      if (!DEMO_LOCAL[f.id]) return read;
+      return read.catch(function(){ return { id: f.id, rows: null }; });
+    });
+    return Promise.all(jobs).then(function(parts){
+      var rows = {}, kept = 0;
+      parts.forEach(function(part){
+        if (!part.rows) return;
+        if (part.rows.length > demoCeiling(part.id)) return;
+        rows[part.id] = part.rows; kept++;
+      });
+      if (!kept) throw new Error("every family was over its row ceiling");
+      return rows;
+    });
+  }
+  function demoCeiling(id){ return DEMO_LOCAL[id] ? DEMO_MAX_LOCAL_ROWS : DEMO_MAX_ROWS; }
+  /* What is worth keeping in localStorage: the provider's aggregates, which cost a queue slot to ask for again.
+     The local family is deliberately NOT cached — 68,085 rows is about 4 MB as JSON against a 5 MB origin budget
+     shared with the map, the hero table and every match metadata this page holds, so one family would evict all of
+     them and the write would fail atomically anyway. It is re-read from the companion instead, which costs no quota. */
+  function demoCacheRows(rows){
+    var out = {};
+    Object.keys(rows || {}).forEach(function(k){ if (!DEMO_LOCAL[k]) out[k] = rows[k]; });
+    return out;
+  }
+
   function demoLoad(id){
     if (!LOCAL.ok){ DEMO = { ok: false, why: "no companion", id: id, rows: null }; return Promise.resolve(DEMO); }
     return fetch(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" })
       .then(function(r){ if (!r.ok) throw new Error("demo.json HTTP " + r.status); return r.json(); })
       .then(function(man){
         var q = String((man && man.q) || "dm2");
+        var fams = demoManifestFams(man);
         // an entry written under an older stamp is a miss, not a decode with the wrong grammar
         var cached = cacheGet(CACHE_PREFIX + "demo:" + q + ":" + id, TTL_MATCH);
         if (cached && cached.creeps){
-          DEMO = { ok: true, why: "browser cache", id: id, q: q, rows: cached };
-          return DEMO;
+          // A cache hit must not be the reason a layer is missing: the local families were never written to the cache,
+          // so they are read again here, from the index that was fetched anyway. With no companion listing them this
+          // is a no-op and the cached five are drawn exactly as before.
+          var late = fams.filter(function(f){ return DEMO_LOCAL[f.id] && !cached[f.id]; });
+          if (!late.length){
+            DEMO = { ok: true, why: "browser cache", id: id, q: q, rows: cached };
+            return DEMO;
+          }
+          var keepCached = function(){
+            DEMO = { ok: true, why: "browser cache", id: id, q: q, rows: cached };
+            return DEMO;
+          };
+          // a local family that the index lists but does not serve is absent, never fatal: what is already decoded in
+          // this browser is not thrown away because one optional artifact 404s
+          return demoArtifacts(late).then(function(extra){
+            Object.keys(extra).forEach(function(k){ cached[k] = extra[k]; });
+            return keepCached();
+          }, keepCached);
         }
-        var fams = (man && man.families) ? man.families : [], jobs = [];
-        fams.forEach(function(f){
-          if (!f || !f.artifact || DEMO_DRAW.indexOf(f.id) < 0) return;
-          if (f.s && !DEMO_S[f.id]) DEMO_S[f.id] = f.s;
-          jobs.push(fetch(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }).then(function(r){
-            if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
-            return r.arrayBuffer();
-          }).then(function(buf){
-            return { id: f.id, rows: parquetRows(new Uint8Array(buf)) };
-          }));
-        });
-        if (!jobs.length) throw new Error("no drawable family in " + q);
-        return Promise.all(jobs).then(function(parts){
-          var rows = {}, kept = 0;
-          // a family over the ceiling is dropped, not fatal: losing creepCells falls back to the single centroid, and
-          // losing one family must never cost the other four
-          parts.forEach(function(part){
-            if (part.rows.length > DEMO_MAX_ROWS) return;
-            rows[part.id] = part.rows; kept++;
-          });
-          if (!kept) throw new Error("every family was over " + DEMO_MAX_ROWS + " rows");
+        if (!fams.length) throw new Error("no drawable family in " + q);
+        return demoArtifacts(fams).then(function(rows){
           DEMO = { ok: true, why: "companion", id: id, q: q, rows: rows };
-          cachePut(CACHE_PREFIX + "demo:" + q + ":" + id, rows);
+          cachePut(CACHE_PREFIX + "demo:" + q + ":" + id, demoCacheRows(rows));
           // the pre-stamp key this page used before; dropping it keeps an old shape from ever being read again
           try { localStorage.removeItem(CACHE_PREFIX + "demo:" + id); } catch (e) { /* no cache */ }
           return DEMO;
@@ -1677,7 +1747,8 @@
      A reader without the companion can ask api.deadlock-api.com for the same artifacts, and the whole point of this
      block is that asking is bounded. Every rule below is a bound, not a nicety:
 
-       · ONE JOB carries all five families this page draws — one POST, one poll loop, one artifact batch.
+       · ONE JOB carries every provider family this page draws — one POST, one poll loop, one artifact batch. The one
+        family that is local-only (`minions`) is never part of it: demoProviderIds() is what a submission is built from.
        · NOTHING HERE RUNS ON ITS OWN. No probe, no timer, no load-time request: the plan is submitted from a click and
          from nothing else, and the button is not even rendered when the rows are already on disk.
        · ONE JOB AT A TIME per browser, across tabs: a lock with a 90 s life is taken before the POST and released on
@@ -1772,7 +1843,8 @@
   function demoAdopt(rows, why, q){
     DEMO = { ok: true, why: why, id: MATCH.id, q: q, rows: rows };
     demoClusters = null; demoSig = "";
-    cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id, rows);
+    minionTracksCache = null; minionTracksId = ""; minionSig = "";
+    cachePut(CACHE_PREFIX + "demo:" + q + ":" + MATCH.id, demoCacheRows(rows));
     renderDemoMenu(); paintDemo(); paintCreeps();
     var total = 0;
     for (var k in rows) if (Object.prototype.hasOwnProperty.call(rows, k)) total += rows[k].length;
@@ -1795,7 +1867,7 @@
       try { rec = JSON.parse(saved); } catch (e) { rec = null; }
       if (rec && rec.id && Date.now() - (Number(rec.t) || 0) < DQ.JOB_MAX_AGE){
         JOB.id = String(rec.id);
-        JOB.fams = rec.fams || DEMO_DRAW.slice();
+        JOB.fams = rec.fams || demoProviderIds();
         JOB.started = Number(rec.t) || Date.now();
         qStore(DQ.LOCK, String(Date.now()));
         jobSay("queued", "resuming the job this browser already has; nothing has been submitted.");
@@ -1826,14 +1898,16 @@
     qStore(DQ.LOCK, String(Date.now()));
     jobSpend();
     JOB.id = ""; JOB.fams = null; JOB.started = Date.now();
-    jobSay("queued", "submitting one job for " + DEMO_DRAW.length + " families.");
+    jobSay("queued", "submitting one job for " + demoProviderIds().length + " families.");
     jobTickStart();
     demoSubmit(id);
   }
 
   function demoSubmit(id){
-    var fams = [];
-    DEMO_FAMILIES.forEach(function(f){ if (DEMO_DRAW.indexOf(f.id) >= 0) fams.push(f); });
+    // DEMO_FAMILIES intersected with DEMO_DRAW: a descriptor exists for every family the SQL grammar is written for,
+    // and a local-only family has none, so it can never reach a submission
+    var allowed = demoProviderIds(), fams = [];
+    DEMO_FAMILIES.forEach(function(f){ if (allowed.indexOf(f.id) >= 0) fams.push(f); });
     JOB.fams = fams.map(function(f){ return f.id; });
     JOB.ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     fetch(API + "/matches/demo/query", {
@@ -1911,7 +1985,7 @@
       }
       var status = rep.body && rep.body.status;
       if (status === "queued" || status === "running"){
-        jobSay(status, "one job, " + (JOB.fams ? JOB.fams.length : DEMO_DRAW.length) + " families, id " + JOB.id + ".");
+        jobSay(status, "one job, " + (JOB.fams ? JOB.fams.length : demoProviderIds().length) + " families, id " + JOB.id + ".");
         JOB.poll = setTimeout(demoPoll, jobWait(rep.body, 0) * 1000);
         return;
       }
@@ -1938,7 +2012,7 @@
       jobSay("error", "the job finished without artifacts.");
       return;
     }
-    var fams = JOB.fams || DEMO_DRAW.slice();
+    var fams = JOB.fams || demoProviderIds();
     var jobs = [];
     for (var i = 0; i < urls.length; i++){
       jobs.push({ id: fams[i] || "", url: urls[i] });
@@ -1953,7 +2027,7 @@
     })).then(function(parts){
       var rows = {}, kept = 0;
       parts.forEach(function(part){
-        if (!part.id || DEMO_DRAW.indexOf(part.id) < 0) return;
+        if (!part.id || demoProviderIds().indexOf(part.id) < 0) return;
         if (part.rows.length > DEMO_MAX_ROWS) return;      // same ceiling, same per-family rule as the local path
         rows[part.id] = part.rows; kept++;
       });
@@ -3363,10 +3437,124 @@
     }
   }
 
+  /* ---------------- minions: individual bodies, cut where an index is recycled ----------------
+     Every family above is an aggregate: a centroid per bucket, faded by age, explicitly "not a body count". This one is
+     the opposite — the companion's `minions` artifact is one row per body per second, `t, idx, team, x, y`, its
+     coordinates already in the map frame (no CELL * m_cellX + m_vecX arithmetic here: those rows were not written from
+     the cell grid). Two things measured on a real 1,994 s artifact decide the shape of everything below:
+
+       · ENTITY INDICES ARE RECYCLED. Of 67,874 consecutive samples inside a track, 20,534 (30.3%) sit more than 800
+         units from the one before, and 135 of the 211 tracks contain such a step, the largest 17,539 units. A body does
+         not cross the map in one second; that sample is a DIFFERENT BODY that inherited the index. So the track is CUT
+         there — two segments — and nothing is drawn across the cut. Interpolating it is exactly the teleport this map
+         is not supposed to have, and it would put a dot in a spawn box it was never in.
+       · THE SIDE IS THE ONLY THING IN THE ROW WORTH READING besides the position. team is 0 or 1 (measured: 0 and 1 are
+         the whole domain of the artifact). Anything else is a body whose team the demo did not replicate, and it is
+         dropped, not guessed at. Nothing here derives a lane, a camp or a neighbourhood from a position: whether a body
+         is "in a lane" is not in the artifact, 38% of the entities on this map are not players at all, and a filter on
+         geometry would quietly delete the minions that fight in the jungle.
+
+     A dot lives exactly as long as its sample is fresh: at the clock it interpolates toward the next sample when that
+     sample is one second later and inside the same segment, and it disappears the second the index stops appearing —
+     a body that left the record is not parked at its last position for the rest of the match. */
+  var MINION_CUT = 800;        // measured: a recycled index moves 800+ units in one second, 30.3% of all steps
+  var MINION_FRESH_S = 1;      // one sample a second, so a body with no sample for a second has left the map
+  var minionTracksCache = null, minionTracksId = "";
+
+  // rows -> tracks -> segments. Memoised per match id like demoObjectiveClusters, because it reads 68,000 rows.
+  function minionTracks(){
+    if (minionTracksCache && minionTracksId === DEMO.id) return minionTracksCache;
+    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.minions) || [], by = {}, out = [];
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i], team = Number(r.team), t = Number(r.t), x = Number(r.x), y = Number(r.y);
+      if (team !== 0 && team !== 1) continue;          // no side replicated: not drawn, and not given one
+      if (!isFinite(t) || !isFinite(x) || !isFinite(y)) continue;
+      var k = r.idx + "|" + team;
+      if (!by[k]) by[k] = { idx: r.idx, team: team, s: [] };
+      by[k].s.push({ t: t, x: x, y: y });
+    }
+    Object.keys(by).forEach(function(k){
+      var tr = by[k];
+      tr.s.sort(function(a, b){ return a.t - b.t; });
+      tr.segs = [];
+      var seg = [tr.s[0]];
+      for (var j = 1; j < tr.s.length; j++){
+        var a = tr.s[j - 1], b = tr.s[j], dx = b.x - a.x, dy = b.y - a.y;
+        if (Math.sqrt(dx * dx + dy * dy) > MINION_CUT){
+          // a recycled index: the two samples are two bodies, so the track stops being one line here
+          tr.segs.push({ pts: seg });
+          seg = [];
+        }
+        seg.push(b);
+      }
+      if (seg.length) tr.segs.push({ pts: seg });
+      out.push(tr);
+    });
+    minionTracksCache = out; minionTracksId = DEMO.id;
+    return out;
+  }
+
+  /* The dots at one instant. Pure: rows in, positions out, no DOM. One dot per body that has a sample at or before the
+     clock and whose segment has not aged past MINION_FRESH_S. */
+  function minionDots(tracks, tNow){
+    var out = [];
+    for (var i = 0; i < tracks.length; i++){
+      var segs = tracks[i].segs, chosen = null;
+      // the body's LATEST appearance at or before the clock, not its first: a recycled index comes back as a later
+      // segment, and reading the first one would leave it looking absent for as long as the earlier segment is ahead
+      for (var s = 0; s < segs.length; s++) if (tNow >= segs[s].pts[0].t) chosen = segs[s];
+      if (!chosen) continue;                                    // it has not appeared yet
+      var p = chosen.pts, k = -1;
+      for (var j = 0; j < p.length; j++){ if (p[j].t <= tNow) k = j; else break; }
+      if (k < 0) continue;
+      var a = p[k];
+      // FRESHNESS IS MEASURED FROM THE SAMPLE, not from the end of the track: the one real artifact has a 16 s hole in
+      // it (t steps by 1 for 1,980 of its 1,981 intervals, by 16 for the other), and a body that has no sample for a
+      // second has left the map. Holding the last position across a hole is the same invention as a teleport.
+      if (tNow - a.t > MINION_FRESH_S) continue;
+      var b = p[k + 1], x = a.x, y = a.y, held = true;
+      // interpolate only to the IMMEDIATE next sample: a gap in the record is not a path, and a segment boundary is
+      // a different body, so both hold the last known position instead of drawing a line that was never measured
+      if (b && b.t - a.t <= 1){
+        var f = (tNow - a.t) / (b.t - a.t);
+        x = a.x + (b.x - a.x) * f;
+        y = a.y + (b.y - a.y) * f;
+        held = false;
+      }
+      out.push({ idx: tracks[i].idx, team: tracks[i].team, x: x, y: y, t: a.t, held: held });
+    }
+    return out;
+  }
+
+  var minionSig = "";
+  function paintDemoMinions(on){
+    var host = document.getElementById("gDemMinions");
+    if (!host) return;
+    if (!on || !DEMO.ok || !DEMO.rows || !DEMO.rows.minions || !DEMO.rows.minions.length){
+      // the empty state has to be able to undo a previous frame: a match with no such family draws nothing
+      if (minionSig !== "off"){ host.innerHTML = ""; minionSig = "off"; }
+      return;
+    }
+    // quarter-second granularity against a clock that moves 8 game seconds a real second: enough to read as motion,
+    // cheap enough to run in the marker's frame, and still a no-op while the clock is paused
+    var sig = DEMO.id + "|" + Math.round(clockT * 4);
+    if (sig === minionSig) return;
+    var dots = minionDots(minionTracks(), clockT);
+    minionSig = sig;
+    host.innerHTML = "";
+    for (var i = 0; i < dots.length; i++){
+      var d = dots[i];
+      // the two side colours the whole page uses, and the same opacity whether a dot is interpolated or held: a held
+      // dot is still a real sighting, and dimming it would invent a confidence the record does not carry
+      host.appendChild(svgEl("circle", { cx: plotX(d.x), cy: plotY(d.y), r: 1.9,
+        fill: d.team === 1 ? "rgba(77,127,224,.88)" : "rgba(232,146,12,.88)" }));
+    }
+  }
+
   function paintDemo(){
-    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false };
+    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false, minions: false };
     var sig = (DEMO.id || "-") + "|" + (on.creeps ? 1 : 0) + (on.boss ? 1 : 0) + (on.neutral ? 1 : 0) +
-      (on.hp ? 1 : 0) + "|" + bucketNow(30) + "|" + bucketNow(60);
+      (on.hp ? 1 : 0) + (on.minions ? 1 : 0) + "|" + bucketNow(30) + "|" + bucketNow(60);
     if (sig === demoSig) return;
     demoSig = sig;
     // a lane front is strictly better than one dot per side: it is only skipped when the artifact has no cells at all
@@ -3374,6 +3562,9 @@
     paintDemoDots("gDemBoss", "creepsBoss", "boss", on.boss);
     paintDemoCamps(on.neutral);
     paintDemoObjectives(on.hp);
+    // the one layer here that is per-second rather than per-bucket: it keeps its own signature and is also driven
+    // from the marker frame, because a clock at 8x with 1 Hz samples is a slideshow at this page's paint cadence
+    paintDemoMinions(on.minions);
   }
 
   /* The two blocks: team name, souls, K / D, structures standing, and six hero icons dimmed to .25 while that
@@ -3542,6 +3733,9 @@
       }
       paintTimeline();
       paintMarkers();
+      // the minion dots are the one overlay that reads the clock at sub-second resolution; the call is a no-op unless
+      // the layer is on and the quarter-second it was last drawn at has changed
+      if (DEMO_ON.minions) paintDemoMinions(true);
       if (Math.floor(clockT) % 2 === 0) paintAll();
     }
     // a callback from an older generation, or one whose frame was cancelled, never re-arms the chain
@@ -3710,7 +3904,7 @@
   var FLIP = false;
 
   var CAL_GROUPS = ["gTrails", "gDeaths", "gZiplines", "gCamps", "gObjectives", "gHeat",
-    "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemObj"];
+    "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemObj"];
 
   function calLoad(){
     var saved = cacheGet(CACHE_PREFIX + "cal", Infinity);
@@ -3853,12 +4047,32 @@
      Four switches over data that only exists when the companion answered. When it did not, the rows go .locked and the
      switches go disabled rather than disappearing: a group that is absent reads as a bug, a group that says why it
      cannot work reads as a decision. */
+  var DEMO_KEY_FAM = { creeps: ["creeps", "creepCells"], boss: ["creepsBoss"], neutral: ["neutrals"],
+    hp: ["objectives"], minions: ["minions"] };
   function renderDemoMenu(){
     var rows = document.querySelectorAll(".mrow[data-demo-row]"), i;
     for (i = 0; i < rows.length; i++){
-      rows[i].classList.toggle("locked", !DEMO.ok);
       var sw = rows[i].querySelector(".sw");
-      if (sw) sw.disabled = !DEMO.ok;
+      var fams = DEMO_KEY_FAM[sw ? sw.getAttribute("data-demo") : ""] || [];
+      // a row is usable when the family behind it actually arrived, which is not the same question as "a companion
+      // answered": the local-only minions family can be missing from an index, and a switch over nothing would be a
+      // control that does nothing rather than one that says it cannot
+      var have = !fams.length && DEMO.ok;
+      for (var j = 0; j < fams.length; j++)
+        if (DEMO.rows && DEMO.rows[fams[j]] && DEMO.rows[fams[j]].length){ have = true; break; }
+      rows[i].classList.toggle("locked", !have);
+      if (sw) sw.disabled = !have;
+      if (!have && sw){
+        // a locked row is an OFF row: the knob, the state and the legend key cannot outlive the data behind them
+        var key = sw.getAttribute("data-demo");
+        DEMO_ON[key] = false;
+        sw.classList.remove("on");
+        if (key === "minions"){
+          var lk = document.getElementById("legendMinions");
+          if (lk) lk.classList.add("off");
+          minionSig = "";
+        }
+      }
     }
     // the provider button is offered only when there is nothing on disk: with the rows loaded it is not rendered at all
     var fetchRow = document.getElementById("demoFetchRow");
@@ -3885,9 +4099,9 @@
       return;
     }
     var r = DEMO.rows || {}, bits = [];
-    ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives"].forEach(function(k){
+    ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions"].forEach(function(k){
       if (r[k]) bits.push(r[k].length + " " + ({ creeps: "trooper", creepCells: "cell", creepsBoss: "lane-boss",
-        neutrals: "neutral", objectives: "objective" })[k]);
+        neutrals: "neutral", objectives: "objective", minions: "minion sample" })[k]);
     });
     menuStat(note, "Decoded " + bits.join(", ") + " rows" +
       (DEMO.why === "browser cache" ? " from this browser's cache" : "") + ". " + head + (gateNote ? " " + gateNote : ""));
@@ -4084,7 +4298,14 @@
       var k = sw.getAttribute("data-demo");
       DEMO_ON[k] = !DEMO_ON[k];
       sw.classList.toggle("on", DEMO_ON[k]);
+      // the legend key follows the layer, the same way the heat ramp does: a key printed under the map while nothing
+      // is drawn is a legend for a layer that is not on
+      if (k === "minions"){
+        var key = document.getElementById("legendMinions");
+        if (key) key.classList.toggle("off", !DEMO_ON.minions);
+      }
       demoSig = "";
+      minionSig = "";
       paintDemo();
       paintCreeps();
     });
@@ -8545,6 +8766,7 @@
     MATCH = { id: "", loaded: false, why: "" };
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     demoClusters = null; demoClustersId = "";
+    minionTracksCache = null; minionTracksId = ""; minionSig = "";
     sel = null; hoverCol = -1; clockT = 0; VS = { a: null, b: null };
     setMapReady(false);
     ["rb", "bcols"].forEach(function(id){
@@ -8555,7 +8777,7 @@
     heatSig = ""; structSig = ""; demoSig = ""; blocksSig = "";
     // every host that holds per-match ink, emptied rather than overwritten
     ["gHeat", "gTrails", "gDeaths", "gStructures", "gZiplines", "gCamps", "gObjectives", "gFrame",
-     "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
+     "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
      "markers", "pings", "tb1Heroes", "tb2Heroes", "pickList",
      "pane-events", "pane-objectives", "pane-creeps", "pane-damage", "pane-kills", "pane-stats", "pane-net",
      "sbWrap", "pvHead", "pvPick", "pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "vsPick", "vsRows"
