@@ -1571,7 +1571,7 @@
     return { path: pts, hp: hp, jump: jump };
   }
 
-  function boardDocumentFrom(rows, itemRows, id){
+  function boardDocumentFrom(rows, itemRows, deathRows, id){
     if (!rows || !rows.length) throw new Error("the board family is empty");
     if (rows.length > DEMO_MAX_LOCAL_ROWS) throw new Error(rows.length + " board rows is over the family ceiling");
     var box = {}, slots = [];
@@ -1640,7 +1640,86 @@
       paths[slot] = track;
     });
     BOARD_PATHS = paths;
+    /* THE KILL FEED. Every track is in hand by now, so the deaths go on last: a death's place is its victim's own row
+       in its own track, which is the only coordinate a `deaths` row can borrow without inventing one. */
+    boardDeaths(players, paths, deathRows);
     return { match_info: { match_id: Number(id), duration_s: last, players: players, from_board: true } };
+  }
+
+  /* THE DEATHS FAMILY, IN THE DOCUMENT'S OWN SHAPE. One row per hero death — `t victim killer a1..a5 assists headshot`,
+     `player_slot` values 1..12 — rebuilt into `players[].death_details[]` so that every reader below it (the band's kill
+     markers, the map's death rings and pings, the events pane, the strips' K/D tally, the winner's tally) draws a
+     replay-only match exactly as it draws a document one. Nothing downstream of this function knows which source it is
+     reading, which is the point: the shape is the interface.
+
+     WHAT IS REBUILT, AND WHAT IS LEFT OUT RATHER THAN GUESSED AT:
+       - `game_time_s` is the row's own second and `killer_player_slot` its killer, both already in the document's
+         numbering (measured: 122 comparisons / 0 failures against the game's own post-game document on 154432237);
+       - `death_pos` is the victim's own board position at that second and `killer_pos` the killer's, so the ping lands
+         on the same trail the map already draws. It is a 1 Hz sample of where the player was, NOT the document's
+         full-precision death position: a hero that moves inside the second moves, and this cannot see it. Omitting it
+         instead would drop the ping entirely — the importer below discards a death with no place — so the sample is
+         used and named here rather than the ping being lost;
+       - `time_to_kill_s` and `death_duration_s` are NOT emitted: neither message in the artifact carries them, and a
+         zero would read as "0.0 s from first hit to death" on every row;
+       - THE ABILITY A KILL IS ATTRIBUTED TO IS NOT EMITTED. A document path has no ability field either: the events
+         pane infers a damage source from the damage matrix (`killSource`), and a replay-only match has no damage
+         matrix. So the row says the weapon is unknown (see `rowTitle`), which is the truth, instead of naming one.
+       - `assister_player_slots` and `headshot` are extras the artifact DOES carry and a document's `death_details[]`
+         does not. They are emitted only when the row has them (a document entry therefore never gains the keys), and
+         they reach the row's tooltip; nothing else is drawn from them.
+
+     THE FRAME, WHICH IS NOT CONVERTED HERE. The `board`/`deaths` coordinates are in the provider's grid frame — the
+     replay's own `frame()` publishes the shift, and measured against the document on 154432237 the two differ by
+     (-1075.394, +1075.188) world units on all 85 deaths and on 2 288 sampled player-seconds (median, both axes). Every
+     layer this page draws from the board family (trails, markers, these pings) is in that one frame, so the ping lands
+     where the trail it belongs to is; converting here alone would put the ping 1 500 units off its own victim's trail,
+     and converting every layer is its own change with its own verification. Recorded rather than fixed in one layer. */
+  function boardDeaths(players, paths, deathRows){
+    var bySlot = {};
+    players.forEach(function(p){ bySlot[p.player_slot] = p; });
+    if (!deathRows || !deathRows.length) return;
+    // A family that lost its identity column decodes as one row per tick; 250 000 rows of it is not a kill feed and is
+    // refused as a whole, the same ceiling the board rows get, rather than half-attached to the roster.
+    if (deathRows.length > DEMO_MAX_LOCAL_ROWS) return;
+    deathRows.forEach(function(r){
+      var victim = Number(r.victim), t = Number(r.t), killer = Number(r.killer);
+      var card = bySlot[victim];
+      if (!card || !isFinite(t)) return;
+      var vpos = boardPosAt(paths[victim], t);
+      if (!vpos) return;                       // this player is nowhere in the artifact, so there is no place to draw
+      var entry = { game_time_s: t, killer_player_slot: killer, death_pos: { x: vpos[0], y: vpos[1] } };
+      var kpos = boardPosAt(paths[killer], t);
+      if (kpos) entry.killer_pos = { x: kpos[0], y: kpos[1] };
+      var assists = [];
+      for (var i = 1; i <= 5; i += 1){
+        var a = Number(r["a" + i]);
+        if (a > 0 && bySlot[a]) assists.push(a);   // a slot no card answers to is not an assister this page can name
+      }
+      if (assists.length) entry.assister_player_slots = assists;
+      if (Number(r.headshot) === 1) entry.headshot = true;
+      (card.death_details || (card.death_details = [])).push(entry);
+    });
+    players.forEach(function(p){
+      if (p.death_details) p.death_details.sort(function(a, b){ return a.game_time_s - b.game_time_s; });
+    });
+  }
+
+  /* A player's position at a second, as [x, y] in the artifact's own frame, or null when that player has no position
+     anywhere in it. The row for that second, else the last row at or before it, else the first row that has one — the
+     same rule `boardSamples` uses for a trail ("a leading stretch with no place of its own borrows the first one that
+     has it"), so a ping cannot land somewhere the victim's own trail never went. */
+  function boardPosAt(track, t){
+    if (!track || !track.length) return null;
+    var ok = function(r){ return r.x !== null && r.x !== undefined && r.y !== null && r.y !== undefined &&
+      isFinite(Number(r.x)) && isFinite(Number(r.y)); };
+    var pick = null, k;
+    for (k = 0; k < track.length; k++){
+      if (Number(track[k].t) > t) break;
+      if (ok(track[k])) pick = track[k];
+    }
+    if (!pick) for (k = 0; k < track.length && !pick; k += 1) if (ok(track[k])) pick = track[k];
+    return pick ? [Number(pick.x), Number(pick.y)] : null;
   }
 
   /* A BUILD, FROM THE ITEM FAMILY. One row per purchase and sale the replay's two messages report, in the document's own
@@ -1680,10 +1759,11 @@
       if (!r.ok) throw new Error("demo.json HTTP " + r.status);
       return r.json();
     }).then(function(man){
-      var fams = demoManifestFams(man), board = null, items = null;
+      var fams = demoManifestFams(man), board = null, items = null, deaths = null;
       for (var i = 0; i < fams.length; i++){
         if (fams[i].id === "board") board = fams[i];
         if (fams[i].id === "items") items = fams[i];
+        if (fams[i].id === "deaths") deaths = fams[i];
       }
       if (!board) throw new Error("the companion lists no board family for this match");
       var take = function(f){
@@ -1694,13 +1774,14 @@
           return r.arrayBuffer();
         }).then(function(buf){ return parquetRows(new Uint8Array(buf)); });
       };
-      // The board is the record and its absence is fatal; the build is an optional part of it, because a match whose
-      // item stream is missing is still a match. One missing artifact must not cost the roster.
+      // The board is the record and its absence is fatal; the build and the deaths are optional parts of it, because a
+      // match whose item stream or death feed is missing is still a match. One missing artifact must not cost the roster.
       return Promise.all([
         take(board),
-        take(items).catch(function(){ return null; })
+        take(items).catch(function(){ return null; }),
+        take(deaths).catch(function(){ return null; })
       ]).then(function(parts){
-        return boardDocumentFrom(parts[0], parts[1], id);
+        return boardDocumentFrom(parts[0], parts[1], parts[2], id);
       });
     });
   }
@@ -1729,6 +1810,17 @@
     });
   }
 
+  /* ONE SENTENCE, TWO RECORDS. A replay-only match used to say "the kills are the board's own tally", which was true
+     when the board's per-player `kills` column was all there was. The `deaths` family is now read when the artifact set
+     has it, and then who killed whom is the record's own pairing rather than a count, so the sentence has to say which
+     of the two answered — a reader who is told the wrong one cannot tell a missing feed from an empty match. */
+  function killFeedNote(){
+    return deaths.length
+      ? "Who killed whom is read from the replay's own deaths family — one row per death, naming the killer, the " +
+        "assisters and the headshot, with the second it happened at — so the kill feed is the record's own pairing; " +
+        "the ability a kill came from is the one thing it leaves out, because the death message carries no weapon."
+      : "The kills are the board's own tally.";
+  }
   /* The one load. Everything the page draws comes out of these three answers. */
   function loadMatch(id){
     var jobs = [matchDocument(id), getJSON(API + "/assets/map", TTL_ASSET)];
@@ -1798,7 +1890,7 @@
             "CCitadelPlayerController — and the map and hero tables came from " +
             (parts.join(", ") || "the copy shipped beside this page") + ". A replay's scoreboard carries no winner, no " +
             "team score, no damage matrix, no objectives and no accolades: those are absent because the record does " +
-            "not have them. The kills are the board's own tally. Reloading forgets the files; the folder is still on " +
+            "not have them. " + killFeedNote() + " Reloading forgets the files; the folder is still on " +
             "disk.";
         } else if (MATCH_SOURCE === "the replay's own board"){
           src.textContent = "local \u00b7 replay";
@@ -1806,7 +1898,7 @@
             "from the replay's own board family — one row per player per second, taken from the game's " +
             "CCitadelPlayerController — so nothing here was asked of api.deadlock-api.com. A replay's scoreboard " +
             "carries no winner, no team score, no damage matrix, no objectives and no accolades: those are absent " +
-            "because the record does not have them. The kills are the board's own tally.";
+            "because the record does not have them. " + killFeedNote();
         }
       }
       var tot = document.getElementById("clockTot");
@@ -1900,7 +1992,11 @@
           var hasK = !!(kp && isFinite(kp.x) && isFinite(kp.y));
           deaths.push({ t: Number(dd.game_time_s) || 0, u: uOf(pos.x), v: vOf(pos.y), team: entry.team,
             slot: entry.slot, killer: dd.killer_player_slot, ttk: Number(dd.time_to_kill_s) || 0,
-            ku: hasK ? uOf(kp.x) : null, kv: hasK ? vOf(kp.y) : null });
+            ku: hasK ? uOf(kp.x) : null, kv: hasK ? vOf(kp.y) : null,
+            /* THE REPLAY'S OWN EXTRAS, AND ONLY ITS. A record rebuilt from the deaths family carries the assisters and
+               the headshot flag; a document's `death_details[]` carries neither, so these stay empty/absent and the
+               tooltips below are unchanged for every document match. */
+            assists: dd.assister_player_slots || [], headshot: !!dd.headshot });
         });
       });
       deaths.sort(function(a, b){ return a.t - b.t; });
@@ -1924,12 +2020,17 @@
         d.kTeam = k ? k.team : 0;
         d.kName = k ? k.name : "";
         d.vName = v ? v.name : "";
+        // the assisters a replay-only record carries, named here so a tooltip never has to look a slot up
+        d.aNames = (d.assists || []).map(function(slot){
+          var a = byPlayerSlot[slot];
+          return a ? a.name : "";
+        }).filter(Boolean);
       });
       var killEvents = deaths.map(function(d){
         var victim = byPlayerSlot[d.slot], killer = byPlayerSlot[d.killer];
         if (!killer) return null;
         return { t: d.t, team: killer.team, kind: "kill", who: killer, whom: victim, ttk: d.ttk, src: killSource(d),
-          u: d.u, v: d.v, ku: d.ku, kv: d.kv,
+          u: d.u, v: d.v, ku: d.ku, kv: d.kv, assists: d.aNames, headshot: d.headshot,
           text: "<b>" + killer.name + "</b> killed " + (victim ? victim.name : "a player") };
       }).filter(Boolean);
       // objective falls are events too: sorted with the kills, on their owner's colour
@@ -2022,8 +2123,8 @@
   // These are the FALLBACK widths, for a match with no companion (the provider path, where `DEMO_FAMILIES` below is the
   // plan) — a companion's own index overrides them, because the index describes the rows actually on disk; see
   // demoManifestFams. `fow` is the one local family with no provider counterpart, so 1 is simply its only width now.
-  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1 };
-  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow"];
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1, deaths: 1 };
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow", "deaths"];
   /* THE ONE FAMILY THE PROVIDER DOES NOT HAVE, and the reason this list is not the same list as a job's.
      `minions` is one row per body per second — 68,085 rows over 1,994 s of a real match, against 5,066 for the whole
      creepCells family — so it is not an aggregate `/matches/demo/query` returns and it is not something to ask that
@@ -2031,11 +2132,12 @@
      never counted in "one job for N families", never looked for among a job's result urls, and never written to the
      browser cache (see demoCacheRows). Everything below that builds a provider request asks demoProviderIds(), not
      DEMO_DRAW, so growing DEMO_DRAW can never make the page ask api.deadlock-api.com for a family it does not have. */
-  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true };
-  /* THE FAMILIES THAT ARE A RECORD, NOT A LAYER. `board` and `items` are read by the record path — the match's roster,
-     scoreboard, band, paths and builds — and are never painted on the map, so the layer pass must not spend a megabyte
-     fetching them again on every open. One list, kept beside the one above so the two cannot drift far apart. */
-  var DEMO_RECORD = { board: true, items: true };
+  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true, deaths: true };
+  /* THE FAMILIES THAT ARE A RECORD, NOT A LAYER. `board`, `items` and `deaths` are read by the record path — the match's
+     roster, scoreboard, band, paths, builds and kill feed — and are never painted as a layer of their own, so the layer
+     pass must not spend a megabyte fetching them again on every open. One list, kept beside the one above so the two
+     cannot drift far apart. */
+  var DEMO_RECORD = { board: true, items: true, deaths: true };
   var demoSig = "", demoClusters = null, demoClustersId = "";
   // What a provider job may carry: the descriptors in DEMO_FAMILIES this page draws, minus anything local-only.
   function demoProviderIds(){
@@ -2794,7 +2896,7 @@
         stroke: d.team === 1 ? "rgba(232,146,12,"+(1-age)+")" : "rgba(77,127,224,"+(1-age)+")", "stroke-width":2 });
       var dt = svgEl("title", {});
       dt.textContent = (d.vName || "a hero") + " died at " + fmt(d.t) +
-        (d.kName ? " \u00b7 killed by " + d.kName : "") +
+        (d.kName ? " \u00b7 killed by " + d.kName + killExtras(d.aNames, d.headshot) : "") +
         (d.ttk > 0 ? " \u00b7 " + Math.abs(d.ttk).toFixed(1) + "s from first hit to death" : "") +
         " \u00b7 the ring fades over " + DEATH_LINGER + "s of match time";
       ring.appendChild(dt);
@@ -2958,12 +3060,26 @@
   function rowTitle(e){
     var head = fmt(e.t) + " \u00b7 ";
     if (e.kind === "objective") return head + e.obj.label + " fell (" + teamLabel(e.obj.owner) + " lost it).";
-    var out = head + whoTitle(e.who) + " killed " + whoTitle(e.whom);
+    var out = head + whoTitle(e.who) + " killed " + whoTitle(e.whom) + killExtras(e.as, e.hs);
     if (e.ttk > 0) out += " \u00b7 " + e.ttk.toFixed(1) + "s from first hit to death";
     if (e.src) out += " \u00b7 biggest damage source in the 3-minute sample before it: " + e.src.name +
       " (" + Math.round(e.src.share * 100) + "% of the damage that killer dealt that victim). Inferred, not a killing blow.";
-    else out += " \u00b7 no damage-matrix row for this pair, so the source is unknown rather than guessed.";
+    /* THE TWO WAYS THE SOURCE CAN BE UNKNOWN ARE NOT THE SAME FACT. A document with a damage matrix and no row for this
+       pair is one thing; a record with no damage matrix at all is another, and a replay-only match is the second — its
+       death message carries no ability, so the weapon is left out rather than named. */
+    else out += DMG ? " \u00b7 no damage-matrix row for this pair, so the source is unknown rather than guessed."
+      : " \u00b7 this record has no damage matrix, so the weapon is left out of the row rather than guessed.";
     return out + " Click to seek.";
+  }
+
+  /* The extras only a replay's own death feed carries: `(headshot, assisted by A and B)`, or "" when the record says
+     neither. A document's `death_details[]` carries no assister and no headshot flag, so every document row is
+     unchanged by this — the page does not invent them where the source is silent. */
+  function killExtras(names, headshot){
+    var bits = [];
+    if (headshot) bits.push("headshot");
+    if (names && names.length) bits.push("assisted by " + names.join(" and "));
+    return bits.length ? " (" + bits.join(", ") + ")" : "";
   }
 
   function paintEvents(){
@@ -3612,7 +3728,7 @@
         y0.toFixed(1) + " L" + (x + 3.4).toFixed(1) + " " + y0.toFixed(1) + " Z",
         fill: up ? (BANDSER && BANDSER.upHex ? BANDSER.upHex : "#E8920C")
                  : (BANDSER && BANDSER.dnHex ? BANDSER.dnHex : "#4D7FE0"), opacity: ".95" });
-      el.appendChild(svgEl("title", {})).textContent = d.kName + " killed " + d.vName + " at " + fmt(d.t);
+      el.appendChild(svgEl("title", {})).textContent = d.kName + " killed " + d.vName + killExtras(d.aNames, d.headshot) + " at " + fmt(d.t);
       kg.appendChild(el);
     });
     OBJECTIVES.forEach(function(o){

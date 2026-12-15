@@ -104,10 +104,15 @@ const MATCH_ID = "154432237";
 const LOCAL_BASE = "http://127.0.0.1:47615";          // the page's own constant (js/page.js: LOCAL_BASE)
 const API = "https://api.deadlock-api.com/v1";          // js/core.js: API
 const SLOT_ARTIFACT = "6.parquet";                     // the "board" family of this match
+/* The kill feed. `9.parquet` in this artifact set: one row per hero death, `t victim killer a1..a5 assists headshot`,
+   85 rows on this match. Optional on purpose — a set exported before the family existed has no 9.parquet, and this
+   suite must still be able to say what a replay-only match loses when the feed is absent. */
+const DEATH_ARTIFACT = "9.parquet";
 
 const EXPECT_PLAYERS = 12;
 const EXPECT_DURATION = 1994;                          // t = 1..1994
 const EXPECT_ROWS = 23928;
+const EXPECT_DEATHS = 85;                             // rows in 9.parquet ("deaths"), the same match
 const EXPECT_STEP_S = 5;                               // boardDocumentFrom's BOARD_S
 const EXPECT_CLOCK = fmtOf(EXPECT_DURATION);            // what fmt(1994) prints: 33:14
 
@@ -142,6 +147,9 @@ const BOARD_DIR = firstDirWith(
 
 const ARTIFACT = BOARD_DIR.dir ? path.join(BOARD_DIR.dir, SLOT_ARTIFACT) : null;
 const MANIFEST = BOARD_DIR.dir ? path.join(BOARD_DIR.dir, "demo.json") : null;
+const DEATH_FILE = BOARD_DIR.dir && fs.existsSync(path.join(BOARD_DIR.dir, DEATH_ARTIFACT))
+  ? path.join(BOARD_DIR.dir, DEATH_ARTIFACT)
+  : null;
 
 const STORE_DIR = path.join(os.homedir(), ".local", "share", "poststats-local");
 const METADATA = (() => {
@@ -366,6 +374,7 @@ const REPO = {
   items: ITEM_ASSET ? fs.readFileSync(ITEM_ASSET, "utf8") : null,
   manifest: MANIFEST ? fs.readFileSync(MANIFEST, "utf8") : null,
   artifact: ARTIFACT ? new Uint8Array(fs.readFileSync(ARTIFACT)) : null,
+  deaths: DEATH_FILE ? new Uint8Array(fs.readFileSync(DEATH_FILE)) : null,
   metadata: METADATA ? fs.readFileSync(METADATA, "utf8") : null,
 };
 
@@ -698,10 +707,13 @@ function routeA(url, page, req) {
 
   if (url === LOCAL_BASE + "/match/" + MATCH_ID + "/demo.json") return { status: 200, text: REPO.manifest };
   if (url === LOCAL_BASE + "/match/" + MATCH_ID + "/demo/" + SLOT_ARTIFACT) return spec(REPO.artifact);
+  // the kill feed: served when the artifact set has it, 404 when it does not — which is what the page has to survive
+  if (url === LOCAL_BASE + "/match/" + MATCH_ID + "/demo/" + DEATH_ARTIFACT) return REPO.deaths ? spec(REPO.deaths) : NOT_FOUND;
   return undefined;
 }
 
 let caseA = null;
+
 function caseAPage() {
   if (!caseA) {
     caseA = runPage({
@@ -870,6 +882,95 @@ test("each player's finals are the artifact's last row for that account", { skip
   }
   t.diagnostic(seen.join("; "));
   assert.deepStrictEqual(problems, [], "the board's finals disagree with the artifact's last row:\n  " + problems.join("\n  "));
+});
+
+/* ── the kill feed: the `deaths` family, drawn ────────────────────────────────────────────────────────────────────────
+   The artifact is 9.parquet of the same set as the board: one row per hero death, `t victim killer a1..a5 assists
+   headshot`, `player_slot` values 1..12, 85 rows on this match. `boardDocumentFrom` rebuilds the document's own
+   `players[].death_details[]` from it, and everything downstream — the band's kill markers, the map's rings, the
+   events pane, the K/D tallies — reads that shape without knowing which source it came from.
+
+   WHAT IS ASSERTED HERE is the join, not the arithmetic: every death row becomes exactly one marker on the band, that
+   marker names the two players the row's slots resolve to (and only the slots that a card answers to), and the tallies
+   the strip prints are the row counts. The expected text is rebuilt from the decoded rows HERE, so a page that dropped
+   a death, invented one, or credited it to the wrong slot fails — and so does one that invents an ability, because the
+   marker cannot contain one. */
+
+/* The artifact's death rows, as the page's own decoder returned them: `parquetRows` pushes every decoded row array onto
+   the instrument, and this is the one whose objects carry `victim`/`killer` rather than `account`. */
+function artifactDeathRows(page) {
+  for (const arr of page.pushed.keys()) {
+    if (!Array.isArray(arr) || !arr.length) continue;
+    const first = arr[0];
+    if (first && typeof first === "object" && "victim" in first && "killer" in first && typeof first.t === "number") return arr;
+  }
+  return null;
+}
+
+/* Every kill marker the band created, by its own text: `<title> A killed B at MM:SS`, plus the extras a replay's death
+   feed carries `(headshot, assisted by C)`. The shape is the page's (`clockBand`'s marker title), not this test's. */
+function killMarkerTexts(page) {
+  const out = [];
+  for (const node of page.created) {
+    const text = textOf(node.innerHTML || node.textContent || "");
+    if (/ killed .* at \d\d:\d\d$/.test(text)) out.push(text);
+  }
+  return out;
+}
+
+const SKIP_DEATHS = !REPO.deaths ? "no deaths artifact (9.parquet) in the fixture set: nothing to draw a kill feed from" : SKIP;
+test("the artifact's deaths become the band's kill markers, one per row, named by the slots that resolve", { skip: SKIP_DEATHS }, async (t) => {
+  const page = await caseAPage();
+  const rows = artifactDeathRows(page);
+  assert.ok(rows, "the page never decoded the deaths family: its rows are not in the instrument");
+  const cards = bySlot(rosterEntries(page));
+
+  const expected = rows.map((row) => {
+    const k = cards.get(Number(row.killer)), v = cards.get(Number(row.victim));
+    const names = [];
+    for (let i = 1; i <= 5; i += 1) {
+      const slot = Number(row["a" + i]);
+      if (slot > 0 && cards.get(slot)) names.push(cards.get(slot).name);
+    }
+    const bits = [];
+    if (Number(row.headshot) === 1) bits.push("headshot");
+    if (names.length) bits.push("assisted by " + names.join(" and "));
+    const extras = bits.length ? " (" + bits.join(", ") + ")" : "";
+    return `${k ? k.name : ""} killed ${v ? v.name : ""}${extras} at ${fmtOf(Number(row.t))}`;
+  }).sort();
+  const drawn = killMarkerTexts(page).sort();
+
+  const problems = [];
+  if (rows.length !== EXPECT_DEATHS) problems.push(`the artifact holds ${rows.length} deaths, expected ${EXPECT_DEATHS}`);
+  if (drawn.length !== expected.length) {
+    problems.push(`the band drew ${drawn.length} kill markers for ${expected.length} death rows`);
+  }
+  const missing = expected.filter((want) => drawn.indexOf(want) < 0);
+  const invented = drawn.filter((text) => expected.indexOf(text) < 0);
+  for (const text of missing.slice(0, 6)) problems.push(`no marker for the row that reads ${JSON.stringify(text)}`);
+  for (const text of invented.slice(0, 6)) problems.push(`a marker no row accounts for: ${JSON.stringify(text)}`);
+
+  /* THE STRIP'S TALLY IS THE ROWS COUNTED BY SIDE. `#rb` prints `kills 51 / 34` from the death feed (it used to print
+     0 / 0 for a replay-only match, which is the loss this change removes); it is the same number the document path
+     prints, and it is computed here from the artifact rather than from the page's own counters. */
+  const side = (slot) => { const c = cards.get(slot); return c ? c.team : 0; };
+  const killsBy = { 1: 0, 2: 0 };
+  for (const row of rows) killsBy[side(Number(row.killer))] += 1;
+  const wantTally = `kills ${killsBy[1] || 0} / ${killsBy[2] || 0}`;
+  const strip = textOf(page.html("rb"));
+  if (strip.indexOf(wantTally) < 0) {
+    problems.push(`#rb does not print ${JSON.stringify(wantTally)}: ${JSON.stringify(strip.slice(0, 120))}`);
+  }
+  /* AND THE FEED IS STILL CLOCK-FILTERED: the events pane lists what had happened by the clock, and this run leaves the
+     clock at 00:00 — so a page that dumped all 85 kills into that pane would fail here. (The band's markers are the
+     whole match on purpose; they are the shape of the game, not a moment of it.) */
+  const pane = textOf(page.html("pane-events"));
+  if (pane.indexOf("nothing yet") < 0) {
+    problems.push(`#pane-events at the load clock reads ${JSON.stringify(pane.slice(0, 100))}, not the empty-clock row`);
+  }
+
+  t.diagnostic(`${rows.length} death rows -> ${drawn.length} markers; tallest example ${JSON.stringify(drawn[drawn.length - 1] || "")}`);
+  assert.deepStrictEqual(problems, [], "the band's kill feed disagrees with the deaths artifact:\n  " + problems.join("\n  "));
 });
 
 /* ── CASE B: the document is there ───────────────────────────────────────────────────────────────── */
@@ -1456,7 +1557,9 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
   }
   if (tally(rbA.mid) !== tally(rbB.mid)) {
     losses.push(`KILLS — A's strip tallies ${quoted(tally(rbA.mid))} (${quoted(rbA.mid)}); B's tallies ${quoted(tally(rbB.mid))}. ` +
-      "The fact: the deaths that name a killer (death_details[]); the board family has no killer attribution, so A's tally is 0 and 0.");
+      "The fact: the deaths that name a killer (death_details[]), which A rebuilds from the `deaths` family. Before that " +
+      "family existed this line read 0 / 0 for A, because the board family carries kills and deaths but names no killer; " +
+      "a difference now is the family's own victim/killer pairing disagreeing with the document's, not a missing source.");
   }
   if (!pA.marksText && pB.marksText) {
     losses.push(`MVP + ACCOLADES — A's card has no .marks element at all; B's reads ${quoted(pB.marksText)} (tooltip ${quoted(pB.marksTitle)}). ` +
@@ -1486,9 +1589,11 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
       ". The fact: objectives[] (who took what, and when) — the map asset supplies the positions, the record supplies the falls.");
   }
   if (madeA.counts.get("<title> kill marker (timeline tooltip)") === undefined && madeB.counts.get("<title> kill marker (timeline tooltip)")) {
-    losses.push(`DEATH FEED — A creates ${madeA.created === undefined ? A.created.length : A.created.length} nodes and NONE of the kill markers; ` +
+    losses.push(`DEATH FEED — A creates ${A.created.length} nodes and NONE of the kill markers; ` +
       `B creates ${madeB.counts.get("<title> kill marker (timeline tooltip)")} of them, e.g. ${quoted(madeB.examples.get("<title> kill marker (timeline tooltip)"))}. ` +
-      "The fact: death_details[] (victim, killer, second, ability).");
+      "The fact: death_details[] (victim, killer, second). A rebuilds that shape from the `deaths` family, so this line now " +
+      "means the family is missing from the artifact set (no death artifact beside the board) or it decoded and produced no " +
+      "death with a place to draw — not that a replay cannot know who killed whom.");
   }
   const objMarkers = madeB.counts.get("<title> objective marker (timeline tooltip)") || 0;
   if (objMarkers && !madeA.counts.get("<title> objective marker (timeline tooltip)")) {
@@ -1497,8 +1602,9 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
   }
   if (textOfNode(A, "pvSeasonCard") !== textOfNode(B, "pvSeasonCard")) {
     losses.push(`CAREER RECORD — #pvSeasonCard (written at load, though the career tab is not the view either run booted) A: ${quoted(textOfNode(A, "pvSeasonCard").slice(0, 130))} / ` +
-      `B: ${quoted(textOfNode(B, "pvSeasonCard").slice(0, 130))}. The fact: the same winner + kills; a replay-only match is ` +
-      "recorded in this browser's career panel as a loss with no kills.");
+      `B: ${quoted(textOfNode(B, "pvSeasonCard").slice(0, 130))}. The fact: the winner. Both runs record k / d / a ` +
+      "8 / 7 / 9 for this player, so the kills are not what differs here \u2014 a replay-only match is recorded as a loss " +
+      "because it has no winner to record, not because it counted no kills.");
   }
   if (!pA.rankHits.length && !pB.rankHits.length) {
     losses.push("RANKS — no rank or badge text is drawn in EITHER card (the board card has no such field), so this loss is invisible " +
@@ -1513,14 +1619,34 @@ test("PARITY REPORT: replay-only vs document — what a reader sees, element by 
   say(`    - #pane-stats, #pane-creeps, #pane-damage, #pane-net carry the SAME text in both runs (souls and K/D/A read 00:00 because the`);
   say(`      clock is at 0). #pane-kills differs only by the duration in its own header: A ${quoted(paneState.kills.a.slice(0, 44))} / ` +
     `B ${quoted(paneState.kills.b.slice(0, 44))}.`);
-  say(`    - #pane-events reads ${quoted(paneState.events.a)} in A and ${quoted(paneState.events.b)} in B: the document does not fill it either here.`);
+  const killA = madeA.counts.get("<title> kill marker (timeline tooltip)") || 0;
+  const killB = madeB.counts.get("<title> kill marker (timeline tooltip)") || 0;
+  say(`    - #pane-events reads ${quoted(paneState.events.a)} in A and ${quoted(paneState.events.b)} in B. Both are empty at the load`);
+  say(`      clock, and neither is empty for want of events: A holds ${killA} deaths read from the artifact and B holds the document's 85. The`);
+  say("      pane lists only events at or before the clock, which this run leaves at 00:00.");
+  if (killA && killB) {
+    say(`    - THE KILL FEED IS DRAWN IN BOTH, and that is the change this run exists to show: ${killA} kill markers in A, ${killB} in B,`);
+    say(`      and both strips tally ${quoted(tally(rbA.mid))}. A's is rebuilt from the \`deaths\` family (one row per death: victim, killer,`);
+    say("      assisters, headshot); what the document's death_details[] carries and the artifact does not is a full-precision death");
+    say("      position — A's ping is the victim's own board row at that second — and the ability a kill is attributed to, which A");
+    say("      leaves out rather than guessing (the row's tooltip says so). A's tooltips also name the assisters and the headshot, which a");
+    say("      document's death_details[] does not carry: that is a gain in A, not a loss.");
+  }
   say(`    - the settings row: ${differing.length} id'd control(s) differ, and no control is disabled or emptied in A — the page writes the`);
   say("      same text/title into every id'd setting in both runs. Controls with no id receive no state in this harness (section 2).");
   say("    - DAMAGE TAKEN is invisible at the load clock: the card's .nums line reads \"—\" in both runs, so neither the presence");
   say("      nor the absence of a taken/healing split is drawn here. The records do differ (the board family has no damage-taken");
   say("      column; the document carries player_damage_taken), but this run cannot show it.");
+  say("    - THE MAP PING'S PLACE IS NOT COMPARABLE IN THIS RUN: no death ring is drawn at 00:00 in either run (a ring");
+  say("      lingers for DEATH_LINGER seconds of match time, and this clock never leaves 0), so neither the presence nor the");
+  say("      place of A's pings is shown here. THE TWO SOURCES DO NOT SHARE A FRAME EITHER, and that is a real difference:");
+  say("      measured from the artifacts, the board family's x/y differ from the document's world coordinates by");
+  say("      (-1075.394, +1075.188) on all 85 deaths and on 2 288 sampled player-seconds (median, both axes — the shift the");
+  say("      replay's own frame() publishes). A's ping is therefore 50/1000 of the map up-left of where B's would be. It sits");
+  say("      on the victim's own trail, which is where every other layer A draws from the board family is; converting one");
+  say("      layer and not the others would separate a ping from the trail it belongs to, so nothing is converted here.");
   say(`    - controls present in B and not in A: none. Present in A and not in B: none — both runs load the same replay.html, and the`);
-  say(`      only created nodes that differ are B's kill and objective markers (section 2).`);
+  say(`      only created node kind that differs is B's objective markers (${objMarkers}); the kill markers exist in both (section 2).`);
 
   assert.equal(rosterEntries(A).length, rosterEntries(B).length, "both runs must have a roster for this comparison to mean anything");
 });
