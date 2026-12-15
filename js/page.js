@@ -1479,11 +1479,17 @@
         if (path) { var s = samplesOf(path); entry.path = s.path; entry.hp = s.hp; entry.jump = s.jump; }
         /* THE SCOREBOARD NAMES ITS OWN PLAYERS. A document captured from the game carries `personaname`, so a match
            read locally gets its names without asking /players/steam — which is the last per-match thing the provider
-           was needed for. Only `name` is seeded and `at` is deliberately left alone: `at` is the avatar's TTL, and
-           stamping it here would stop `ensureAvatars` fetching the picture for a week. */
+           was needed for.
+
+           Both stores, because they are not the same store: `nameOf()` reads `NAMES` (the persisted name cache) and
+           the avatar chips read `AV`, so seeding only `AV` left every visible name blank — which is what happened
+           the first time this was written. `at` on `AV` is deliberately left alone: it is the avatar's TTL, and
+           stamping it would stop `ensureAvatars` fetching the picture for a week. */
         if (p.personaname && p.account_id){
-          var steamKey = String(p.account_id), rec = AV[steamKey] || {};
-          if (!rec.name){ rec.name = String(p.personaname); AV[steamKey] = rec; }
+          var steamKey = String(p.account_id), nm = String(p.personaname);
+          if (!NAMES[steamKey]) NAMES[steamKey] = nm;
+          var rec = AV[steamKey] || {};
+          if (!rec.name){ rec.name = nm; AV[steamKey] = rec; }
         }
         players.push(entry);
         (p.death_details || []).forEach(function(dd){
