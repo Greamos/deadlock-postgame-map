@@ -442,7 +442,7 @@
      still gets the trooper layer, the fog, the ziplines, the kill feed and the names. Empty string = no public source,
      which is exactly what this page did before it existed. Set it to the deployed helper's origin, no trailing slash
      (`docs/PUBLIC_HELPER.md` in DeadLockMods is where that box comes from). */
-  var PUBLIC_BASE = "";
+  var PUBLIC_BASE = "https://2d-poststats.fly.dev";
   // `home` says whether the base in use is the loopback one, because the header's sentence differs: "on this machine"
   // and "on the box that parses for everyone" are different claims and only one of them is true at a time.
   var LOCAL = { ok: false, why: "not asked", root: "", until: 0, home: true };
