@@ -1,0 +1,151 @@
+# The page contract — what any design may rely on
+
+Written 2026-12-16 for a second front-end (Sage's) to be built against the same data. **The data is shared; the view is
+forked.** Everything here was read out of the artifacts and the code on this date, not copied from a plan.
+
+A companion (`companion/`, Rust) or the public box (`https://2d-poststats.fly.dev`) answers five calls. A page that
+uses only these five can draw anything the replay holds, and will keep working when either side is upgraded.
+
+---
+
+## 1. The five calls
+
+```
+GET  /health                        what is up: ok, version, stamp, quota, cache
+GET  /seen?m=<id>                   the trigger. 204 cached | 204 fetching | 429 + retry_after
+GET  /match/<id>/status             state, waits, pulls — for a waiting card
+GET  /match/<id>/metadata.json      the provider document (1.0-1.8 MB)
+GET  /match/<id>/demo.json          the replay's manifest: families + players (~2 KB)
+GET  /match/<id>/demo/<n>.parquet   one family's rows (~2.2 MB for all thirteen)
+```
+
+Measured from the outside, 2026-12-16:
+
+```
+$ curl -s https://2d-poststats.fly.dev/health
+{"cache":{"bytes":34797078,"matches":12,"root":"this box"},"name":"2D-POSTSTATS","ok":true,
+ "quota":{"limit":null,"remaining":null,"until":0},"stamp":"dm3","version":"0.1.0"}
+
+$ curl -si "https://2d-poststats.fly.dev/seen?m=154432237" | head -4
+HTTP/2 204
+x-poststats: cached
+access-control-expose-headers: x-poststats
+```
+
+`/health` on the public box says **`"root":"this box"`** — its store path is nobody's business. `stamp` is the contract
+version (see §5).
+
+## 2. The waiting rule, which a page must implement
+
+`/seen` is the only thing that starts work, and its answers mean different things:
+
+| answer | what the page should do |
+|---|---|
+| `204` + `x-poststats: cached` | the box already has this match — read `demo.json` immediately |
+| `204` + `x-poststats: fetching` | a 217–410 MB download and a 5 s parse are in flight: **16 s to 110 s measured**. Show a waiting card, re-read at 30, 60, 90 s |
+| `429` + `retry_after: N` | the box's own budget (30 starts an hour, 10 s apart, global). Say when, do not retry in a loop |
+| `404` | nothing at this route (a write route the public router does not mount) |
+
+`x-poststats` is only readable cross-origin because the box sends `access-control-expose-headers`; a page that ignores
+the header can still work, it just cannot tell "cached" from "fetching" and will draw a thin match as if it were final.
+
+## 3. `demo.json`
+
+```json
+{"mid": 154432237, "q": "dm3", "v": 1, "cell": 512, "radius": 10752,
+ "off": <artifact frame offset>, "shift": [-1075.394, 1075.188],
+ "players": [{"slot": 0, "account": 123456, "name": "Someone"}],
+ "families": [{"id": "minions", "s": 1, "bytes": 894937, "est": 68085, "artifact": "/match/154432237/demo/5.parquet"}]}
+```
+
+`artifact` is a path on the helper; prefix it with whichever base answered. `s` is the family's bucket width in seconds —
+**the same number the rows are grouped by**, so a page can name its own buckets without guessing.
+
+## 4. The thirteen families, with their columns
+
+Read out of match `154432237`'s own artifacts on 2026-12-16 (13 files, 118 289 rows, 2 170 785 B, parsed in 5 259 ms):
+
+| family | `s` | rows | columns |
+|---|---|---|---|
+| `creeps` | 30 | 199 | `b, team, n, x, y` |
+| `creepsBoss` | 30 | 56 | `b, team, n, x, y` |
+| `neutrals` | 60 | 1 444 | `b, camp, n, x, y` |
+| `objectives` | 10 | 838 | `b, team, kind, n, x, y` |
+| `creepCells` | 30 | 3 745 | `b, team, cx, cy, n, x, y` |
+| `minions` | 1 | 68 085 | `t, idx, team, x, y` |
+| `board` | 1 | 23 928 | `t, slot, account, team, hero, lane, level, hp, hp_max, regen, respawn, alive, gold, net, ap, kills, deaths, assists, streak, last_hits, denies, npc_kills, hero_dmg, obj_dmg, hero_heal, self_heal, x, y` |
+| `items` | — | 248 | `t, slot, account, item, sell, quickbuy` |
+| `fow` | 1 | 9 752 | `t, team, hero, x, y, vis` |
+| `deaths` | event | 85 | `t, victim, killer, a1, a2, a3, a4, a5, assists, headshot` |
+| `result` | event | 2 | `t, team, score, win` |
+| `ziplines` | change | 3 985 | `t, node, team, lane, x, y` |
+| `heroDamage` | 5 | 5 922 | `t, slot, src, kind, dealt, taken, n` |
+
+Two shapes of row, and they are not interchangeable: a **bucket** row (`b` = bucket index) is an aggregate for that
+bucket; a **time** row (`t` = seconds into the match) is an observation. `ziplines` and `items` are **changes**, not
+series — a row means "this became true at `t`", so a reader holds the last row per node/slot at or before the playhead.
+
+## 5. The stamp, and what adding a family costs
+
+`stamp` (`dm3` today) is part of the path: `matches/<id>/dm3/`. It exists so a reader can never decode one grammar's
+rows with another's. **A new family means a new stamp**, which means:
+
+- every match re-parses (2.2 MB kept per match, ~5 s of CPU each);
+- the box must be redeployed with the new binary before strangers see the family;
+- a page should compare `demo.json`'s `q` (or `/health`'s `stamp`) against what it needs and say *"this layer needs a
+  newer helper"* rather than drawing an empty layer.
+
+So: a design that uses only the thirteen above works on the box today. A design that needs a fourteenth works against a
+local companion immediately, and for strangers only after a deploy.
+
+## 6. Coordinates — the one trap
+
+Coordinates are not one frame:
+
+- eight families (`board, minions, creeps, creepsBoss, neutrals, objectives, ziplines, fow`) are written in a frame that
+  is shifted from the map asset's, and must be converted once at decode:
+  `world = row - shift`, with `shift = [-1075.394, 1075.188]` from `demo.json`;
+- the map asset's **`objective_positions` is in the artifact frame**, while `neutral_camps` and `zipline_paths` match the
+  converted rows (measured: within 40, 165 world units). The page therefore converts the objective table by
+  `+50.01 / +50.00` plot units and nothing else.
+
+A design that skips this draws trails off the map by a constant and looks "almost right", which is the worst kind of
+wrong.
+
+## 7. Ceilings and costs a page must respect
+
+| thing | value | why |
+|---|---|---|
+| rows per provider family | 8 000 (`DEMO_MAX_ROWS`) | a family over it is a decode that lost its identity column |
+| rows for a replay-only family | 250 000 | `minions` is one row per body per second: 68 085 for a 33 min match |
+| one parquet decode | 72–162 ms for the big two | decode **one artifact per turn**, smallest first, or the panel freezes for 269 ms |
+| provider allowance | 3 requests an hour per address, 300 with a key | never fetch a document the helper already has |
+| box starts | 30 an hour, 10 s apart | one start is a download and a parse |
+
+## 8. Discovering more
+
+`--raw` and `--raw=all` are modes of the published CLI, `github.com/Greamos/deadlock-replay-to-data` (v0.4.0), not of the
+server. A full dump of one match lives at `/mnt/data/raw-dumps-all/154432237` — 65 678 734 rows, 187 classes,
+18 678 `(class, field)` pairs, 0 unnamed. The census file alone is enough to design from:
+
+```bash
+python3 -c 'import json;d=json.load(open("/mnt/data/raw-dumps-all/154432237/raw/field_names.json"));
+print(d["rows"], len(d["classes"]));print(list(d["classes"])[:10])'
+```
+
+Things already visible in it that the thirteen families do not expose: per-ability cooldowns and charges (595 fields,
+`m_flCooldownEnd`, `m_flChargeRechargeStart`), status modifiers (1 477, `m_pModifierProp`), stamina (190,
+`m_ResourceStamina`), team gold at the rules level (319, `m_nAmberGold` / `m_nSapphireGold`), camp next-spawn times
+(807, `m_vecNeutralCampNextSpawnTimes`), reload state (96, `m_bInReload`, `m_flAmmoFrac`).
+
+A feature proposal is: the question, the fields that answer it, a family id and schema, and the `s` it buckets by.
+
+---
+
+## 9. What is deliberately not promised
+
+- **Anything about trends over time.** Medical-style series exist only where `t` says so.
+- **Names from the document.** The document carries account ids; names come from the replay's own `userinfo` table
+  (`demo.json.players`), so a match with no replay has hero names and nothing else.
+- **A winner without a replay.** `result` is a family; the document publishes `team_score: []`.
+- **Uptime.** One shared-cpu-1x machine, 512 MB. A parse peaks at 347 MiB.
