@@ -115,10 +115,14 @@
   var hoverCol = -1, last = 0;
 
   /* presentation numbers the menu exposes */
-  var TRAIL_LEN = 300, TRAIL_STEP = 1, TRAIL_W = 2.4, DEATH_LINGER = 30;
+  var TRAIL_LEN = 30, TRAIL_STEP = 1, TRAIL_W = 2.4, DEATH_LINGER = 30;
   /* Two sizes the map used to hard-code: the radius of a trooper dot, and a multiplier on the player marker. */
   var MINION_R = 1.9, MARK_SCALE = 1;
-  var NUM_VALUES = { TRAIL_LEN:300, TRAIL_STEP:1, TRAIL_W:2.4, DEATH_LINGER:30, MINION_R:1.9, MARK_SCALE:1 };
+  /* Between two samples or on them. On, the marker glides and a trooper dot slides to its next sighting; off, both
+     sit on the sample the record actually carries and step once a second. Off is the honest picture of a 1 Hz feed,
+     on is the readable one, and a reader should be able to say which they are looking at. */
+  var INTERP = true;
+  var NUM_VALUES = { TRAIL_LEN:30, TRAIL_STEP:1, TRAIL_W:2.4, DEATH_LINGER:30, MINION_R:1.9, MARK_SCALE:1 };
   /* ---------------- the map settings, which used to reset on every launch ----------------
      The panel is recreated from nothing each time it opens, so anything the reader changed was gone by the next match:
      the four layer switches, the heat layer, the art mode and the four trail numbers. Calibration already survived in
@@ -3155,8 +3159,20 @@
     // went, which is what the record says. Drawing across it is the "hero streaks through the enemy base"
     // artefact, the most common 2D-replay bug there is.
     if (p.jump && p.jump[i + 1]) return [a[0], a[1]];
+    if (!INTERP) return [a[0], a[1]];
     return [a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac];
   }
+  /* Write only when the markup changed. Every list on this page is rebuilt from the clock, so a frame that ends up
+     saying exactly what the last one said used to replace every node in it — twelve portraits re-decoded, once a
+     second, which is a flicker and not a redraw. The string is the cache: it is built anyway, and comparing it is
+     cheaper than the layout it avoids. */
+  function setHTML(host, html){
+    if (!host) return;
+    if (host.__html === html) return;
+    host.__html = html;
+    host.innerHTML = html;
+  }
+
   function svgEl(tag, attrs){
     var n = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (var k in attrs) n.setAttribute(k, attrs[k]);
@@ -3252,7 +3268,9 @@
       var n = p.path.length;
       var i1 = sampleIndex(p, clockT);
       var i0 = sampleIndex(p, Math.max(0, clockT - TRAIL_LEN));
-      var stride = Math.max(1, Math.round(TRAIL_STEP));
+      /* A stride wider than the window is a window with one sample in it: two numbers that cancel each other, and the
+         trail collapses to a stub. So the stride is clamped to the window, which is the most it can mean. */
+      var stride = Math.max(1, Math.min(Math.round(TRAIL_STEP), Math.max(1, Math.round(TRAIL_LEN))));
       var runs = [], run = [], k;
       for (k = i0; k <= i1; k += stride){
         if (p.jump && p.jump[k] && run.length){
@@ -3338,16 +3356,22 @@
          whatever called it and the board was left with its default figures, twelve rows of "0 / 0 / —" beside a
          perfectly readable scoreboard. paintTrails() has always returned early for exactly this case; the markers
          did not, which is why the map being empty emptied the board too. */
-      if (!p.path.length){ el.style.display = "none"; return; }
+      if (!p.path.length){ if (el.__disp !== 0){ el.__disp = 0; el.style.display = "none"; } return; }
       // A sample with health 0 is a corpse: the payload parks it at its box corner, so the marker goes away
       // rather than sitting on the map's edge. No player is drawn from a position the feed invented.
       var idx = sampleIndex(p, clockT), health = p.hp.length ? (p.hp[idx] || 0) : 100;
-      if (health <= 0){ el.style.display = "none"; return; }
-      el.style.display = "";
+      if (health <= 0){ if (el.__disp !== 0){ el.__disp = 0; el.style.display = "none"; } return; }
+      if (el.__disp !== 1){ el.__disp = 1; el.style.display = ""; }
       var dim = (teamFilter && p.team !== teamFilter) || (sel !== null && sel !== p.i);
-      el.classList.toggle("off", !!dim);
-      el.classList.toggle("sel", sel === p.i);
-      el.classList.toggle("big", Number(p.i) === big);
+      // The three classes are written only when the answer changes. Twelve markers times three toggles is thirty-six
+      // style recalculations a frame on a clock that runs at 60 Hz, and the ones that signal nothing are most of them.
+      var marks = (dim ? 1 : 0) + (sel === p.i ? 2 : 0) + (Number(p.i) === big ? 4 : 0);
+      if (el.__marks !== marks){
+        el.__marks = marks;
+        el.classList.toggle("off", !!dim);
+        el.classList.toggle("sel", sel === p.i);
+        el.classList.toggle("big", Number(p.i) === big);
+      }
       /* ONE COLOUR PER PLAYER, ON THE RING AS WELL AS THE TRAIL. The value is the same rgbOf() the path under the
          ring is drawn in, so a followed player's border and his own trail cannot disagree. The ring and the tip above
          it are ONE outline on this page and have been the team colour together since they were drawn, so both take
@@ -3489,7 +3513,7 @@
     var host = document.getElementById("pane-events");
     var shown = EVENTS.filter(function(e){ return e.t <= clockT; }).slice(-40).reverse();
     if (!shown.length){ host.innerHTML = '<div class="ev"><span class="t">&mdash;</span><span class="tx">nothing yet</span></div>'; return; }
-    host.innerHTML = shown.map(function(e){
+    setHTML(host, shown.map(function(e){
       /* LOGO + NAME, then the kill's own icon, then logo + name: the two portraits alone said nothing about who was
          who, and the sentence under them repeated both names a third time. The whole sentence is still in the title. */
       var icon = e.kind === "kill" ? killIcon(e) : (ICONS[e.kind] || ICONS.objective);
@@ -3503,7 +3527,7 @@
         '" data-t="' + e.t +
         '" data-i="' + shown.indexOf(e) + '" title="' + esc(rowTitle(e)) + '">' +
         '<span class="t">' + fmt(e.t) + '</span>' + left + icon + right + ttk + '</div>';
-    }).join("");
+    }).join(""));
     // a row is a seek: the clock lands on the event and the play stops, so the frame means what was clicked
     Array.prototype.forEach.call(host.querySelectorAll(".ev[data-t]"), function(row){
       var ev = shown[Number(row.getAttribute("data-i"))];
@@ -3561,7 +3585,7 @@
         ' an em dash and out of every total rather than a guess.</div>';
     }
     out += '<div class="psub">Souls are <code>stats[].net_worth</code>, the only per-time economy the metadata carries: ~3-minute samples, interpolated between and held at the last one. Nothing here is extrapolated.</div>';
-    host.innerHTML = out;
+    setHTML(host, out);
   }
 
   /* ---------------- panes fed by the assets, and panes that have no source yet ----------------
@@ -3643,7 +3667,7 @@
       });
     }
     out += '<div class="psub">Positions are the map asset\u2019s own, the same JSON that publishes radius 10752. Which slot fell, and when, is <code>match_info.objectives[]</code>: <code>team_objective_id</code> is Valve\u2019s ECitadelTeamObjective kind, filtered by <code>team</code>, the owner that lost it. The only number those two tables share is the lane, so Lane&lt;n&gt; joins <code>team&lt;T&gt;_tier1_&lt;n&gt;</code> and <code>_tier2_&lt;n&gt;</code>. Ids 2 and 6 are the lane-2 slots this three-lane map does not publish, and ids 10\u201315 (titan shield generators, barrack bosses) have no published position at all \u2014 they are listed above with their enum kind and no marker, rather than guessed onto the map. A row\u2019s title carries its player / creep / spirit damage split.</div>';
-    host.innerHTML = out;
+    setHTML(host, out);
   }
 
   /* Per side, the observation in the bucket the clock is in and the largest one anywhere in the match. Summing the
@@ -3762,7 +3786,7 @@
       (campIds > 1 ? campIds + ' camps appear in this file, each a derived position id, and the map draws one point each.'
         : '<code>camp</code> is 0 on every row of this file, so the one neutral point is the aggregate of all camps, ' +
           'not any single camp.') + '</div>';
-    host.innerHTML = out;
+    setHTML(host, out);
   }
 
   function paintCreeps(){
@@ -3780,7 +3804,7 @@
     }
     out += '<div class="prow"><span class="nm">Total on the map</span><span class="v">&mdash;</span></div>';
     out += '<div class="psub">No trooper source is wired in this build. Troopers, camps and damage live behind the demo route, not in metadata — and the counts that route returns are observations per bucket, not bodies, so they are drawn as density when they arrive and never as a body count.</div>';
-    host.innerHTML = out;
+    setHTML(host, out);
   }
 
   /* ---------------- the Dmg pane: the damage family's own three kinds ----------------
@@ -3873,7 +3897,7 @@
         ? '.'
         : ' \u2014 here the rows that name a source are ' + thousands(namedTaken) + ' of ' + thousands(taken) + '.') +
       '</div>';
-    host.innerHTML = out;
+    setHTML(host, out);
   }
 
   function paintKills(){
@@ -3905,7 +3929,7 @@
         '<span class="v">' + fmt(e.t) + '</span></div>';
     });
     out += '<div class="psub">The <code>kills</code> family groups <code>HeroKilledEvent</code> by <code>victim_team_number</code> every 15 s; it carries no coordinates, so it feeds this panel and not the map.</div>';
-    host.innerHTML = out;
+    setHTML(host, out);
   }
 
 
@@ -4596,7 +4620,7 @@
       var b = p[k + 1], x = a.x, y = a.y, held = true;
       // interpolate only to the IMMEDIATE next sample: a gap in the record is not a path, and a segment boundary is
       // a different body, so both hold the last known position instead of drawing a line that was never measured
-      if (b && b.t - a.t <= 1){
+      if (INTERP && b && b.t - a.t <= 1){
         var f = (tNow - a.t) / (b.t - a.t);
         x = a.x + (b.x - a.x) * f;
         y = a.y + (b.y - a.y) * f;
@@ -5788,6 +5812,23 @@
     });
   });
   fileLoaded();
+
+  Array.prototype.forEach.call(document.querySelectorAll(".sw[data-flag]"), function(sw){
+    var flag = sw.getAttribute("data-flag");
+    // interpolation is the only flag so far, and it is the honest one to expose: the record is 1 Hz, so "off" is
+    // what the data says and "on" is what the eye wants
+    if (flag === "interp") sw.classList.toggle("on", INTERP);
+    sw.addEventListener("click", function(){
+      if (flag === "interp"){
+        INTERP = !INTERP;
+        sw.classList.toggle("on", INTERP);
+        // both layers cache their build per game second, so a change has to invalidate them or the next frame of the
+        // same second returns early and keeps the old positions
+        minionSig = ""; demoSig = "";
+        paintAll();
+      }
+    });
+  });
 
   Array.prototype.forEach.call(document.querySelectorAll(".sw[data-demo]"), function(sw){
     // the switch follows the value, not the other way round: a layer that starts on must not paint a switch that
