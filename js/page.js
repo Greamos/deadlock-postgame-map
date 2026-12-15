@@ -2506,7 +2506,8 @@
   function eachSave(){
     try { localStorage.setItem(EACH_KEY, EACH_TRAIL ? "1" : "0"); } catch (e) { /* no store */ }
   }
-  // The colour a player is drawn with, everywhere: the trail here, and whatever else asks by index.
+  // The colour a player is drawn with, everywhere: the trail under him, and the ring and tip around his icon on the
+  // map (paintMarkers). Anything else that asks by index gets the same answer.
   function rgbOf(p){
     if (!EACH_TRAIL || !p) return p && p.team === 1 ? "232,146,12" : "77,127,224";
     return TRAIL_RGB[(Number(p.i) || 0) % TRAIL_RGB.length];
@@ -2603,6 +2604,9 @@
   }
 
   function paintMarkers(){
+    // WHO THE MAP DRAWS BIG, resolved once for all twelve (see focusIndex): the focused player, else you, else the
+    // first of the roster. Never nobody, so the map always has one marker the eye lands on first.
+    var big = focusIndex();
     players.forEach(function(p){
       var el = p.el; if (!el) return;
       /* NO PATH, NO MARKER. A board-only match — every match with no demo set, which is every match the provider
@@ -2620,6 +2624,18 @@
       var dim = (teamFilter && p.team !== teamFilter) || (sel !== null && sel !== p.i);
       el.classList.toggle("off", !!dim);
       el.classList.toggle("sel", sel === p.i);
+      el.classList.toggle("big", Number(p.i) === big);
+      /* ONE COLOUR PER PLAYER, ON THE RING AS WELL AS THE TRAIL. The value is the same rgbOf() the path under the
+         ring is drawn in, so a followed player's border and his own trail cannot disagree. The ring and the tip above
+         it are ONE outline on this page and have been the team colour together since they were drawn, so both take
+         the colour here rather than splitting into two. It goes on the elements themselves, which beats the team
+         rule in the sheet (`border-color` on `.mark .ring` / `.mark.t2 .ring`) and also the focus's ink ring, and it
+         is CLEARED when the switch is off rather than left at a stale value - the empty string hands both back to
+         the sheet, so no player-coloured border can survive on a map that is drawn by team again. The health badge
+         keeps the team colour: it is a reading (100% of that side's health), not an identity. */
+      var pcColour = EACH_TRAIL ? "rgb(" + rgbOf(p) + ")" : "";
+      var ring = el.querySelector(".ring");
+      if (ring) ring.style.borderColor = pcColour;
       var q = at(p, clockT), q2 = at(p, Math.min(DURATION, clockT + 15));
       // With the map turned, a point mirrors (left = 100 - left, top = 100 - top) and its direction turns 180deg. The
       // element is never rotated, so the portrait and the HP badge stay upright — that is the whole reason the
@@ -2627,7 +2643,8 @@
       el.style.left = (FLIP ? 100 - q[0] / 10 : q[0] / 10) + "%";
       el.style.top = (FLIP ? 100 - q[1] / 10 : q[1] / 10) + "%";
       var ang = Math.atan2(q2[1] - q[1], q2[0] - q[0]) * 180 / Math.PI + 90 + (FLIP ? 180 : 0);
-      var nose = el.querySelector(".nose"); if (nose) nose.style.transform = "rotate(" + ang + "deg)";
+      var nose = el.querySelector(".nose");
+      if (nose){ nose.style.transform = "rotate(" + ang + "deg)"; nose.style.borderBottomColor = pcColour; }
       var hp = el.querySelector(".hp");
       if (hp) hp.textContent = Math.round(health) + "%";
     });
@@ -4395,17 +4412,24 @@
      Units are the plot's own 0..1000 grid, the same units left_relative is expressed in: 1 unit = 0.1% of the plot,
      which is the same for the SVG's 1000-unit viewBox and for the HTML overlays' percentage positions. That is why
      one pair of numbers can move both without them drifting apart. */
-  /* THE SHIPPED OFFSET, in plot units (the 0..1000 grid, 1000 units wide for both the viewBox and the overlays).
-     It is not invented and it is not a fix to the data: /v1/assets/map puts team0_core at 0.2905 / 0.92, the match's own
-     demo objective entities agree with that table to the unit, and the cross nevertheless lands in the black margin
-     under the city — so the TABLE is right and the ART is shifted. Three things measured the same residual:
-       - the owner's eye, moving a cross onto its base pocket, on 2026-12-13: +54 / +50;
-       - an independent nearest-feature fit over the 16 published slots: +7.0% / +5.9% (70 / 59 units);
-       - the demo, which places the same structures where the table does, ruling out a table error.
-     It is a constant here rather than per-browser storage, so a first-time browser draws the structures where he put
-     them. The two Calibrate rows are a nudge ON TOP of this, and 0/0 there means "as shipped". */
-  var CAL_BAKED = { s: { dx: 54, dy: 50 } };
-  var CAL_VERSION = 2;
+  /* THE SHIPPED OFFSET IS ZERO, and that is a measurement rather than a default. The history is kept because it is why
+     the number exists at all: the owner's eye moved a structure cross onto its base pocket on 2026-12-13 and landed on
+     +54 / +50, and a nearest-feature fit over the 16 published slots agreed a shift was there, so +54 / +50 was baked
+     — but onto the STRUCTURES ALONE. Every other layer stayed on the published grid, which is exactly what "the map
+     does not line up with its layers" looks like: the crosses sat 54 / 50 away from the trails, camps and ziplines.
+
+     Measured 2026-12-15 against the art the page actually draws (`minimap_midtown_mid.png`, 1024 px = the ±10752
+     square) with 38 522 trooper positions out of the replay (t 300..1500 s, inside the radius):
+       - troopers landing on the art's own ink: 0/0 = 0.409, +54/+50 = 0.062, so the bake draws the lanes off the
+         corridors they are drawn on;
+       - troopers outside the art's silhouette: 0/0 = 0.112, +54/+50 = 0.010. That fit is degenerate — it pushes
+         everything into the largest dark mass and walks to the edge of the search — so it is recorded, not used;
+       - the check that needs no fit at all: at 0/0 the published team1_titan (0.5095 / 0.0757) lands inside the art's
+         own top base, with team1_core behind it at (0.4095 / 0.0), which is where the game puts a core.
+     So every layer is drawn on the published grid, and the cross lands where the table says it does. The two Calibrate
+     rows remain for an eye that still sees an offset, and 0/0 there means "as shipped". */
+  var CAL_BAKED = { a: { dx: 0, dy: 0 }, s: { dx: 0, dy: 0 } };
+  var CAL_VERSION = 3;
   var CAL = { s: { dx: 0, dy: 0 }, a: { dx: 0, dy: 0 }, bright: false };
   var CAL_SEL = "s", CAL_RANGE = 60;
   // The map can be turned to put your side at the bottom. It is a property of the view, so it lives with the other
@@ -4454,13 +4478,15 @@
   }
   function applyCal(){
     var a = CAL.a, st = CAL.s, i;
-    for (i = 0; i < CAL_GROUPS.length; i++) calSvg(document.getElementById(CAL_GROUPS[i]), a.dx, a.dy);
+    // the art is the shifted thing, so the shipped offset belongs to every layer, not to the structures alone
+    var adx = a.dx + CAL_BAKED.a.dx, ady = a.dy + CAL_BAKED.a.dy;
+    for (i = 0; i < CAL_GROUPS.length; i++) calSvg(document.getElementById(CAL_GROUPS[i]), adx, ady);
     // structures carry the shipped offset plus all-ink plus their own nudge, in ONE transform, so the three compose
     // and never overwrite each other
     calSvg(document.getElementById("gStructures"),
-      a.dx + st.dx + CAL_BAKED.s.dx, a.dy + st.dy + CAL_BAKED.s.dy);
-    calHtml(document.getElementById("markers"), a.dx, a.dy);
-    calHtml(document.getElementById("pings"), a.dx, a.dy);
+      adx + st.dx + CAL_BAKED.s.dx, ady + st.dy + CAL_BAKED.s.dy);
+    calHtml(document.getElementById("markers"), adx, ady);
+    calHtml(document.getElementById("pings"), adx, ady);
     var arts = ["artBase", "artTunnels", "artRats"];
     for (i = 0; i < arts.length; i++){
       var im = document.getElementById(arts[i]);
@@ -4845,6 +4871,7 @@
     document.getElementById("swEach").classList.toggle("on", EACH_TRAIL);
     eachSave();
     paintTrails();
+    paintMarkers();   // the marker rings are the same twelve colours, so they turn with the switch
   });
 
   document.getElementById("swFlip").addEventListener("click", function(){
@@ -5943,6 +5970,25 @@
      net worth against the player in the same slot on the other team, with his kills above the line and his deaths
      below. Clicking him again clears the focus and the lead comes back. */
   function playerAt(i){ return (i === null || i === undefined) ? null : (players[Number(i)] || null); }
+
+  /* WHO THE MAP DRAWS BIG. There is always exactly one, and the map never falls back to "nobody":
+       - the focused player, when the viewer clicked a board row, a timeline portrait or a marker (focusSet and
+         focusToggle are the only writers of `sel`, so this branch cannot disagree with the panels);
+       - else YOU: the local player who opened this match from the game. The page learns that account id from the
+         pak's own link (#you=), from a link a match was shared with, or from the Settings row, keeps it in this
+         browser, and resolves it against the roster's own account ids into `YOU` - so a match the account did not
+         play resolves to null rather than to a stranger with the same slot;
+       - else the first player of the roster: a match is open, so draw someone, and that is the one order that
+         pretends to know nothing it does not.
+     Nothing can be focused twice, because the first branch IS the focus: the marker that is drawn big is the same
+     marker that carries the selection ring, never a second one beside it. And because the two later branches are
+     evaluated on every paint, clearing the focus (clicking the focused player again, which is what the panels use to
+     go back to the team lead on the band) returns the big marker to you instead of leaving the map with none. */
+  function focusIndex(){
+    if (sel !== null && playerAt(sel)) return Number(sel);
+    if (YOU !== null && playerAt(YOU)) return Number(YOU);
+    return players.length ? Number(players[0].i) : null;
+  }
 
   /* ---------------- a Steam account, drawn the way the page draws things ----------------
      The companion resolves names only, so the avatar is fetched once per account from the provider and kept in this

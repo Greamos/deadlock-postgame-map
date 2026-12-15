@@ -15,6 +15,29 @@
   --f-block:'Pulp','Noto Sans',sans-serif;
   --f-display:'Reaver',Georgia,serif;
   --grain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+
+  /* ---------------- ONE GROWTH FACTOR FOR THE ART AND THE MICRO-TYPE ----------------
+     Read on the owner's screen (1570 x 970, browser at 80%), everything on this page that a reader RECOGNISES rather
+     than reads was 10-15% under the size he can see across the room: a hero on the map was a 16 px icon in a 22 px
+     ring with a 7.5 px health badge, the legend carried an 8 px swatch and 8 px caps, a timeline portrait was 20 px
+     with a 6.5 px death count, and a board row was a 28 px face beside 7 px award chips. Those are ONE family of
+     sizes, so they are multiplied by one number HERE instead of being tuned one rule at a time - which is how they
+     came to drift apart - and every offset that used to be a literal (the negative margin that centres a ring, the
+     icon's inset inside it, the badge's drop, the tip that turns around the ring's centre) is derived from the token
+     it offsets, so no offset can be left behind by a later change. 1.12 is the middle of the 10-15% band asked for.
+     What is NOT scaled, on purpose: type a reader actually reads (names, souls, K/D, the clock), the band's height
+     and the marker's own 1000-unit geometry. The plot is measured by fitPlot(), so growing anything inside it would
+     only change the plot's size against the map's art; growing the band's height would take that height off the map.
+     Everything here grows into slack that already existed, so no viewport gets a smaller map for it. */
+  --grow:1.12;
+  --mark:calc(22px*var(--grow));           /* 24.6px - a hero's ring on the map, was 22 */
+  --mark-face:calc(16px*var(--grow));      /* 17.9px - the hero's own minimap icon inside it, was 16 */
+  --mark-big:calc(26px*var(--grow));       /* 29.1px - the focused player's ring, was 26 */
+  --mark-big-face:calc(18px*var(--grow));  /* 20.2px - and his icon, was 18 */
+  --av:calc(20px*var(--grow));             /* 22.4px - a timeline portrait, was 20 */
+  --face:calc(28px*var(--grow));           /* 31.4px - a board row's portrait, was 28 */
+  --pcol:calc(30px*var(--grow));           /* 33.6px - the column sized for that 28px face, was 30 */
+  --band-side:calc(210px*var(--grow));     /* 235.2px - the timeline block sized for those portraits, was 210 */
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;height:100%;overflow:hidden}
@@ -126,22 +149,42 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   padding:5px 0;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
 .menu .foot button:hover{color:var(--ink);border-color:var(--ink27)}
 
-/* markers */
-.mark{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;pointer-events:auto;cursor:pointer;transition:opacity .12s}
-.mark .ring{position:absolute;inset:0;border-radius:50%;border:2px solid var(--amber);background:rgba(4,6,4,.72)}
+/* markers. Every length here is the token from :root or an offset derived from one, so the ring, the icon inside it,
+   the badge under it and the tip that turns around its centre stay one shape at any --grow. */
+.mark{position:absolute;width:var(--mark);height:var(--mark);margin:calc(var(--mark)/-2) 0 0 calc(var(--mark)/-2);
+  pointer-events:auto;cursor:pointer;transition:opacity .12s}
+/* THE BORDER IS THE PLAYER'S WHEN "ONE COLOUR PER PLAYER" IS ON, and the team's when it is not. The twelve colours
+   live in page.js (rgbOf) beside the trails, so paintMarkers() writes `border-color` on THIS element - inline, which
+   is why it beats the team rule below and, when the switch is on, the focus's ink ring as well: a focused player is
+   then told apart by his size and his glow, not by taking his colour away. With the switch off the inline value is
+   cleared, nothing is left behind, and these two rules are exactly what they always were. */
+.mark .ring{position:absolute;inset:0;border-radius:50%;border:calc(2px*var(--grow)) solid var(--amber);
+  background:rgba(4,6,4,.72)}
 .mark.t2 .ring{border-color:var(--sapphire)}
-.mark .nose{position:absolute;left:50%;top:-5px;width:0;height:0;margin-left:-4px;
-  border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:6px solid var(--amber);transform-origin:50% 16px}
+/* the direction tip. It turns around the RING'S CENTRE rather than around its own box - half a ring down from the ring's
+   top, plus the drop it is lifted by - which is why the old 16px became a calculation instead of a number that ages
+   badly the moment a ring changes size. */
+.mark .nose{position:absolute;left:50%;top:calc(-5px*var(--grow));width:0;height:0;margin-left:calc(-4px*var(--grow));
+  border-left:calc(4px*var(--grow)) solid transparent;border-right:calc(4px*var(--grow)) solid transparent;
+  border-bottom:calc(6px*var(--grow)) solid var(--amber);
+  transform-origin:50% calc(var(--mark)/2 + 5px*var(--grow))}
 .mark.t2 .nose{border-bottom-color:var(--sapphire)}
-.mark .hp{position:absolute;left:50%;bottom:-13px;transform:translateX(-50%);
-  font-family:var(--f-block);font-size:7.5px;padding:0 3px;background:var(--amber);color:#10130D;white-space:nowrap}
+.mark .hp{position:absolute;left:50%;bottom:calc(-13px*var(--grow));transform:translateX(-50%);
+  font-family:var(--f-block);font-size:calc(7.5px*var(--grow));padding:0 calc(3px*var(--grow));background:var(--amber);
+  color:#10130D;white-space:nowrap}
 .mark.t2 .hp{background:var(--sapphire);color:#0B1224}
-.mark .dot{position:absolute;inset:6px;border-radius:50%;background:var(--ink27)}
+.mark .dot{position:absolute;inset:calc(6px*var(--grow));border-radius:50%;background:var(--ink27)}
 /* The hero himself, from /v1/assets/heroes images.minimap_image_webp — the same icon the game's own minimap
-   draws. It sits inside the ring, so the ring carries the team and the art carries the hero. */
-.mark .face{position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;object-fit:cover;display:block}
-.mark.sel .face{left:4px;top:4px;width:18px;height:18px}
-.mark.sel{width:26px;height:26px;margin:-13px 0 0 -13px;z-index:5}
+   draws. It sits inside the ring, so the ring carries the team (or the player) and the art carries the hero. */
+.mark .face{position:absolute;left:calc((var(--mark) - var(--mark-face))/2);top:calc((var(--mark) - var(--mark-face))/2);
+  width:var(--mark-face);height:var(--mark-face);border-radius:50%;object-fit:cover;display:block}
+/* THE ONE BIG MARKER. There is always exactly one: focusIndex() returns the focused player, else "you", else the
+   first of the roster, so the map can never end up with none - and because it IS the focused player when one is
+   focused, two markers can never both be drawn big. `.sel` is the focus's own ink ring on top of this size. */
+.mark.big{width:var(--mark-big);height:var(--mark-big);margin:calc(var(--mark-big)/-2) 0 0 calc(var(--mark-big)/-2);
+  z-index:5}
+.mark.big .face{left:calc((var(--mark-big) - var(--mark-big-face))/2);top:calc((var(--mark-big) - var(--mark-big-face))/2);
+  width:var(--mark-big-face);height:var(--mark-big-face)}
 .mark.sel .ring{border-color:var(--ink);box-shadow:0 0 0 3px rgba(255,239,215,.15),0 0 12px rgba(255,239,215,.35)}
 .mark.off{opacity:.14}
 
@@ -397,29 +440,33 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tl .head select{font-family:var(--f-block);font-size:9px;letter-spacing:1.2px;background:#0d1009;color:var(--ink67);
   border:1px solid var(--ink11);padding:4px 5px}
 
-/* The band: two team blocks flanking one mirrored souls band. 210 / 1fr / 210 with 8px gaps, and nothing in a
-   block scrolls — six 20px hero icons and the three readouts fit inside 210px. The blocks are exactly as tall as
-   the graph (--band-h), so their last row — the hero icons — ends on the graph's own bottom edge instead of
-   printing over the axis labels underneath it. */
-.band{--band-h:124px;display:grid;grid-template-columns:210px minmax(0,1fr) 210px;gap:8px;align-items:start;
+/* The band: two team blocks flanking one mirrored souls band. --band-side / 1fr / --band-side with 8px gaps, and
+   nothing in a block scrolls — six timeline portraits and the three readouts fit inside it. The column grew with the
+   portraits it was sized for (210px for 20px icons, 235px for these), because a column left at the old width is how
+   the row would start wrapping or clipping six rows into five. The blocks are exactly as tall as the graph
+   (--band-h), so their last row — the hero icons — ends on the graph's own bottom edge instead of printing over the
+   axis labels underneath it. --band-h itself is NOT scaled: the band's height comes out of the plot, and buying the
+   portraits 2px there would shrink the map by 2px for it. */
+.band{--band-h:124px;display:grid;grid-template-columns:var(--band-side) minmax(0,1fr) var(--band-side);gap:8px;align-items:start;
   padding:8px 10px 10px;border-bottom:1px solid var(--ink06)}
 .band .mid{min-width:0;display:flex;flex-direction:column;justify-content:flex-start}
 .tb{display:flex;flex-direction:column;gap:2px;justify-content:space-between;height:var(--band-h);min-width:0}
 .tb .nm{display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;
-  font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase;color:var(--ink44)}
+  font-family:var(--f-block);font-size:calc(8px*var(--grow));letter-spacing:1.6px;text-transform:uppercase;color:var(--ink44)}
 .tb .nm i{width:7px;height:7px;flex:0 0 7px;background:var(--amber)}
 .tb.t2 .nm i{background:var(--sapphire)}
 .tb .souls{font-family:var(--f-display);font-size:20px;line-height:1;letter-spacing:.5px;color:var(--ink)}
 /* the half that stays flat says why, in words, under the souls figure */
-.tb .never{font-family:var(--f-block);font-size:7.5px;letter-spacing:1.1px;color:var(--ink44);line-height:1.2;
+.tb .never{font-family:var(--f-block);font-size:calc(7.5px*var(--grow));letter-spacing:1.1px;color:var(--ink44);line-height:1.2;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tb .never:empty{display:none}
 .tb .row2{display:flex;align-items:center;gap:6px;white-space:nowrap;line-height:1.25;
-  font-family:var(--f-block);font-size:8.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink53)}
+  font-family:var(--f-block);font-size:calc(8.5px*var(--grow));letter-spacing:1.2px;text-transform:uppercase;color:var(--ink53)}
 .tb .row2 b{font-weight:400;color:var(--ink20)}
 .tb .row2 .sp{color:var(--ink20)}
-.tb .heroes{display:flex;gap:3px;min-width:0}
-.tb .heroes .av{width:20px;height:20px;flex:0 0 20px;font-size:7px;box-shadow:0 0 0 1px rgba(232,146,12,.55)}
+.tb .heroes{display:flex;gap:calc(3px*var(--grow));min-width:0}
+.tb .heroes .av{width:var(--av);height:var(--av);flex:0 0 var(--av);font-size:calc(7px*var(--grow));
+  box-shadow:0 0 0 1px rgba(232,146,12,.55)}
 .tb.t2 .heroes .av{box-shadow:0 0 0 1px rgba(77,127,224,.55)}
 .tb .heroes .av{cursor:pointer}
 .tb .heroes .av:hover{box-shadow:0 0 0 2px var(--ink44)}
@@ -428,7 +475,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tb .heroes .av{position:relative;overflow:visible}
 /* the count sits on the portrait's own bottom edge, not under it: under it is the page's last pixel */
 .tb .heroes .av em{position:absolute;left:50%;bottom:-2px;transform:translateX(-50%);font-style:normal;
-  font-family:var(--f-block);font-size:6.5px;line-height:1.3;letter-spacing:0;color:var(--ink);
+  font-family:var(--f-block);font-size:calc(6.5px*var(--grow));line-height:1.3;letter-spacing:0;color:var(--ink);
   background:rgba(4,6,4,.86);padding:0 2px;border-radius:1px}
 .tb .heroes .av em:empty{display:none}
 .tb .heroes .av.dim{opacity:.22}
@@ -472,12 +519,14 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .axis .lab{position:absolute;top:1px;transform:translateX(-50%);
   font-family:var(--f-sans);font-size:10.5px;color:#CCCCCC;text-shadow:0 1px 3px #000}
 
+/* the key under the map: a swatch and a word per thing drawn on it. It grew with the art it names (8px caps on an
+   8px swatch) so the legend is readable from the same distance as the markers it explains. */
 .legend{display:flex;gap:14px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--ink06);
-  font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27)}
+  font-family:var(--f-block);font-size:calc(8px*var(--grow));letter-spacing:1px;text-transform:uppercase;color:var(--ink27)}
 .legend .off{display:none}
-.legend i{display:inline-block;width:8px;height:8px;margin-right:4px;vertical-align:middle}
+.legend i{display:inline-block;width:calc(8px*var(--grow));height:calc(8px*var(--grow));margin-right:4px;vertical-align:middle}
 .legend .ramp{display:inline-flex}
-.legend .ramp b{width:9px;height:8px}
+.legend .ramp b{width:calc(9px*var(--grow));height:calc(8px*var(--grow))}
 
 /* ---------------- the board ----------------
    The native post-game screen our pak replaced, drawn from the payload already loaded: no request is made for any of it,
@@ -592,11 +641,14 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 /* ONE SET OF SLOT WIDTHS, MIRRORED. The right panel reads portrait, name, souls, kda, slack; the left panel reads
    slack, kda, souls, name, portrait — the same four widths in the opposite order, so the two halves face the seam and
    still land on the same lines as each other. The mirror is a second assignment of the SAME cells, never a second set of
-   widths: that difference is what made the halves drift. */
-.bteam{--who:132px;--net:60px;--kda:66px}
+   widths: that difference is what made the halves drift.
+   The three text slots grow with --grow because the award chips and the stat line they end up beside grew: the row
+   that carries `.nums` and `.mk` is columns 2..5, and a band left at the old width would start clipping the third
+   chip on exactly the players who earned three. The slack column on the end absorbs it - it is the one that had room. */
+.bteam{--who:calc(132px*var(--grow));--net:calc(60px*var(--grow));--kda:calc(66px*var(--grow))}
 .bteam.t1 .hd{flex-direction:row-reverse}
 .bteam.t1 .hd .v{margin-left:0;margin-right:auto}
-.bteam .pc{grid-template-columns:30px var(--who) var(--net) var(--kda) minmax(0,1fr)}
+.bteam .pc{grid-template-columns:var(--pcol) var(--who) var(--net) var(--kda) minmax(0,1fr)}
 .bteam .pc .face{grid-column:1;grid-row:1 / span 3}
 .bteam .pc .who{grid-column:2;grid-row:1;width:var(--who)}
 .bteam .pc .net{grid-column:3;grid-row:1;text-align:right}
@@ -605,7 +657,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam .pc .kit{grid-column:2 / 5;grid-row:3}
 .bteam .pc .mode{grid-column:2 / 5;grid-row:3}
 /* the mirror: the same cells, assigned the other way round */
-.bteam.t1 .pc{grid-template-columns:minmax(0,1fr) var(--kda) var(--net) var(--who) 30px}
+.bteam.t1 .pc{grid-template-columns:minmax(0,1fr) var(--kda) var(--net) var(--who) var(--pcol)}
 .bteam.t1 .pc .face{grid-column:5}
 .bteam.t1 .pc .who{grid-column:4;align-items:flex-end}
 .bteam.t1 .pc .who .top{justify-content:flex-end}
@@ -629,11 +681,11 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam .rows{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
 .bteam .rows::-webkit-scrollbar{width:5px}
 .bteam .rows::-webkit-scrollbar-thumb{background:var(--ink11)}
-.pc{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;gap:2px 9px;
+.pc{display:grid;grid-template-columns:var(--pcol) minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;gap:2px 9px;
   align-content:center;align-items:center;width:100%;flex:0 0 auto;min-height:52px;text-align:left;padding:6px 10px;border:0;
   border-bottom:1px solid var(--ink03);background:transparent;color:var(--ink67);cursor:pointer;font-family:var(--f-sans)}
 .pc:hover{background:var(--ink03);color:var(--ink)}
-.pc .face{grid-row:1 / span 2;width:28px;height:28px;border-radius:50%;display:block;object-fit:cover;
+.pc .face{grid-row:1 / span 2;width:var(--face);height:var(--face);border-radius:50%;display:block;object-fit:cover;
   box-shadow:0 0 0 1px rgba(232,146,12,.55)}
 .pc .face.ph{background:var(--ink11)}
 .bteam.t2 .pc .face{box-shadow:0 0 0 1px rgba(77,127,224,.55)}
@@ -652,7 +704,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .kda{font-family:var(--f-block);font-size:9px;letter-spacing:.6px;color:var(--ink67);white-space:nowrap}
 .pc .net{font-family:var(--f-display);font-size:13px;letter-spacing:.4px;color:var(--ink);white-space:nowrap;text-align:right}
 .pc .line2{grid-column:2 / -1;display:flex;align-items:center;gap:8px;min-width:0}
-.pc .nums{font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
+.pc .nums{font-family:var(--f-block);font-size:calc(8px*var(--grow));letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* two labelled rows, because the match's purchases are two different things: the build and the ability upgrades */
 .pc .kit{grid-column:1 / -1;display:flex;flex-direction:column;gap:2px;min-width:0;margin-top:1px}
@@ -699,7 +751,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .dpicks .mvp{font-style:normal;color:var(--gold);font-size:9px;line-height:1;margin-left:1px}
 .sbt .mvph{font-family:var(--f-block);font-size:6.5px;letter-spacing:1px;color:var(--gold);border:1px solid var(--ink11);
   padding:0 2px;margin-left:5px}
-.mk{font-family:var(--f-block);font-size:7px;letter-spacing:1px;text-transform:uppercase;color:var(--gold);
+.mk{font-family:var(--f-block);font-size:calc(7px*var(--grow));letter-spacing:1px;text-transform:uppercase;color:var(--gold);
   border:1px solid var(--ink11);padding:0 3px;white-space:nowrap}
 
 /* ---------------- notes drawer/* ---------------- notes drawer ---------------- */
