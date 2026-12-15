@@ -319,6 +319,55 @@
     var n = nameOf(p);
     return p.hero + (n ? " \u00b7 " + n : "");
   }
+  /* ---------------- the replay's own names ----------------
+     THE PROVIDER WAS NEVER NEEDED FOR THIS ONE. The replay's `userinfo` string table decodes as `CMsgPlayerInfo` — a
+     `personaname` and a SteamID per player — and the companion already reads it for the `items` family, so the twelve
+     names are in the file the page has just parsed. The companion publishes them in the demo index beside `cell`/`off`
+     (`players: [{slot, account, name}]`), which is why this reads them here and not out of an artifact.
+
+     WHY A REPLAY NAME WINS. It is the name the player was wearing in this match; the provider's is whatever it indexed
+     some time later, and a lookup that failed or answered 404 is why a blank line used to be the whole roster. So a
+     replay name is written over whatever the store held, and `NAME_SRC` remembers which accounts came from the file so
+     the header does not credit the provider for a name the replay gave. The provider stays the fallback for a match
+     with no local record — that is the `if (!NAMES[steamKey])` in the document path, untouched.
+
+     NOT PERSISTED, deliberately: the names re-arrive with the match's index on every load (a few hundred bytes on
+     loopback, or the picked files), so there is no second copy to go stale in this browser's storage. */
+  var NAME_SRC = {}, NAMES_REPLAY = 0;
+  function namesFromReplay(man){
+    var list = (man && man.players) ? man.players : [], used = 0;
+    for (var i = 0; i < list.length; i++){
+      var p = list[i];
+      if (!p) continue;
+      var k = (p.account === undefined || p.account === null) ? "" : String(p.account);
+      var nm = (typeof p.name === "string") ? p.name : "";
+      // an empty name and account 0 are the companion saying "nobody", not a player called nothing
+      if (!k || k === "0" || !nm) continue;
+      if (NAMES[k] !== nm){ NAMES[k] = nm; used++; }
+      NAME_SRC[k] = "replay";
+      // both stores: `nameOf()` reads NAMES, the avatar chips read AV.name — seeding one leaves the other blank
+      var rec = AV[k] || {};
+      if (rec.name !== nm){ rec.name = nm; AV[k] = rec; }
+    }
+    if (used) NAMES_REPLAY += used;
+    return used;
+  }
+  /* The sentence the header owes when the names did not come from the provider. Empty when they did. */
+  function nameSourceNote(){
+    if (!NAMES_REPLAY) return "";
+    return " The account names are the replay's own `userinfo` string table — the names the players were using in " +
+      "this match — not `/players/steam` and not a captured document.";
+  }
+  /* Appended, and only once: the header is written before the index lands on some paths and after it on others, so
+     this is called from both places rather than being reordered. */
+  function paintNameSource(){
+    var src = document.getElementById("srcLine"), note = nameSourceNote();
+    if (!src || !note) return;
+    var title = String(src.title || "");
+    if (title.indexOf("`userinfo` string table") >= 0) return;
+    src.title = title + note;
+  }
+
   function fetchNames(){
     // SCREENSHOT BUILD ONLY: names of the other eleven players are their data, not mine, and a store listing is
     // not the place to publish them. Everything else is the shipped page, byte for byte.
@@ -535,9 +584,24 @@
     return out;
   }
   var localProbe = null;
-  function probeLocal(){
-    if (localProbe) return localProbe;
-    localProbe = fetchIn(LOCAL_BASE + "/health", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+  /* ONE MISS WAS THE ANSWER FOR THE WHOLE SESSION, AND THAT WAS THE BUG. `localProbe` memoised a single /health, so a
+     probe that missed once pinned `LOCAL.ok` to false: the header said NO SOURCE, `localUrl()` answered "" for every
+     document, and the match fell through to the provider — which, rate-limited or 404, is a match that never draws. A
+     reload re-probed and it worked instantly: the companion was healthy the whole time, so the miss was this page's.
+     Two ordinary reasons for that miss: the helper is a per-user logon task that may still be starting, and the browser
+     refuses loopback connections while a page is still loading.
+     SO: THE FIRST ATTEMPT ANSWERS AS FAST AS IT ALWAYS DID, and a miss schedules three more at 250, 500 and 1000 ms.
+     THE COST OF THAT, measured against a machine with NO companion at all: three extra fetch attempts and 1.75 s of
+     timers, all of it AFTER this promise has already resolved `false`. Nothing awaits the retries — `loadMatch`,
+     `getJSON` and the picker take the same provider path in the same time they took before — so the provider path
+     cannot get slower because of this, and a page with nothing on loopback just makes three requests that are refused
+     at once (a refused connection does not wait for the timeout).
+     BOUNDED AND SILENT: four attempts, growing wait, no console output, and a failure still leaves the honest wording
+     (`not running` / `answered, but not healthy`) that the header prints — a companion that is genuinely absent is
+     reported as absent, not as a page still trying. */
+  var LOCAL_PROBE_WAITS = [250, 500, 1000];
+  function probeOnce(){
+    return fetchIn(LOCAL_BASE + "/health", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
       "the local companion").then(function(r){
       return r.ok ? r.json() : null;
     }).then(function(h){
@@ -558,6 +622,33 @@
       LOCAL.ok = false;
       LOCAL.why = "not running";
       return false;
+    });
+  }
+  /* The honest last word is the last attempt's, so the wording above is left exactly as it was. */
+  function retryProbe(n){
+    if (n > LOCAL_PROBE_WAITS.length) return;
+    setTimeout(function(){
+      probeOnce().then(function(ok){
+        if (ok){ companionArrived(); return; }
+        retryProbe(n + 1);
+      });
+    }, LOCAL_PROBE_WAITS[n - 1]);
+  }
+  /* A companion that answers on the second or third try is a companion this page has a record for, and the match on
+     screen was drawn without one — so it is drawn again, which is exactly what the manual reload did. A match already
+     drawn from the companion is left alone: a late probe cannot improve it, and reloading it would throw away the
+     panel the reader is looking at. A picked file set needs no helper either. */
+  function companionArrived(){
+    var id = String(HASH.m || "").trim();
+    if (!id || filesHave(id)) return;
+    if (MATCH && MATCH.loaded && MATCH.from === "the companion's document") return;
+    loadInto(id);
+  }
+  function probeLocal(){
+    if (localProbe) return localProbe;
+    localProbe = probeOnce().then(function(ok){
+      if (!ok) retryProbe(1);
+      return ok;
     });
     return localProbe;
   }
@@ -1759,6 +1850,8 @@
       if (!r.ok) throw new Error("demo.json HTTP " + r.status);
       return r.json();
     }).then(function(man){
+      // the replay names this document carries, before its rows: the roster is drawn from them below
+      if (namesFromReplay(man)) namesArrived();
       var fams = demoManifestFams(man), board = null, items = null, deaths = null;
       for (var i = 0; i < fams.length; i++){
         if (fams[i].id === "board") board = fams[i];
@@ -1875,7 +1968,11 @@
         if (SOURCE.api) parts.push(SOURCE.api + " from api.deadlock-api.com");
         src.title = "This map was assembled from " + reads + " document" + (reads === 1 ? "" : "s") + ": " +
           (parts.join(", ") || "nothing") + "." +
-          (SOURCE.local ? "" : " No local companion answered on " + LOCAL_BASE + " (" + LOCAL.why + ").");
+          (SOURCE.local ? "" : " No local companion answered on " + LOCAL_BASE + " (" + LOCAL.why + ").") +
+          // AND WHEN THE REPLAY NAMED THEM, the header says so rather than letting the list above imply the provider
+          // did. The index can land after this line (it is a separate read), so the same sentence is appended by
+          // `paintNameSource` too — once, guarded by its own text.
+          nameSourceNote();
         /* AND WHEN THERE WAS NO DOCUMENT AT ALL, the header says so. A record read from the replay's own board has no
            winner, no team score, no damage matrix and no accolades, and those absences are the record's, not this
            build's — a reader who is not told reads them as faults. WHICH SOURCE, exactly: a picked file set is named
@@ -1890,15 +1987,15 @@
             "CCitadelPlayerController — and the map and hero tables came from " +
             (parts.join(", ") || "the copy shipped beside this page") + ". A replay's scoreboard carries no winner, no " +
             "team score, no damage matrix, no objectives and no accolades: those are absent because the record does " +
-            "not have them. " + killFeedNote() + " Reloading forgets the files; the folder is still on " +
-            "disk.";
+            "not have them. " + killFeedNote() + nameSourceNote() + " Reloading forgets the files; the folder is " +
+            "still on disk.";
         } else if (MATCH_SOURCE === "the replay's own board"){
           src.textContent = "local \u00b7 replay";
           src.title = "No metadata document for this match: the roster, the scoreboard, the band and the map are read " +
             "from the replay's own board family — one row per player per second, taken from the game's " +
             "CCitadelPlayerController — so nothing here was asked of api.deadlock-api.com. A replay's scoreboard " +
             "carries no winner, no team score, no damage matrix, no objectives and no accolades: those are absent " +
-            "because the record does not have them. " + killFeedNote();
+            "because the record does not have them. " + killFeedNote() + nameSourceNote();
         }
       }
       var tot = document.getElementById("clockTot");
@@ -2231,6 +2328,13 @@
       LOCAL_TIMEOUT_MS, "the local companion")
       .then(function(r){ if (!r.ok) throw new Error("demo.json HTTP " + r.status); return r.json(); })
       .then(function(man){
+        /* THE NAMES COME WITH THE INDEX, and this is the one fetch that happens on every load of a match that has a
+           replay behind it — a companion record or a picked file set, whichever answered. Idempotent, so the second
+           reader of the same document below costs nothing. */
+        if (namesFromReplay(man)){
+          namesArrived();
+          paintNameSource();
+        }
         var q = String((man && man.q) || "dm2");
         var fams = demoManifestFams(man).filter(function(f){ return !DEMO_RECORD[f.id]; });
         // an entry written under an older stamp is a miss, not a decode with the wrong grammar
@@ -6462,7 +6566,11 @@
       list.forEach(function(x){
         var id = String(x.account_id || x.accountId || "");
         if (!id) return;
-        AV[id] = { avatar: x.avatar || x.avatarfull || x.avatarmedium || "", name: x.personaname || "", at: Date.now() };
+        // A NAME THE REPLAY GAVE IS NOT REPLACED BY THE PROVIDER'S. This fetch exists for the picture; `personaname`
+        // comes along with it, and writing it here would put a second, older spelling back over the file's own — the
+        // one thing the header promised not to do. The picture and its TTL are still this record's to keep.
+        var keep = NAME_SRC[id] ? ((AV[id] && AV[id].name) || "") : "";
+        AV[id] = { avatar: x.avatar || x.avatarfull || x.avatarmedium || "", name: keep || x.personaname || "", at: Date.now() };
       });
       avSave();
       if (typeof renderActiveView === "function") renderActiveView();
