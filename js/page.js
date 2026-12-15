@@ -266,6 +266,10 @@
   // per-column series, filled in loadMatch from worthAt and the death list
   var COL_T = [], SERIES = { w1:[], w2:[], lead:[], k1:[], k2:[], d1:[], d2:[] };
   var MATCH = { id:"", loaded:false, why:"" }, ASSET = null, MI = null;
+  /* WHERE THE MATCH CAME FROM: the companion's metadata document, or the replay's own scoreboard when there is no
+     document. Said out loud in the header, because a match drawn from a replay carries no winner, no team score and no
+     damage matrix — a reader who is not told reads those absences as faults. */
+  var MATCH_SOURCE = "";
 
 
   // THE PROVIDER IS NOT FREE. deadlock-api rate-limits per IP, and a page that refetches 1.3 MB of metadata plus a
@@ -1369,9 +1373,199 @@
     try { document.title = "2DPS:MATCH " + String(id); } catch (e) { /* no document */ }
   }
 
+  /* ---------------- the record with no document: the replay's own scoreboard ----------------
+     A match fetched from its replay has a `board` family and no metadata document. That family is one row per player per
+     second, read off the game's own `CCitadelPlayerController`: health, max health, regen, respawn timer, alive, level,
+     hero, gold, net worth, AP, K/D/A, kill streak, last hits, denies, NPC kills, hero and objective damage, both healing
+     figures, the lane, and the hero pawn's position in the map frame. So a match is renderable from the replay alone,
+     which is the point of the whole replay route: no document, no quota, no provider.
+
+     What this builds is the DOCUMENT'S OWN SHAPE — `match_info.players[]` with `player_slot`, `team`, `hero_id`, the
+     finals and a `stats[]` series — because every reader below already speaks it and a second shape would be a second
+     implementation that could disagree. What it does not invent: the winner, the team score, the damage matrix, the
+     objectives, accolades, ranks and names are facts this family does not carry, and the page already draws an absent
+     figure as absent, the kills it can count as a tally, and no winner as no winner. */
+  var BOARD_PATHS = null;   // slot -> that player's rows, for the path the map draws; built once per match
+  var BOARD_S = 5;          // the `stats[]` series' step: the band is 40 columns, so 5 s is already finer than it
+
+  /* A player's path from the board's own rows. The same rules `samplesOf` applies to `match_paths`, on the exact world
+     coordinates instead of a quantisation box: a dead second carries the last living position forward (the marker
+     hides itself while health is 0), and a step faster than CUT_UNITS_S is a respawn teleport, marked and never
+     interpolated across. One sample per second is the contract the clock's index arithmetic needs, so a track that has
+     a second it cannot place at all is not drawn rather than drawn wrong. */
+  function boardSamples(rows){
+    var pts = [], hp = [], jump = [], held = null, prev = null, first = null;
+    for (var k = 0; k < rows.length; k++){
+      var r = rows[k], h = Number(r.hp) || 0;
+      var wx = Number(r.x), wy = Number(r.y);
+      var at = (r.x === null || r.x === undefined || !isFinite(wx) || !isFinite(wy)) ? null : [plotX(wx), plotY(wy)];
+      var live = at && h > 0 && Number(r.alive) !== 0;
+      if (live){
+        if (prev && Math.hypot(wx - prev[0], wy - prev[1]) > CUT_UNITS_S) jump[k] = true;
+        prev = [wx, wy];
+        held = at;
+        if (!first) first = at;
+      }
+      pts.push(held || at);
+      hp.push(h);
+    }
+    // a leading stretch with no place of its own borrows the first one that has it, exactly as samplesOf borrows the
+    // first live sample: one coordinate per second is what the trail and the marker index by.
+    for (var j = 0; j < pts.length; j++) if (!pts[j]) pts[j] = first;
+    for (j = 0; j < pts.length; j++) if (!pts[j]) return { path: [], hp: [], jump: [] };
+    return { path: pts, hp: hp, jump: jump };
+  }
+
+  function boardDocumentFrom(rows, itemRows, id){
+    if (!rows || !rows.length) throw new Error("the board family is empty");
+    if (rows.length > DEMO_MAX_LOCAL_ROWS) throw new Error(rows.length + " board rows is over the family ceiling");
+    var box = {}, slots = [];
+    rows.forEach(function(r){
+      var slot = Number(r.slot), t = Number(r.t);
+      if (!isFinite(slot) || !isFinite(t)) return;
+      if (!box[slot]) { box[slot] = []; slots.push(slot); }
+      box[slot].push(r);
+    });
+    slots.sort(function(a, b){ return a - b; });
+    var builds = boardBuilds(itemRows);
+    var last = 0, players = [], paths = {};
+    slots.forEach(function(slot){
+      var track = box[slot].sort(function(a, b){ return Number(a.t) - Number(b.t); });
+      var head = track[0], tail = track[track.length - 1];
+      last = Math.max(last, Number(tail.t) || 0);
+      /* The series the band interpolates. Every BOARD_S seconds and the last row, so the band's final column is the
+         record's final figure rather than a value held from before the last step. `stats[]` is the only per-time
+         economy the rest of this page knows how to read, and it is now 5 s instead of the document's ~180 s.
+
+         Every counter in it is CUMULATIVE, which is what the document's own `stats[]` rows carry and what `sampleAt`
+         is asked for at a clock. The counters are here, and not only in the finals, because several readers ask a
+         sample what a player had at a second — and a replay's board is a better answer to that than the death feed
+         it does not have. */
+      var stats = [];
+      for (var i = 0; i < track.length; i++){
+        var at = track[i];
+        if (Number(at.t) % BOARD_S === 0 || i === track.length - 1){
+          stats.push({
+            time_stamp_s: Number(at.t),
+            net_worth: Number(at.net) || 0,
+            kills: Number(at.kills) || 0,
+            deaths: Number(at.deaths) || 0,
+            assists: Number(at.assists) || 0,
+            level: Number(at.level) || 0,
+            denies: Number(at.denies) || 0,
+            creep_kills: Number(at.last_hits) || 0,
+            player_damage: Number(at.hero_dmg) || 0,
+            player_healing: Number(at.hero_heal) || 0,
+            boss_damage: Number(at.obj_dmg) || 0
+          });
+        }
+      }
+      players.push({
+        account_id: Number(head.account) || 0,
+        player_slot: slot,
+        // the family's team is already 0|1, the document's own frame: 0 is The Hidden King, 1 The Archmother
+        team: Number(head.team) === 1 ? 1 : 0,
+        hero_id: Number(head.hero) || 0,
+        assigned_lane: Number(tail.lane),
+        level: Number(tail.level) || 0,
+        kills: Number(tail.kills) || 0,
+        deaths: Number(tail.deaths) || 0,
+        assists: Number(tail.assists) || 0,
+        net_worth: Number(tail.net) || 0,
+        last_hits: Number(tail.last_hits) || 0,
+        denies: Number(tail.denies) || 0,
+        // the finals the record carries, in the field names the roster below already reads
+        player_damage: fig(Number(tail.hero_dmg)),
+        player_damage_taken: null,
+        player_healing: fig(Number(tail.hero_heal)),
+        // the build, in the document's own field names: what, when bought, when sold
+        items: builds[slot] || [],
+        stats: stats
+      });
+      paths[slot] = track;
+    });
+    BOARD_PATHS = paths;
+    return { match_info: { match_id: Number(id), duration_s: last, players: players, from_board: true } };
+  }
+
+  /* A BUILD, FROM THE ITEM FAMILY. One row per purchase and sale the replay's two messages report, in the document's own
+     field names (`item_id`, `game_time_s`, `sold_time_s`) so every reader below draws it as it always has. A sale pairs
+     with the most recent unsold purchase of the same item for the same player, which is what the document means by
+     `sold_time_s` on the bought row; a sale with nothing to pair with is kept as a purchase at the sale's second,
+     because an owned-then-gone item is still part of the build. There is no price and no upgrade tree: the messages do
+     not carry them, and a zero would be a figure the record never said. */
+  function boardBuilds(rows){
+    var bySlot = {};
+    (rows || []).forEach(function(r){
+      var slot = Number(r.slot), t = Number(r.t), item = Number(r.item);
+      if (!isFinite(slot) || !isFinite(t) || !item) return;
+      var list = bySlot[slot] || (bySlot[slot] = []);
+      if (Number(r.sell) === 0) list.push({ item_id: item, game_time_s: t, sold_time_s: 0, upgrade_id: 0 });
+      else {
+        for (var i = list.length - 1; i >= 0; i--){
+          if (list[i].item_id === item && !list[i].sold_time_s){ list[i].sold_time_s = t; t = -1; break; }
+        }
+        if (t >= 0) list.push({ item_id: item, game_time_s: t, sold_time_s: 0, upgrade_id: 0 });
+      }
+    });
+    Object.keys(bySlot).forEach(function(k){
+      bySlot[k].sort(function(a, b){ return a.game_time_s - b.game_time_s; });
+    });
+    return bySlot;
+  }
+
+  /* The record from the replay, when the document is not there. Cheap to ask and cheap to refuse: a companion that has
+     no board family, or a match it has not parsed, rejects here and the document's own failure is what gets reported. */
+  function boardDocument(id){
+    if (!LOCAL.ok) return Promise.reject(new Error("no companion, so no replay to read a board from"));
+    return fetchIn(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
+      "the local companion").then(function(r){
+      if (!r.ok) throw new Error("demo.json HTTP " + r.status);
+      return r.json();
+    }).then(function(man){
+      var fams = demoManifestFams(man), board = null, items = null;
+      for (var i = 0; i < fams.length; i++){
+        if (fams[i].id === "board") board = fams[i];
+        if (fams[i].id === "items") items = fams[i];
+      }
+      if (!board) throw new Error("the companion lists no board family for this match");
+      var take = function(f){
+        if (!f) return Promise.resolve(null);
+        return fetchIn(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS,
+          "the " + f.id + " artifact").then(function(r){
+          if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
+          return r.arrayBuffer();
+        }).then(function(buf){ return parquetRows(new Uint8Array(buf)); });
+      };
+      // The board is the record and its absence is fatal; the build is an optional part of it, because a match whose
+      // item stream is missing is still a match. One missing artifact must not cost the roster.
+      return Promise.all([
+        take(board),
+        take(items).catch(function(){ return null; })
+      ]).then(function(parts){
+        return boardDocumentFrom(parts[0], parts[1], id);
+      });
+    });
+  }
+
+  /* THE MATCH ITSELF, from the document when there is one and from the replay's board when there is not. The document's
+     own failure is what the page reports if both are missing: the board is a fallback, not a second truth, and a
+     reader deserves the reason the primary source gave. */
+  function matchDocument(id){
+    return getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH).then(function(doc){
+      MATCH_SOURCE = "the companion's document";
+      return doc;
+    }, function(err){
+      return boardDocument(id).then(function(doc){
+        MATCH_SOURCE = "the replay's own board";
+        return doc;
+      }, function(){ throw err; });
+    });
+  }
+
   /* The one load. Everything the page draws comes out of these three answers. */
   function loadMatch(id){
-    var jobs = [getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH), getJSON(API + "/assets/map", TTL_ASSET)];
+    var jobs = [matchDocument(id), getJSON(API + "/assets/map", TTL_ASSET)];
     jobs.push(getJSON(API + "/assets/heroes", TTL_ASSET).catch(function(){ return []; }));
     // NOT the item table. This address gets THREE requests an hour from the provider, and /v1/assets/items — 782 entries
     // that only the kill feed's icons read — was the fourth. It is asked for on first use instead (ensureItems below),
@@ -1386,7 +1580,7 @@
         HERO_ICON[h.id] = imgSrc(im.minimap_image_webp || im.minimap_image || im.icon_image_small_webp || im.icon_image_small || "");
       });
       DURATION = Number(info.duration_s) || 0;
-      MATCH = { id: String(id), loaded: true, why: "" };
+      MATCH = { id: String(id), loaded: true, why: "", from: MATCH_SOURCE };
       tellMatch(id);
       /* THE ONE FEED THAT MATTERS: a match this page has actually drawn is a match it may have to offer back later,
          when the game will not name the next one, the companion is not running and the provider is out of budget.
@@ -1424,6 +1618,17 @@
         src.title = "This map was assembled from " + reads + " document" + (reads === 1 ? "" : "s") + ": " +
           (parts.join(", ") || "nothing") + "." +
           (SOURCE.local ? "" : " No local companion answered on " + LOCAL_BASE + " (" + LOCAL.why + ").");
+        /* AND WHEN THERE WAS NO DOCUMENT AT ALL, the header says so. A record read from the replay's own board has no
+           winner, no team score, no damage matrix and no accolades, and those absences are the record's, not this
+           build's — a reader who is not told reads them as faults. */
+        if (MATCH_SOURCE === "the replay's own board"){
+          src.textContent = "local \u00b7 replay";
+          src.title = "No metadata document for this match: the roster, the scoreboard, the band and the map are read " +
+            "from the replay's own board family — one row per player per second, taken from the game's " +
+            "CCitadelPlayerController — so nothing here was asked of api.deadlock-api.com. A replay's scoreboard " +
+            "carries no winner, no team score, no damage matrix, no objectives and no accolades: those are absent " +
+            "because the record does not have them. The kills are the board's own tally.";
+        }
       }
       var tot = document.getElementById("clockTot");
       if (tot) tot.textContent = " / " + fmt(DURATION);
@@ -1466,7 +1671,6 @@
       var roster = (info.players || []).slice().sort(function(a, b){ return (a.player_slot || 0) - (b.player_slot || 0); });
       var bySlot = {};
       ((info.match_paths && info.match_paths.paths) || []).forEach(function(p){ bySlot[p.player_slot] = p; });
-
       players = []; deaths = []; EVENTS = [];
       roster.forEach(function(p, i){
         var path = bySlot[p.player_slot];
@@ -1485,6 +1689,14 @@
           // a ranked match carries the badge and the points it moved; an unranked one carries nothing
           rank: p.player_rank_data || null };
         if (path) { var s = samplesOf(path); entry.path = s.path; entry.hp = s.hp; entry.jump = s.jump; }
+        /* NO `match_paths`, SO THE PATH COMES FROM THE BOARD'S OWN ROWS. One case only: a match whose record is the
+           replay, where the position of every player in every second is in the artifact already. The figure the map
+           colours a trail by is the same health the same row carries, so `hp` lines up with the path index by
+           construction, which is what `sampleIndex` assumes. */
+        else if (BOARD_PATHS && BOARD_PATHS[p.player_slot]){
+          var b = boardSamples(BOARD_PATHS[p.player_slot]);
+          entry.path = b.path; entry.hp = b.hp; entry.jump = b.jump;
+        }
         /* THE SCOREBOARD NAMES ITS OWN PLAYERS. A document captured from the game carries `personaname`, so a match
            read locally gets its names without asking /players/steam — which is the last per-match thing the provider
            was needed for.
@@ -1623,11 +1835,11 @@
      not, DEMO stays {ok:false} and every painter below returns immediately, so a machine without a companion draws
      exactly what it drew before. */
   var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
-  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false };
+  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false, fow: false };
   // the bucket width each family is written with (`minions` is a 1 Hz sample, not a bucket), and the families this
   // page knows how to draw: an artifact whose id is not in this list is ignored, never guessed at
-  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 60, minions: 1 };
-  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines"];
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 60, minions: 1, board: 1, items: 1, fow: 2 };
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow"];
   /* THE ONE FAMILY THE PROVIDER DOES NOT HAVE, and the reason this list is not the same list as a job's.
      `minions` is one row per body per second — 68,085 rows over 1,994 s of a real match, against 5,066 for the whole
      creepCells family — so it is not an aggregate `/matches/demo/query` returns and it is not something to ask that
@@ -1635,7 +1847,11 @@
      never counted in "one job for N families", never looked for among a job's result urls, and never written to the
      browser cache (see demoCacheRows). Everything below that builds a provider request asks demoProviderIds(), not
      DEMO_DRAW, so growing DEMO_DRAW can never make the page ask api.deadlock-api.com for a family it does not have. */
-  var DEMO_LOCAL = { minions: true, ziplines: true };
+  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true };
+  /* THE FAMILIES THAT ARE A RECORD, NOT A LAYER. `board` and `items` are read by the record path — the match's roster,
+     scoreboard, band, paths and builds — and are never painted on the map, so the layer pass must not spend a megabyte
+     fetching them again on every open. One list, kept beside the one above so the two cannot drift far apart. */
+  var DEMO_RECORD = { board: true, items: true };
   var demoSig = "", demoClusters = null, demoClustersId = "";
   // What a provider job may carry: the descriptors in DEMO_FAMILIES this page draws, minus anything local-only.
   function demoProviderIds(){
@@ -1708,7 +1924,7 @@
       .then(function(r){ if (!r.ok) throw new Error("demo.json HTTP " + r.status); return r.json(); })
       .then(function(man){
         var q = String((man && man.q) || "dm2");
-        var fams = demoManifestFams(man);
+        var fams = demoManifestFams(man).filter(function(f){ return !DEMO_RECORD[f.id]; });
         // an entry written under an older stamp is a miss, not a decode with the wrong grammar
         var cached = cacheGet(CACHE_PREFIX + "demo:" + q + ":" + id, TTL_MATCH);
         if (cached && cached.creeps){
@@ -3655,21 +3871,96 @@
     zipSig = sig;
     var nodes = ziplineState(sorted, cut), runs = ziplineLanes(nodes), i;
     host.innerHTML = "";
+    /* A LANE IS TWO OR THREE STRANDS, NOT ONE. Measured on match 154432237's own artifact: nodes within a lane sit
+       215-331 world units apart (median 225, 66 nodes on lane 6 and 31 on lane 4), so a "consecutive" pair ordered by
+       projection onto the lane axis can be two different strands hundreds or thousands of units apart. A run is
+       therefore drawn as a segment only where the two nodes are actually close; a longer step starts a new piece and
+       draws nothing across the gap. Before this, one lane was a handful of chords across the whole map — which is what
+       "the ziplines are off-centre" looked like on screen, and it was never the frame: the towers anchor to the
+       published slots to within one world unit. */
+    var ZIP_SEG = 500;
     for (i = 0; i < runs.length; i++){
-      var R = runs[i], d = "";
-      for (var p = 0; p < R.pts.length; p++){
-        d += (p ? "L" : "M") + plotX(R.pts[p].x).toFixed(1) + " " + plotY(R.pts[p].y).toFixed(1);
+      var R = runs[i], piece = [], p;
+      for (p = 0; p < R.pts.length; p++){
+        var here = R.pts[p];
+        if (piece.length){
+          var prev = piece[piece.length - 1];
+          if (Math.hypot(here.x - prev.x, here.y - prev.y) > ZIP_SEG){
+            if (piece.length > 1) drawZipPiece(host, piece, R);
+            piece = [];
+          }
+        }
+        piece.push(here);
       }
-      var line = svgEl("path", { d: d, fill: "none", stroke: zipColour(R.team, 0.72), "stroke-width": "2.2",
-        "stroke-linecap": "round", "stroke-linejoin": "round" });
-      var lt = svgEl("title", {});
-      lt.textContent = "zipline lane " + R.lane + " \u00b7 " + (R.team === 2 ? "neutral run" : zipWord(R.team) + " run") +
-        " of " + R.pts.length + " nodes at " + fmt(clockT) +
-        " \u00b7 consecutive nodes of one lane that share an owner, joined in lane order \u2014 not a measured cable path";
-      line.appendChild(lt);
-      host.appendChild(line);
+      if (piece.length > 1) drawZipPiece(host, piece, R);
     }
-    for (i = 0; i < nodes.length; i++){
+    // the markers last, so a node sits over the line it belongs to
+    drawZipNodes(host, nodes);
+  }
+
+  /* ---------------- fog of war: the game's own minimap feed ----------------
+     One ring per (observing team, enemy hero) at the clock, from `CCitadelTeam.m_vecFOWEntities` sampled every 2 s: the
+     list the game draws its own minimap from, not a field of view computed here. A ring is a hero that team could SEE
+     at that second; a dimmer one is the last-seen position the recording still carried, which `m_bVisibleOnMap` marks.
+     The newest row at or before the clock decides, so a hero that has not been seen for a minute is drawn where it was
+     last seen and not where it is. */
+  var fowSig = "";
+  function paintFow(on){
+    var host = document.getElementById("gDemFow");
+    if (!host) return;
+    var rows = (DEMO.ok && DEMO.rows && DEMO.rows.fow) || null;
+    if (!on || !DEMO.ok || !rows || !rows.length){
+      if (fowSig !== "off"){ host.innerHTML = ""; fowSig = "off"; }
+      return;
+    }
+    var sig = DEMO.id + "|" + Math.floor(clockT / DEMO_S.fow);
+    if (sig === fowSig) return;
+    fowSig = sig;
+    var latest = {}, key;
+    for (var i = 0; i < rows.length; i++){
+      var r = rows[i], t = Number(r.t), team = Number(r.team), hero = Number(r.hero);
+      if (!isFinite(t) || t > clockT || !isFinite(hero)) continue;
+      key = team + ":" + hero;
+      if (!latest[key] || latest[key].t < t) latest[key] = r;
+    }
+    host.innerHTML = "";
+    Object.keys(latest).forEach(function(k){
+      var r = latest[k], x = Number(r.x), y = Number(r.y);
+      if (!isFinite(x) || !isFinite(y)) return;
+      var team = Number(r.team), seen = Number(r.vis) !== 0;
+      var ring = svgEl("circle", { cx: plotX(x), cy: plotY(y), r: seen ? 5.5 : 4,
+        fill: "none", stroke: team === 0 ? "rgba(232,146,12," : "rgba(77,127,224,",
+        "stroke-width": seen ? "1.8" : "1.2" });
+      // the colour is the OBSERVER: what one team could see of the other. Not the hero's own side.
+      ring.setAttribute("stroke", (team === 0 ? "rgba(232,146,12," : "rgba(77,127,224,") + (seen ? "0.95)" : "0.45)"));
+      ring.setAttribute("stroke-dasharray", seen ? "" : "3 3");
+      var ttl = svgEl("title", {});
+      ttl.textContent = "fog of war \u00b7 " + (team === 0 ? "The Hidden King" : "The Archmother") + " could " +
+        (seen ? "see" : "last saw") + " hero " + (HERO_NAME[Number(r.hero)] || Number(r.hero)) + " at " + fmt(Number(r.t));
+      ring.appendChild(ttl);
+      host.appendChild(ring);
+    });
+  }
+
+  /// One drawn piece of a zipline run: the polyline, its own title, and nothing else.
+  function drawZipPiece(host, piece, R){
+    var d = "";
+    for (var p = 0; p < piece.length; p++){
+      d += (p ? "L" : "M") + plotX(piece[p].x).toFixed(1) + " " + plotY(piece[p].y).toFixed(1);
+    }
+    var line = svgEl("path", { d: d, fill: "none", stroke: zipColour(R.team, 0.72), "stroke-width": "2.2",
+      "stroke-linecap": "round", "stroke-linejoin": "round" });
+    var lt = svgEl("title", {});
+    lt.textContent = "zipline lane " + R.lane + " \u00b7 " + (R.team === 2 ? "neutral run" : zipWord(R.team) + " run") +
+      " of " + R.pts.length + " nodes at " + fmt(clockT) +
+      " \u00b7 consecutive nodes of one lane that share an owner, joined in lane order where they are close \u2014 not a measured cable path";
+    line.appendChild(lt);
+    host.appendChild(line);
+  }
+
+  /* The nodes themselves, after the runs: a lane with one node has no segment to draw and is only ever a marker. */
+  function drawZipNodes(host, nodes){
+    for (var i = 0; i < nodes.length; i++){
       var n = nodes[i];
       var dot = svgEl("circle", { cx: plotX(n.x), cy: plotY(n.y), r: n.team === 2 ? 2.2 : 2.8,
         fill: zipColour(n.team, n.team === 2 ? 0.55 : 0.95) });
@@ -3892,6 +4183,7 @@
       // the layer is on and the quarter-second it was last drawn at has changed
       if (DEMO_ON.minions) paintDemoMinions(true);
       if (DEMO_ON.ziplines) paintDemoZiplines(true);
+      if (DEMO_ON.fow) paintFow(true);
       if (Math.floor(clockT) % 2 === 0) paintAll();
     }
     // a callback from an older generation, or one whose frame was cancelled, never re-arms the chain
@@ -4121,7 +4413,7 @@
   var FLIP = false;
 
   var CAL_GROUPS = ["gTrails", "gDeaths", "gZiplines", "gCamps", "gObjectives", "gHeat",
-    "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemZips", "gDemObj"];
+    "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemZips", "gDemObj", "gDemFow"];
 
   function calLoad(){
     var saved = cacheGet(CACHE_PREFIX + "cal", Infinity);
@@ -4265,7 +4557,7 @@
      arrived without that one family — the row goes .locked and its switch goes disabled rather than disappearing: a
      group that is absent reads as a bug, a group that says why it cannot work reads as a decision. */
   var DEMO_KEY_FAM = { creeps: ["creeps", "creepCells"], boss: ["creepsBoss"], neutral: ["neutrals"],
-    hp: ["objectives"], minions: ["minions"], ziplines: ["ziplines"] };
+    hp: ["objectives"], minions: ["minions"], ziplines: ["ziplines"], fow: ["fow"] };
   function renderDemoMenu(){
     var rows = document.querySelectorAll(".mrow[data-demo-row]"), i;
     for (i = 0; i < rows.length; i++){
@@ -8287,6 +8579,14 @@
     // No series and no death feed: k/d cannot be counted from events that are not there, and the record's own finals
     // are the only truthful answer. With a series this is unchanged, because then the events exist.
     if (finalOnly(p) && !deaths.length) return { k: p.k, d: p.d, a: p.a, final: true };
+    var s = sampleAt(p, t);
+    /* A SERIES WITHOUT A DEATH FEED IS STILL A RECORD OF THE COUNTERS. A match rebuilt from its replay has the board's
+       own cumulative kills, deaths and assists every five seconds and no feed that names a killer, so counting events
+       would answer 0 / 0 for every player all match. The feed wins whenever it exists — it is second-exact where a
+       sample is up to one step stale — and the sample is what answers when it does not. */
+    if (!deaths.length && s && isFinite(+s.kills) && isFinite(+s.deaths)){
+      return { k: +s.kills, d: +s.deaths, a: isFinite(+s.assists) ? +s.assists : null };
+    }
     var k = 0, d = 0;
     for (var i = 0; i < deaths.length; i++){
       var dd = deaths[i];
@@ -8294,10 +8594,19 @@
       if (dd.killer === p.slot) k++;
       if (dd.slot === p.slot) d++;
     }
-    var s = sampleAt(p, t);
     return { k: k, d: d, a: s && isFinite(+s.assists) ? +s.assists : null };
   }
   function teamKillsAt(team, t){
+    // The same rule as kdaAt: the feed when there is one, the board's own counters when there is not.
+    if (!deaths.length && players.length){
+      var total = 0, known = false;
+      players.forEach(function(p){
+        if (p.team !== team) return;
+        var s = sampleAt(p, t);
+        if (s && isFinite(+s.kills)){ total += +s.kills; known = true; }
+      });
+      if (known) return total;
+    }
     var n = 0;
     for (var i = 0; i < deaths.length; i++) if (deaths[i].t <= t && deaths[i].kTeam === team) n++;
     return n;
@@ -8996,6 +9305,7 @@
     COL_T = []; SERIES = { w1: [], w2: [], lead: [], k1: [], k2: [], d1: [], d2: [] };
     DURATION = 0; ASSET = null; MID_BOSS = []; DMG = null; MI = null;
     MATCH = { id: "", loaded: false, why: "" };
+    MATCH_SOURCE = ""; BOARD_PATHS = null;
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     demoClusters = null; demoClustersId = "";
     minionTracksCache = null; minionTracksId = ""; minionSig = "";

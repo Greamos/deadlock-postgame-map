@@ -103,6 +103,8 @@
             <span class="lb">Minions</span><button class="sw" data-demo="minions"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="Who owns each zipline node, from the demo's change rows: a node appears when it is first seen and changes colour when its owner flips. Ownership holds until a row says otherwise, so a node never expires. Neighbouring nodes of one lane that share an owner are joined into a line in that owner's colour, and a stretch where the owners differ is left as a gap rather than painted as one side's or as nobody's. Drawn OVER the static cable paths, which stay exactly as the map asset publishes them.">
             <span class="lb">Zip ownership</span><button class="sw" data-demo="ziplines"><span class="knob"></span></button></div>
+          <div class="mrow" data-set="map" data-demo-row title="The game's own minimap feed, one row per team per enemy hero every 2 s: `CCitadelTeam.m_vecFOWEntities`, the same list the game draws its minimap from, with the icon's position decoded from the game's 0-255 quantisation. A ring is a hero this team could SEE at the clock; a dim ring is a last-seen position the recording still carried. It is a recording client's view of both channels, so it is what the game said, not what a third party would compute.">
+            <span class="lb">Fog of war</span><button class="sw" data-demo="fow"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" id="demoFetchRow" style="display:none"><span class="lb">Fetch from provider</span>
             <button class="mini" id="btnDemoFetch">fetch demo</button></div>
           <div class="mrow" data-set="map" id="demoCancelRow" style="display:none"><span class="lb">Provider job</span>
@@ -223,6 +225,7 @@
         <g id="gDemMinions"></g>
         <g id="gStructures"></g>
         <g id="gDemObj"></g>
+        <g id="gDemFow"></g>
         <g id="gObjectives">
           <g><circle cx="500" cy="470" r="26" fill="none" stroke="rgba(255,237,121,.5)" stroke-width="2"/>
              <text x="500" y="440" text-anchor="middle" fill="rgba(255,237,121,.7)" font-family="Pulp" font-size="11" letter-spacing="2">MID</text></g>
