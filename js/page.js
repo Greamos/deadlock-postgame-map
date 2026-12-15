@@ -6854,19 +6854,30 @@
         return r.ok ? r.json() : null;
       }).catch(function(){ return null; });
   }
+  /* WHOSE COMPANION. The same card serves the helper on this machine and the one that answers for everyone, and the
+     difference is worth a word: "the local companion" about a box in Frankfurt is the sentence that makes a reader
+     give up looking for something to install. */
+  function companionName(){
+    return LOCAL.home ? "the local companion" : "the companion";
+  }
+  function companionTitle(){
+    return LOCAL.home ? "The local companion" : "The companion";
+  }
   function waitBody(st){
     var state = String((st && st.state) || "");
     var wait = statusWait(st), bits = [];
     if (state === "noted"){
       // the id is known and nothing is published: say what happens, and when the companion will ask again
-      bits.push("The local companion knows this match's id, and nothing is published for it yet.");
+      bits.push(companionTitle() + " knows this match's id, and nothing is published for it yet.");
       bits.push("The provider publishes a match 5 to 15 minutes after it ends.");
       if (wait > 0) bits.push("The next try is in about " + waitWord(wait) + ".");
       if (isFinite(+st.retry_after) && +st.retry_after > 0 && wait <= 0) bits.push("The provider asked us to wait.");
       var pulls = Number(st.pulls);
       if (isFinite(pulls) && pulls > 0) bits.push("It has asked " + pulls + (pulls === 1 ? " time so far." : " times so far."));
     } else {
-      bits.push("The local companion has this match and is " + (PENDING_STEP[state] || "working on it") + ".");
+      bits.push("This match is being prepared: " + companionName() + " is " + (PENDING_STEP[state] || "working on it") +
+        ". Its replay is 200\u2013400 MB and the parse is a few seconds \u2014 measured on the box that answers for " +
+        "everyone, 16 s for a short match and 110 s for a long one.");
       if (wait > 0) bits.push("Its own estimate is about " + waitWord(wait) + ".");
       var quota = (st && st.quota) || null;
       if (quota && isFinite(+quota.limit) && isFinite(+quota.period) && +quota.limit > 0 && +quota.period > 0){
