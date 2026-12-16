@@ -2775,7 +2775,32 @@
      With none of them the rows are not there — DEMO stays {ok:false} and every painter below returns immediately, so a
      machine with no source draws exactly what it drew before. */
   var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
-  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: false, fow: false };
+  /* WHAT THE READER WANTS, AND WHAT THE RECORD CAN GIVE. These used to be one map, and the lock loop in
+     renderDemoMenu() forced a switch off when its family had not arrived — right in itself (a control over nothing is a
+     lie) but it destroyed the preference with it: the trooper switch came back OFF after the family landed, and only a
+     reload could put it right. So the default lives here, availability is computed by demoApplyOn(), and DEMO_ON is
+     only ever the intersection of the two.
+     TROOPERS AND ZIPLINES DEFAULT ON, because a replay record that has them and draws neither reads as a page that
+     failed. A layer whose family is absent is off and locked, which is a different sentence. */
+  var DEMO_WANT = { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: true, fow: false };
+  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false, fow: false };
+  /* Did the family behind this switch actually arrive. Not the same question as "did a helper answer": the local-only
+     `minions` family can be missing from an index, and a switch over nothing would be a control that does nothing
+     rather than one that says it cannot. */
+  function demoHas(key){
+    var fams = (typeof DEMO_KEY_FAM !== "undefined" && DEMO_KEY_FAM[key]) || [];
+    if (!fams.length) return !!DEMO.ok;
+    for (var j = 0; j < fams.length; j++)
+      if (DEMO.rows && DEMO.rows[fams[j]] && DEMO.rows[fams[j]].length) return true;
+    return false;
+  }
+  function demoApplyOn(){
+    Object.keys(DEMO_ON).forEach(function(k){ DEMO_ON[k] = !!DEMO_WANT[k] && demoHas(k); });
+  }
+  /* IS ANYTHING THE READER ASKED FOR STILL MISSING. The note under the title is driven by THIS, not by a state word:
+     a match whose document arrived while its demo is still on the box has a board and no troopers, and that is a
+     sentence about this page's data rather than about the helper's pipeline. */
+  function demoMissing(){ return !!(DEMO_WANT.minions && !demoHas("minions")) || !!(DEMO_WANT.ziplines && !demoHas("ziplines")); }
   // the bucket width each family is written with (`minions` is a 1 Hz sample, not a bucket), and the families this
   // page knows how to draw: an artifact whose id is not in this list is ignored, never guessed at.
   //
@@ -5759,6 +5784,9 @@
 
   /* ---------------- controls ---------------- */
   function togglePlay(){
+    /* A PRESS AT THE END IS A REQUEST TO WATCH IT, not to sit at the last frame: the clock goes back to 00:00 first.
+       Half a second of slack, because a drag to the right edge lands at duration - 1 sample. */
+    if (!playing && DURATION > 1 && clockT >= DURATION - 0.5) seekTo(0);
     playing = !playing;
     var b = document.getElementById("btnPlay");
     b.classList.toggle("on", playing);
@@ -6132,32 +6160,27 @@
     hp: ["objectives"], minions: ["minions"], ziplines: ["ziplines"], fow: ["fow"] };
   function renderDemoMenu(){
     var rows = document.querySelectorAll(".mrow[data-demo-row]"), i;
+    /* AVAILABILITY, THEN INTENT, THEN THE KNOB — in that order, and the intent is never overwritten by a miss. The
+       switch and its legend key follow DEMO_ON, which demoApplyOn() has just computed from both. */
+    demoApplyOn();
     for (i = 0; i < rows.length; i++){
       var sw = rows[i].querySelector(".sw");
-      var fams = DEMO_KEY_FAM[sw ? sw.getAttribute("data-demo") : ""] || [];
-      // a row is usable when the family behind it actually arrived, which is not the same question as "a companion
-      // answered": the local-only minions family can be missing from an index, and a switch over nothing would be a
-      // control that does nothing rather than one that says it cannot
-      var have = !fams.length && DEMO.ok;
-      for (var j = 0; j < fams.length; j++)
-        if (DEMO.rows && DEMO.rows[fams[j]] && DEMO.rows[fams[j]].length){ have = true; break; }
+      var key = sw ? sw.getAttribute("data-demo") : "";
+      var have = demoHas(key);
       rows[i].classList.toggle("locked", !have);
-      if (sw) sw.disabled = !have;
-      if (!have && sw){
-        // a locked row is an OFF row: the knob, the state and the legend key cannot outlive the data behind them
-        var key = sw.getAttribute("data-demo");
-        DEMO_ON[key] = false;
-        sw.classList.remove("on");
-        if (key === "minions"){
-          var lk = document.getElementById("legendMinions");
-          if (lk) lk.classList.add("off");
-          minionSig = "";
-        }
-        if (key === "ziplines"){
-          var zk = document.getElementById("legendZips");
-          if (zk) zk.classList.add("off");
-          zipSig = "";
-        }
+      if (sw){
+        sw.disabled = !have;
+        sw.classList.toggle("on", !!DEMO_ON[key]);
+      }
+      if (key === "minions"){
+        var lk = document.getElementById("legendMinions");
+        if (lk) lk.classList.toggle("off", !DEMO_ON.minions);
+        minionSig = "";
+      }
+      if (key === "ziplines"){
+        var zk = document.getElementById("legendZips");
+        if (zk) zk.classList.toggle("off", !DEMO_ON.ziplines);
+        zipSig = "";
       }
     }
     // the provider button is offered only when there is nothing on disk: with the rows loaded it is not rendered at all
@@ -6555,9 +6578,10 @@
     // says off, and the legend key follows with it
     sw.classList.toggle("on", !!DEMO_ON[sw.getAttribute("data-demo")]);
     sw.addEventListener("click", function(){
-      if (!DEMO.ok) return;
       var k = sw.getAttribute("data-demo");
-      DEMO_ON[k] = !DEMO_ON[k];
+      if (!demoHas(k)) return;                    // a locked row says why on hover; it is not a control
+      DEMO_WANT[k] = !DEMO_ON[k];
+      demoApplyOn();
       sw.classList.toggle("on", DEMO_ON[k]);
       // the legend key follows the layer, the same way the heat ramp does: a key printed under the map while nothing
       // is drawn is a legend for a layer that is not on
@@ -7525,7 +7549,14 @@
      states when there is no record on disk — see recordAvailable() — because everything except the four demo layers
      draws from metadata alone. */
   var PENDING_STEP = { noted: "waiting for the provider to publish it", metadata: "reading its metadata",
-    demo: "running the demo", partial: "finishing the parts it has" };
+    demo: "running the demo", partial: "finishing the parts it has",
+    /* A BOX THAT CANNOT ASK IS STILL A BOX THAT WILL ASK. `rate-limited` is the helper's provider window being shut,
+       `api-error` a refusal it will retry, `stale` a copy it is about to refetch — all three mean "not now, and nobody
+       else can do better". They are pending states because the alternative is what the page used to do: spend its own
+       three-an-hour on the provider, be told 429, and show "the provider asked us to wait" over a match that arrives
+       by itself a minute later. */
+    "rate-limited": "held by the provider's window", "api-error": "unable to reach the provider",
+    stale: "re-reading a copy in an older format" };
 
   /* THE INVARIANT: if the match record exists for this id, the map draws. Only the demo layers need the parsed demo,
      so a failure card is for "no record", never for "no demo". A HEAD on the companion's copy answers this without a
@@ -7614,6 +7645,11 @@
     } else {
       bits.push("the box has nothing for this id yet; it has been asked");
     }
+    /* A COMPLETE RECORD WITH NO REPLAY LAYERS IS NOT "READY" TO THE PERSON LOOKING AT IT. The box's word describes the
+       document it holds; the reader is looking at a page whose troopers and ziplines are absent, so the sentence has to
+       name the thing that is actually missing or the note reads as a finished state. */
+    if (state === "ready" || (st && st.cached && !state)) bits.push("the whole match is here");
+    if (demoMissing()) bits.push("its replay layers are still coming");
     var part = replayBytesWord(st);
     if (part) bits.push("replay " + part);
     var wait = statusWait(st);
@@ -7626,12 +7662,21 @@
     var state = String((st && st.state) || "");
     var stage = noteStage(state);
     var warn = state === "rate-limited" || state === "api-error" || state === "no-demo" || state === "stale";
-    el.hidden = false;
+    /* IN AND OUT, NOT ON AND OFF: the plate is absolutely positioned over the map, so showing it costs no layout —
+       but a plate that appears instantly still reads as a glitch. One class carries the transition (see .psnote.on). */
+    if (el.hidden){ el.hidden = false; el.classList.remove("on"); }
+    void el.offsetWidth;                 // one reflow, so the transition has a start to animate from
+    el.classList.add("on");
     el.classList.toggle("warn", !!warn);
     var word = document.getElementById("pnState"), bar = document.getElementById("pnBar"),
         fill = document.getElementById("pnFill"), line = document.getElementById("pnWord"),
         meta = document.getElementById("pnMeta");
-    if (word) word.textContent = state || (st ? "asked" : "no answer");
+    /* the state word says what the PAGE is waiting for, which is the box's own word unless the box is done and the
+       layers behind troopers and ziplines are not here yet — "ready" over an empty trooper layer is the wrong answer
+       to the question the reader is asking. */
+    var label = state || (st ? "asked" : "no answer");
+    if ((state === "ready" || !!(st && st.cached)) && demoMissing()) label = "layers";
+    if (word) word.textContent = label;
     if (bar && fill){
       var frac = warn ? null : replayFraction(st);
       if (frac !== null){
@@ -7665,7 +7710,11 @@
   }
   function hideNote(){
     var el = document.getElementById("psnote");
-    if (el) el.hidden = true;
+    if (el && !el.hidden){
+      el.classList.remove("on");
+      // the element goes entirely once it has faded, so nothing invisible is left over the map
+      setTimeout(function(){ if (el && !el.classList.contains("on")) el.hidden = true; }, 200);
+    }
     NOTE.id = "";
   }
   (function(){
@@ -7676,15 +7725,40 @@
     });
   })();
 
+  /* THE DEMO, RE-READ WITHOUT RELOADING THE PAGE.
+     This is the whole point of the note under the title for a match that is already on screen: the document draws the
+     board, the band and the dossiers, and the families behind troopers, ziplines, fog and structure health arrive
+     later. `demoLoad` is the only reader of those rows, it is idempotent, and everything it fills is repainted by
+     `paintDemo` + `paintCreeps` + `renderDemoMenu` — the same three calls the switches themselves make. So nothing is
+     reset: the clock stays where the reader left it, the tab stays, and the layer that was locked a second ago is on
+     because it was wanted all along. */
+  function demoRefresh(id, mine){
+    if (String(CURRENT || "") !== String(id)) return Promise.resolve(false);
+    if (!demoMissing()) return Promise.resolve(true);
+    return demoLoad(id).then(function(){
+      if (mine !== undefined && mine !== LOAD_GEN) return false;
+      demoApplyOn();
+      paintDemo(); paintCreeps(); renderDemoMenu();
+      var all = !demoMissing();
+      paintNote(id, BOXW.st);
+      if (all) hideNote();                 // nothing the reader wanted is missing any more
+      return all;
+    }, function(){ return false; });
+  }
+
   /* THE BOX, BEHIND A BOARD. Started when the first paint came from the game's own scoreboard, or when the record on
      screen is a document without its demo families: either way something better exists or will. It asks only the two
      routes that answer "is there more": `/status`, and a HEAD on the document itself — never the provider, which this
      page has already spent its quota on once today. When the answer is yes it re-enters the ordinary load path, which
      is the one place that decides what to draw; nothing here draws anything. */
-  var BOXW = { id: "", timer: 0, polls: 0, start: 0 };
+  /* WHERE THE READER WAS, when the record arrives under a board that is already being read. Only the game-board case
+     re-reads a match, and a reload that put the clock back to 00:00 with a different tab would be the "reset" this
+     page is not supposed to do. One slot, cleared as soon as it is used. */
+  var RESUME = null;
+  var BOXW = { id: "", timer: 0, polls: 0, start: 0, st: null };
   function boxStop(){
     if (BOXW.timer){ clearTimeout(BOXW.timer); BOXW.timer = 0; }
-    BOXW.id = ""; BOXW.polls = 0; BOXW.start = 0;
+    BOXW.id = ""; BOXW.polls = 0; BOXW.start = 0; BOXW.st = null;
   }
   function watchBox(id){
     if (!id || NOTE.off[id]) return;
@@ -7704,17 +7778,28 @@
       BOXW.polls++;
       probeLocal().then(function(up){ return up ? statusOf(id) : null; }).then(function(st){
         if (BOXW.id !== id) return;
+        BOXW.st = st;
         paintNote(id, st);
         var state = String((st && st.state) || "");
-        if ((st && st.cached) || state === "ready" || state === "demo" || state === "partial"){
-          return recordAvailable(id).then(function(have){
-            if (BOXW.id !== id) return;
-            if (!have){ armBox(); return; }
+        /* THE TWO THINGS THIS PAGE CAN BE MISSING, and they want different answers:
+           - the RECORD (positions, paths, a band): only a document can give that, so that one case re-reads the match —
+             with the playhead carried across, so it does not read as a reset;
+           - the DEMO (troopers, ziplines, fog, structure health): the page already has the record, so nothing is
+             reloaded at all. `demoRefresh` reads the families again and the three painters do the rest. */
+        var more = !!(st && st.cached) || state === "ready" || state === "demo" || state === "partial";
+        if (!more){ armBox(); return null; }
+        return recordAvailable(id).then(function(have){
+          if (BOXW.id !== id) return;
+          if (!have){ armBox(); return; }
+          if (MATCH_SOURCE === "the game's own scoreboard"){
             boxStop();
-            loadInto(id);                        // the ordinary path, now that there is more to read
-          });
-        }
-        armBox();
+            RESUME = { id: String(id), t: clockT, playing: playing };
+            loadInto(id);                       // a board has no positions: only the record can give them
+            return;
+          }
+          if (!demoMissing()){ boxStop(); hideNote(); return; }
+          return demoRefresh(id, LOAD_GEN).then(function(all){ if (all) boxStop(); else armBox(); });
+        });
       }).catch(function(){ if (BOXW.id === id) armBox(); });
     }, wait);
   }
@@ -7774,8 +7859,11 @@
   function paintWaitBar(state, st){
     var bar = document.getElementById("wBar"), fill = document.getElementById("wFill");
     if (!bar || !fill) return;
-    var stage = noteStage(state), frac = replayFraction(st);
+    var stage = noteStage(state);
     var stuck = state === "rate-limited" || state === "api-error" || state === "no-demo" || state === "stale";
+    /* A SPENT WINDOW DRAWS NO PROGRESS, even when a part file from an earlier attempt is still on the box's disk: the
+       number would be real and the meaning would be a lie — nothing is downloading. */
+    var frac = stuck ? null : replayFraction(st);
     if (frac !== null){ bar.classList.remove("unk"); fill.style.width = Math.round(frac * 100) + "%"; }
     else if (stage && !stuck){ bar.classList.remove("unk"); fill.style.width = Math.max(4, Math.round(stage.i / 5 * 100)) + "%"; }
     else if (stuck){ bar.classList.remove("unk"); fill.style.width = "0"; }
@@ -7973,6 +8061,10 @@
         "player pages work without them, and the map appears on its own once they do.";
     }
     if (!on && VIEW === "map") setView("board", false);
+    /* A BOARD IS A FINAL SCOREBOARD. With no positions there is nothing to watch, so the playhead belongs at the end
+       where the numbers are the match's own — reading twelve rows at 00:00 shows a game nobody has played yet. Never
+       while it is playing: a reader who pressed play owns the clock. */
+    if (!on && !playing && DURATION > 1) seekTo(Math.max(0, DURATION - 1));
   }
 
   function setView(view, remember){
@@ -8002,6 +8094,10 @@
       }
     }
     paintMenuScope();          // the menu follows the tab: its own groups, plus the ones every tab needs
+    /* THE MAP IS WATCHED FROM THE START. Every other tab is a reading of the record and keeps the playhead where it
+       was; the big map is a replay, and a replay opens at 00:00 — otherwise a tab switch back from the board drops the
+       reader at the final whistle with nothing left to see. */
+    if (VIEW === "map" && MATCH.loaded && DURATION > 1 && clockT !== 0 && !playing) seekTo(0);
     if (remember !== false) cachePut(VIEW_STORE, VIEW);
   }
 
@@ -11981,8 +12077,13 @@
         GAME.spent = true;
         watchBox(id);
         paintNote(id, null);          // "asked", until the first /status answer has numbers in it
-      } else if (partial){
-        watchBox(id);                 // a document without its demo: the families are still arriving
+      } else if (demoMissing()){
+        /* THE DOCUMENT IS HERE AND THE LAYERS ARE NOT. That is a page with a board and no troopers, which reads as a
+           failure unless something says what is coming — so the note goes up and the box is asked, whatever the
+           helper's state word said at load time. THIS is the case that used to be silent: the first open of a match
+           the box was still working on drew the record (from cache or the provider) and started nothing at all, and
+           only a reload — which asked /status again — brought the waiting path back. */
+        watchBox(id);
         paintNote(id, null);
       } else {
         hideNote();                   // nothing left to fetch: the note has no reason to exist
@@ -11993,6 +12094,16 @@
       veilShow();                    // the versus sheet, over a map that is already drawn behind it
       fetchNames();                  // never awaited: a name arrives when it arrives, and its absence changes nothing
       restartLoop();                 // one chain, restarted: never a second one beside it
+      /* AND THE READER'S PLACE, when this load is an upgrade of a match they were already watching. The clock goes
+         back to the second they had, and playback resumes if it was playing — a record that arrives must feel like the
+         map filling in, not like the page restarting. */
+      if (RESUME && String(RESUME.id) === String(id)){
+        var back = Math.max(0, Math.min(Number(RESUME.t) || 0, Math.max(0, DURATION - 1)));
+        var wasPlaying = !!RESUME.playing;
+        RESUME = null;
+        try { seekTo(back); } catch (e) { /* no timeline yet */ }
+        if (wasPlaying){ playing = true; syncPlayButton(); restartLoop(); }
+      }
     }).catch(function(e){
       if (mine !== LOAD_GEN) return;
       var why = String((e && e.message) || e);

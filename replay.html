@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=195">
+<link rel="stylesheet" href="replay.css?v=196">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -188,22 +188,6 @@
        the button is inert and the title simply changes. -->
   <button class="btn" id="btnBack" title="Back to the post-game page">Close</button>
 </header>
-
-<!-- ============ THE NOTE UNDER THE TITLE: what is still being fetched ============
-     One row, the grammar of the timeline footer: a state word, a bar, a sentence, and the numbers the helper itself
-     reported. It appears only while a record on screen can still get better — a board read from the game's own
-     scoreboard while the replay is parsed, or a document whose demo families are still arriving — and it removes
-     itself the moment the box says the match is complete. It is never a card and never covers anything, because when
-     there IS something to read, the thing a reader needs is the reading plus one line about the rest, not a plate in
-     the middle of the page. The bar is a STAGE count, not a percentage: the helper publishes no percentage, and a
-     number this page invented would be a lie with a progress-bar shape. -->
-<div class="psnote" id="psnote" hidden>
-  <span class="pnstate" id="pnState">asked</span>
-  <span class="pnbar" id="pnBar" title="How far the fetch has got, counted in stages the helper reports. Not a percentage: the helper publishes none."><i id="pnFill"></i></span>
-  <span class="pnword" id="pnWord"></span>
-  <span class="pnmeta" id="pnMeta"></span>
-  <button class="pnx" id="pnClose" title="Hide this note. The page keeps asking, and the header still says where the record came from.">&times;</button>
-</div>
 
 <div class="viewwrap" id="viewwrap">
   <div class="stage" data-v="map">
@@ -396,6 +380,19 @@
     <div class="pane" id="pane-kills"></div>
     <div class="pane" id="pane-stats"></div>
     <div class="pane" id="pane-net"></div>
+  </div>
+
+  <!-- ============ THE WAITING NOTE: a small plate over the map, top left ============
+       It says what is still being fetched, in the helper's own words and numbers, and it leaves the moment the match is
+       whole. It FLOATS over the view rather than taking a line of the page: a 24px band that appears and disappears
+       moved the whole map twice per match, which reads as the panel resizing itself. Small, top left, out of the way of
+       the playhead and the header, and it slides away rather than vanishing. -->
+  <div class="psnote" id="psnote" hidden>
+    <span class="pnstate" id="pnState">asked</span>
+    <span class="pnbar" id="pnBar" title="How far the fetch has got, counted in stages the helper reports, or the replay's own bytes when it reports them. Never a percentage the page invented."><i id="pnFill"></i></span>
+    <span class="pnword" id="pnWord"></span>
+    <span class="pnmeta" id="pnMeta"></span>
+    <button class="pnx" id="pnClose" title="Hide this note. The page keeps asking, and the header still says where the record came from.">&times;</button>
   </div>
 
 </div>
@@ -895,6 +892,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=200"></script>
+<script src="js/page.js?v=206"></script>
 </body>
 </html>

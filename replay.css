@@ -282,13 +282,18 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   padding:6px 12px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
 .waiter .retry:hover{color:var(--brand);border-color:rgba(95,230,158,.4)}
 
-/* THE NOTE UNDER THE TITLE, in the mockup's own grammar (`docs/design/optifine-map-mockup.html`): a hairline band,
-   an 8px block-font state word in the brand ink the header's `.k` uses, a flat bar whose fill is the amber the design
-   gives every progress bar, one line of `--ink44` prose at 12px, and the helper's numbers in 8px `--ink27`. Nothing
-   rounded, nothing glowing, no new colour: a state word, a fill, a sentence. Hidden by the `hidden` attribute, so a
-   match that is complete costs no pixels — not an empty 24px band on every open. */
-.psnote{flex:0 0 auto;display:flex;align-items:center;gap:12px;height:24px;padding:0 2px;
-  border-top:1px solid var(--ink06);border-bottom:1px solid var(--ink06)}
+/* THE WAITING NOTE, floating over the view — a small plate, top left, in the mockup's grammar
+   (`docs/design/optifine-map-mockup.html`): hairline border, the panel gradient, an 8px block-font state word in the
+   brand ink, a flat bar whose fill is the design's own green (amber when the box is stuck), one line of `--ink44` prose
+   and the helper's numbers in 8px `--ink27`. It is ABSOLUTELY positioned inside `.viewwrap` and it animates in and out:
+   a band in the page flow would push the map down twice per match, which reads as the panel resizing itself, and the
+   design has no room for that on a 2560 x 1440 surface. Hidden the moment the record is whole. */
+.psnote{position:absolute;left:10px;top:10px;z-index:22;display:flex;align-items:center;gap:10px;
+  height:26px;padding:0 8px 0 9px;max-width:min(780px,calc(100% - 20px));
+  border:1px solid var(--ink11);background:linear-gradient(180deg,rgba(13,16,11,.97),rgba(8,10,7,.97));
+  box-shadow:0 6px 18px rgba(0,0,0,.5);
+  opacity:0;transform:translateY(-5px);transition:opacity .18s ease,transform .18s ease}
+.psnote.on{opacity:1;transform:none}
 .psnote[hidden]{display:none}
 .psnote .pnstate{font-family:var(--f-block);font-size:8px;letter-spacing:2px;text-transform:uppercase;
   color:var(--brand);flex:0 0 auto;min-width:92px}
@@ -299,13 +304,13 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .psnote.warn .pnbar i{background:rgba(232,146,12,.65)}
 .psnote .pnbar.unk i{width:30%;animation:noteSlide 1.4s ease-in-out infinite}
 @keyframes noteSlide{0%{left:-30%}100%{left:100%}}
-@media (prefers-reduced-motion: reduce){.psnote .pnbar.unk i{animation:none;left:0;width:100%;opacity:.45}}
+@media (prefers-reduced-motion: reduce){.psnote{transition:none}.psnote .pnbar.unk i{animation:none;left:0;width:100%;opacity:.45}}
 .psnote .pnword{font-size:12px;color:var(--ink44);line-height:1;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis;min-width:0;flex:1 1 auto}
 .psnote .pnmeta{font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase;
   color:var(--ink27);flex:0 0 auto;white-space:nowrap}
 .psnote .pnx{background:transparent;border:0;color:var(--ink27);cursor:pointer;font-family:var(--f-block);
-  font-size:12px;line-height:1;padding:0 4px;flex:0 0 auto}
+  font-size:12px;line-height:1;padding:0 2px;flex:0 0 auto}
 .psnote .pnx:hover{color:var(--ink)}
 .picker{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,5,.93);z-index:21}
 .picker.on{display:flex}
