@@ -498,8 +498,15 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    a match that is not on screen */
 .tl.nomatch .band{display:none}
 .tl .head .cap{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
-.tl .head .clock{font-family:var(--f-display);font-size:15px;letter-spacing:1px;margin-left:6px}
-.tl .head .clock small{font-family:var(--f-block);font-size:9px;color:var(--ink27)}
+/* THE CLOCK DOES NOT SHOVE ITS NEIGHBOURS. It is set in the display face, whose figures are proportional — so every tick
+   changed the width of "03:01" and the PLAY and step buttons slid a pixel or two sideways, once a second, forever. Two
+   fixes together: tabular figures so the digits themselves are one width, and a fixed box (`ch` units) so the row cannot
+   move even if the face ignores the request. The total and the separator get their own box for the same reason. */
+.tl .head .clock{display:inline-flex;align-items:baseline;font-family:var(--f-display);font-size:15px;letter-spacing:1px;
+  margin-left:6px;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+.tl .head .clock #clock{display:inline-block;min-width:5.4ch;text-align:right}
+.tl .head .clock small{display:inline-block;min-width:7ch;text-align:left;font-family:var(--f-block);font-size:9px;
+  color:var(--ink27);font-variant-numeric:tabular-nums}
 .tl .head .sep{flex:1}
 /* A RECORD WITH NO PER-SECOND SERIES GETS NO BAND, and says so in the head. The blocks and the twelve portraits stay:
    a final soul total is the record's own number. The lead curve does not, because it would be that one number drawn
