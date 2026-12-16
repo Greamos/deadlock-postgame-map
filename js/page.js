@@ -8943,6 +8943,223 @@
     setView("map", true);
     if (typeof openMatch === "function") openMatch(id, false);
   }
+
+  /* ---------------- the match a tile named, when nothing named the id ----------------
+     MEASURED IN GAME, 2026-12-16: pressing a past match on the Career tab or in the match-history list sometimes opens
+     this panel with no id at all. `CitadelShowMatchDetails` names the match most of the time and not always, the rows
+     carry no navigate id any more (the pak's own scan: "16 row(s), 0 with a navigate id"), and the companion that used
+     to resolve it is gone. So the pak sends what the tile PRINTS instead of an id:
+
+        replay.html?v=<n>&you=<account id>&t=<hero>|<duration>|<souls>|<date>|<result>
+        ...&t=Mina|30:47|29k|12/15/2026 9:57 PM|win
+
+     One parameter, pipe-separated, URL-encoded, and any field possibly empty — these five are exactly what the pak's own
+     tile classifier produces (its DUR, WHEN, SOULS and RESULT grammars, and the first label that is none of them). This
+     block turns that text into an id inside the page, with no server: the account's own match history already carries
+     every row's duration, final souls, hero, start time and outcome, so the tile is a query against a list the page
+     already knows how to fetch.
+
+     FOUR RULES, in order:
+       · NO DURATION OR NO SOULS IS NOT A QUESTION. Those two are what makes a row identifiable. With either missing,
+         nothing is fetched and nothing is said: the page behaves exactly as it did before this block existed — which
+         matters, because `t=` is also the clock this page reads (`#t=900`, `#t=15:00`).
+       · THE HISTORY IS READ ONCE PER TTL, under the Career tab's own cache key, so a second click spends nothing and a
+         Career visit finds its list already warm.
+       · A ROW MUST FIT, NOT MERELY BE CLOSEST. Duration to the second, souls within the tile's own rounding — and then
+         hero, date and outcome decide between the rows that already fit. None of the three can rescue a row that does
+         not fit.
+       · NO ID IS DRAWN FROM A WEAK SCORE. A candidate that needed every point of tolerance to fit, with nothing else
+         agreeing, is a guess, and this page does not open a match on a guess. */
+  var TILE = { raw: "", why: "", tried: false, id: "", score: 0, fits: 0, rows: 0, pending: null, pendingFor: "" };
+  // the score a best candidate must reach to be used: duration exact (3) + souls inside half the tile's precision (2)
+  // clears it; a second of duration slack plus the far edge of the souls tolerance (1 + 1) does not, and needs a hero,
+  // a date or an outcome to agree before it is worth an id
+  var TILE_MIN = 4;
+  // the tile prints thousands ("29k"), so the value it shows can be off by the rounding; 1.5% of it, or half the
+  // resolution the text printed, whichever is larger, is what "the same souls figure" means here
+  var TILE_TOL = 0.015;
+
+  /* "30:47" -> 1847. The tile's grammar is minutes and seconds and nothing else, and 0 means "not a duration", which is
+     the answer for an empty field, for "0:00" (the brawl round average, which the pak refuses too) and for anything that
+     is not a clock at all. */
+  function tileDuration(raw){
+    var m = /^(\d{1,3}):([0-5]\d)$/.exec(String(raw === undefined || raw === null ? "" : raw).trim());
+    if (!m) return 0;
+    var secs = Number(m[1]) * 60 + Number(m[2]);
+    return secs > 0 ? secs : 0;
+  }
+  /* "29k" -> 29 000 souls, "1.5k" -> 1 500, and a bare "29" -> 29 000 as well: the tile prints thousands and the pak's
+     own soulsNumber() sends them with the k stripped, so both shapes are the same number and reading the bare one as
+     souls would be off by a factor of a thousand. `step` is half of what the text could have rounded away — 500 for
+     "29k", 50 for "1.5k" — and it is the floor under the souls tolerance, because at small figures the tile's own
+     rounding is wider than 1.5%. */
+  function tileSouls(raw){
+    var m = /^(\d{1,4})(?:[.,](\d{1,2}))?k?$/i.exec(String(raw === undefined || raw === null ? "" : raw).trim());
+    if (!m) return null;
+    var frac = m[2] ? Number("0." + m[2]) : 0;
+    var souls = Math.round((Number(m[1]) + frac) * 1000);
+    if (!(souls > 0)) return null;
+    var step = m[2] ? Math.round(Math.pow(10, 3 - m[2].length) / 2) : 500;
+    return { souls: souls, step: step || 1 };
+  }
+  /* "12/15/2026 9:57 PM" in the machine's own clock: the tile prints local time and it is printed on this machine, so the
+     page reads it the same way rather than as UTC. Returns epoch ms or 0. A date is corroboration, never a requirement —
+     the tile's formatter and the provider's start_time can disagree by a day across a time-zone edge, and that is worth
+     a deduction, not a rejection. */
+  function tileWhen(raw){
+    var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?:\s*([AP])M)?$/i.exec(String(raw === undefined || raw === null ? "" : raw).trim());
+    if (!m) return 0;
+    var h = Number(m[4]), ap = (m[6] || "").toUpperCase();
+    if (ap === "P" && h < 12) h += 12;
+    if (ap === "A" && h === 12) h = 0;
+    if (h > 23) return 0;
+    var d = new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2]), h, Number(m[5]), 0, 0);
+    var ms = d.getTime();
+    return isFinite(ms) ? ms : 0;
+  }
+  /* The pipe form, split defensively: five fields in the pak's own order, and nothing positional is trusted — a text
+     with fewer parts fills what it can and leaves the rest empty. A "+" is read as the space it means in every other
+     client's encoding (the pak writes %20, and a link that has been through a form does not); `raw` keeps the text as it
+     arrived, because that is what the failure sentence has to quote back. */
+  function tileFields(raw){
+    var text = String(raw === undefined || raw === null ? "" : raw);
+    var parts = text.replace(/\+/g, " ").split("|");
+    var souls = tileSouls(parts[2]);
+    return { raw: text, hero: String(parts[0] || "").trim(), dur: tileDuration(parts[1]),
+             souls: souls ? souls.souls : 0, step: souls ? souls.step : 0, when: tileWhen(parts[3]),
+             result: String(parts[4] || "").trim().toLowerCase() };
+  }
+  function tileUsable(f){ return !!(f && f.dur > 0 && f.souls > 0); }
+  /* THE SCORE, and what each point is for. Duration and souls are the pair that identifies the row, so they are scored
+     first and a row that fails either is not a candidate at all — `null`, which is not the same number as a low score,
+     because a row can fit the tile's numbers and still agree about nothing else. Hero, date and outcome then separate
+     the rows that already fit; a different hero is a genuine "not this match" and costs points, a different date only
+     one. */
+  function tileScore(f, row, heroName){
+    function norm(s){ return String(s === undefined || s === null ? "" : s).toLowerCase().replace(/[^a-z0-9]+/g, ""); }
+    var dur = Math.round(Number(row && row.match_duration_s) || 0);
+    var souls = Number(row && row.net_worth) || 0;
+    if (!dur || !(souls > 0)) return null;
+    var off = Math.abs(dur - f.dur);
+    if (off > 1) return null;                                   // a second of rounding, not a minute
+    var tol = Math.max(f.souls * TILE_TOL, f.step || 0);
+    var gap = Math.abs(souls - f.souls);
+    if (gap > tol) return null;
+    var score = (off === 0 ? 3 : 1) +
+      (gap === 0 ? 3 : gap <= Math.max(f.souls * 0.005, (f.step || 0) / 2) ? 2 : 1);
+    var hero = norm(f.hero), mine = norm(heroName ? heroName(row.hero_id) : "");
+    if (hero && mine){
+      if (hero === mine) score += 2;
+      else if (mine.indexOf(hero) === 0 || hero.indexOf(mine) === 0) score += 1;   // "Mina" and "Mina Harper"
+      else score -= 2;                                                             // a different hero is a different match
+    }
+    var start = Number(row && row.start_time) || 0;
+    if (start > 1e12) start = Math.round(start / 1000);          // milliseconds from some payloads, seconds from others
+    if (f.when && start){
+      var a = new Date(f.when), b = new Date(start * 1000);
+      if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()) score += 2;
+      else score -= 1;
+    }
+    if (f.result === "win" && Number(row.player_match_outcome) === 1) score += 1;
+    else if (f.result === "loss" && Number(row.player_match_outcome) === 2) score += 1;
+    else if ((f.result === "win" || f.result === "loss") &&
+             (Number(row.player_match_outcome) === 1 || Number(row.player_match_outcome) === 2)) score -= 1;
+    return score;
+  }
+  /* WHICH ROW, from the rows that fit. Best score wins; two rows scoring the same means the more recent one, because
+     the press that got here was almost certainly the newest of them. A best score under TILE_MIN is not an answer, and
+     `fits` is reported so the note can say whether nothing fitted or nothing fitted well. */
+  function tilePick(rows, f, heroName){
+    var list = rows || [], best = null, bestScore = -1e9, bestStart = 0, fits = 0, i, row, score, start;
+    for (i = 0; i < list.length; i++){
+      row = list[i];
+      if (!row || row.match_id === undefined || row.match_id === null || matchId(row.match_id) === "") continue;
+      score = tileScore(f, row, heroName);
+      if (score === null || score === undefined) continue;
+      fits++;
+      start = Number(row.start_time) || 0;
+      if (start > 1e12) start = Math.round(start / 1000);
+      if (score > bestScore || (score === bestScore && start > bestStart)){
+        best = row; bestScore = score; bestStart = start;
+      }
+    }
+    if (!best || bestScore < TILE_MIN) return { ok: false, id: "", score: best ? bestScore : 0, fits: fits };
+    return { ok: true, id: String(best.match_id), score: bestScore, fits: fits, row: best, start: bestStart };
+  }
+  /* The picker card's own note line: empty and therefore invisible on every page that does not need it (`.pickQuiet`
+     hides itself when it is empty), so a failure here changes nothing except the one sentence. */
+  function tileNote(text){
+    var el = document.getElementById("pickTile");
+    if (!el) return;
+    var t = String(text || "");
+    el.textContent = t;
+    el.title = t;
+  }
+  /* ONE REQUEST, AND ONLY ONE. The key and the TTL are the Career tab's own (ps2d:career:<account>:hist, six hours), so
+     a second click of the same session reads this browser's copy and a Career visit finds the list already warm. The
+     provider's history route is rate-limited per address, which is why it is asked for after the tile text has been read
+     AND judged usable, and never on a hover or a hunch. One in-flight read is shared, not two. */
+  function tileHistory(account){
+    var key = CACHE_PREFIX + "career:" + account + ":hist";
+    var kept = cacheGet(key, TTL_HISTORY);
+    if (kept && kept.rows) return Promise.resolve(kept.rows);
+    if (TILE.pending && TILE.pendingFor === account) return TILE.pending;
+    TILE.pendingFor = account;
+    TILE.pending = careerJSON(API + "/players/" + account + "/match-history").then(function(rows){
+      var list = Array.isArray(rows) ? rows : [];
+      try {
+        // the Career tab's own size guard: a heavy account's history is megabytes and is simply refetched when it is
+        if (JSON.stringify(list).length < 1200000) cachePut(key, { at: Date.now(), rows: list });
+      } catch (e) { /* a full store is not a fault: the request worked, the cache did not */ }
+      if (CAREER.id === String(account)){ CAREER.hist = list; CAREER.histAt = Date.now(); }
+      TILE.pending = null;
+      return list;
+    }, function(e){ TILE.pending = null; throw e; });
+    return TILE.pending;
+  }
+  /* THE ANSWER, OR A SENTENCE. Resolves with the id it found, or "" — and when the text was usable but nothing fitted,
+     the card says which text it was and what was read. Unusable text says nothing and asks nothing. */
+  function tileResolve(raw, account){
+    var text = String(raw === undefined || raw === null ? "" : raw);
+    var f = tileFields(text);
+    TILE.raw = text; TILE.tried = true; TILE.why = ""; TILE.id = ""; TILE.fits = 0; TILE.rows = 0; TILE.score = 0;
+    if (!tileUsable(f)) return Promise.resolve("");     // no duration or no souls: not a question, and not a request
+    var who = String(account || YOU_ID || "").replace(/[^0-9]/g, "");
+    if (!who){
+      TILE.why = "no account";
+      tileNote("The tile named \u201c" + text + "\u201d and this page does not know whose account to ask: no account id " +
+        "came with it and none is stored here, so nothing was looked up.");
+      return Promise.resolve("");
+    }
+    tileNote("");
+    /* THE HERO NAME IS THE ONE FIELD THE HISTORY DOES NOT CARRY: a row has hero_id and the tile prints a name, so the
+       page's own hero table has to be in hand before the rows are scored. It is the copy beside the page
+       (assets/heroes.json) — same origin, no provider request — and it is cached for a day like every other read of it. */
+    return getJSON(API + "/assets/heroes", TTL_ASSET).catch(function(){ return []; }).then(function(list){
+      (list || []).forEach(function(h){ if (h && h.id && !HERO_NAME[h.id]) HERO_NAME[h.id] = h.name; });
+      return tileHistory(who);
+    }).then(function(rows){
+      TILE.rows = rows.length;
+      var got = tilePick(rows, f, function(id){ return HERO_NAME[id] || HERO_NAME[String(id)] || ""; });
+      TILE.fits = got.fits || 0;
+      TILE.score = got.score || 0;
+      if (got.ok) return (TILE.id = got.id);
+      TILE.why = got.fits ? "weak" : "none";
+      tileNote(got.fits
+        ? "The tile named \u201c" + text + "\u201d and " + got.fits + " row" + (got.fits === 1 ? "" : "s") +
+          " in this account's history " + (got.fits === 1 ? "comes" : "come") +
+          " close on duration or souls but agree about nothing else, so nothing is drawn on a guess."
+        : "The tile named \u201c" + text + "\u201d and no match in this account's history fits it (" + rows.length +
+          " row" + (rows.length === 1 ? "" : "s") + " read, matched on duration to the second and on souls to " +
+          Math.round(TILE_TOL * 100) + "% first, then on hero and date).");
+      return "";
+    }, function(e){
+      TILE.why = (e && e.status) ? "provider asked us to wait" : "provider unreachable";
+      tileNote("The tile named \u201c" + text + "\u201d and this account's match history could not be read (" +
+        TILE.why + "), so nothing is drawn on a guess.");
+      return "";
+    });
+  }
   /* ---------------- heroes: the provider's per-hero totals, every match, not just the opened ones ---------------- */
   function careerPaintHeroes(){
     var host = document.getElementById("sxHeroes");
@@ -11158,6 +11375,17 @@
       showPicker();
       autoRecent();
       watchClaims();
+      /* AND THE SECOND QUESTION, when the press named a TILE rather than an id (see tileResolve): the engine does not
+         always name the match, the rows carry no id, and the companion is gone — so the tile's own text is the only
+         evidence there is. It starts after the card is up and on the card's behalf, which is why a miss costs nothing
+         but a sentence: an unusable text returns here immediately, without a request and without changing a pixel. */
+      var tile = String(HASH.t || "");
+      if (tile) tileResolve(tile, HASH.you || YOU_ID).then(function(found){
+        // whoever got here first wins: a match the reader or the companion already opened is not replaced
+        if (!found || CURRENT) return;
+        tellMatch(found);        // the pak's stale-document channel, so a repair knows which match this panel drew
+        openMatch(found, true);  // the same way in as ?m=<id>: the id is pushed and the tile text is dropped
+      });
       return;
     }
     /* the header says which match is being fetched from the first frame: a page that is loading and a page with no

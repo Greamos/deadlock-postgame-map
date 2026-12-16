@@ -306,6 +306,10 @@
         <div class="code" id="pickCode">no match id</div>
         <h3 id="pickTitle">The game has not named this match</h3>
         <p id="pickHint">Valve is throttling the post-game page, so its retry card never fills in the id and this page cannot know which match you just played. The panel switches to it by itself the moment the game names it, so if this is the match you just played, wait a moment.</p>
+        <!-- WHAT THE TILE SAID, when the engine named no match and the page looked for it in this account's history. Empty
+             by construction on every page that does not need it: `.picker .pickQuiet:empty` hides it, so an unusable tile
+             text leaves this card exactly as it shipped. -->
+        <p class="pickQuiet" id="pickTile"></p>
         <div class="bar" id="pickBar"><i></i></div>
         <div class="pickCap">or open a match by id</div>
         <div class="pickRow">
@@ -861,6 +865,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=193"></script>
+<script src="js/page.js?v=194"></script>
 </body>
 </html>
