@@ -3,7 +3,7 @@
   "title": "2D-POSTSTATS — post-game map and career",
   "availability": "available",
   "isNsfw": false,
-  "description": "A 2D map, a scoreboard and a career view for Deadlock's post-game screen, drawn by a hosted HTML page.\n\nThis file is the pak that owns the post-game page and opens the map. It needs no helper: with a normal connection the page reads api.deadlock-api.com like any other tool.\n\nThe page: https://greamos.github.io/deadlock-postgame-map/replay.html\n\nOptional, and separate: a small loopback helper caches each match on your own disk, so a match you have already opened draws with no request at all, and a fresh one can be read from Valve's replay instead of waiting for the API to ingest it. It is not needed for the mod to work and the mod manager does not install it — see the releases page for the download and its SHA-256.",
+  "description": "A 2D map, a scoreboard and a career view for Deadlock's post-game screen, drawn by a hosted HTML page.\n\nThis file is the pak that owns the post-game page and opens the map, and it is the whole install: there is nothing else to download and nothing to run. The page reads api.deadlock-api.com, and the layers only a replay can produce (trooper positions, fog, ziplines, per-hit damage) come from a box this project hosts, so a match fills in on its own.\n\nThe page: https://greamos.github.io/deadlock-postgame-map/replay.html",
   "author": "Greamos",
   "contentType": "hud",
   "tags": [
@@ -14,9 +14,9 @@
     "html"
   ],
   "release": {
-    "id": "release-156",
-    "contentRevision": "ff7f0dccdfc16778",
-    "version": "156",
+    "id": "release-175",
+    "contentRevision": "928ca48fcf60b18c",
+    "version": "175",
     "artifacts": [
       {
         "id": "2d-poststats-vpk",
@@ -25,9 +25,9 @@
         "download": {
           "url": "../files/2dpoststats.vpk"
         },
-        "size": 37660,
+        "size": 94836,
         "hashes": {
-          "sha256": "ff7f0dccdfc167788d1ac0b6c00e0c96bfca1ce1523b2176aedadb2a72b36ac7"
+          "sha256": "928ca48fcf60b18c8644878f51606e6959d2deec2579da92eaa2e2519a907059"
         }
       }
     ],

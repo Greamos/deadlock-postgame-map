@@ -2,14 +2,13 @@
 
 # 2D-POSTSTATS
 
-[![helper release](https://img.shields.io/github/v/release/Greamos/deadlock-postgame-map?label=helper&sort=semver&color=c8a04a)](https://github.com/Greamos/deadlock-postgame-map/releases)
 [![last commit](https://img.shields.io/github/last-commit/Greamos/deadlock-postgame-map?color=8d9488)](https://github.com/Greamos/deadlock-postgame-map/commits/main)
 ![platforms](https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux-8d9488)
 ![not affiliated](https://img.shields.io/badge/not%20affiliated%20with-Valve-8d9488)
 
 A second screen for the game's own post-game page: a 2D map of the match, the scoreboard rebuilt as a proper
-stats board, and a career view that reads a player's real history. One small pak, one hosted page, no game files
-patched.
+stats board, and a career view that reads a player's real history. One small pak and one hosted page: no game
+files patched, and **nothing else to download or run**. The pak is the whole install.
 
 ![The map: both teams' routes, the kill feed, the timeline](img/map.png)
 
@@ -28,25 +27,37 @@ patched.
 
 ![The table: every number, ordered how you like, at any moment of the match](img/table.png)
 
+## Two boards, one panel
+
+The post-game screen carries two buttons:
+
+- **2D POSTSTATS** (bottom right) opens the page described above.
+- **SAGE'S TRACKER** (bottom left) opens a second, independently built board for the same match.
+
+They are swappable designs written against the same contract (`CONTRACT.md`), so the same match can be compared
+two ways without installing anything twice. One panel, one document at a time: pressing the other button while
+a board is up replaces it, and the close button on either returns the native page.
+
 ## Install
 
 ### Download
 
-[`dmm/files/2dpoststats.zip`](dmm/files/2dpoststats.zip) — 17 KB: the pak plus a `README.txt` with the same steps.
-Or just the pak on its own: [`dmm/files/2dpoststats.vpk`](dmm/files/2dpoststats.vpk).
+[`dmm/files/2dpoststats.zip`](dmm/files/2dpoststats.zip) — 36 KB: the pak plus a `README.txt` with the same steps.
+Or just the pak: [`dmm/files/2dpoststats.vpk`](dmm/files/2dpoststats.vpk) — 94 836 B, pak version 175.
 
-1. Copy `2D-POSTSTATS_v156.vpk` into `<Deadlock>/game/citadel/addons/`, renamed to **`pak01_dir.vpk`**.
+1. Copy `2D-POSTSTATS_v175.vpk` into `<Deadlock>/game/citadel/addons/`, renamed to **`pak01_dir.vpk`**.
 2. Relaunch. Paks are read at startup.
-3. Open a match from the Career tab, or finish one, and press the map button on the post-game screen.
+3. Finish a match, or open one from the Career tab, and press **2D POSTSTATS** on the post-game screen.
 
 **The pak number is the whole trick.** Only one pak can own the post-game page and the **lowest number wins**, so a
 spectator HUD or a hand-made `pak01` will take that page from us — silently, with no error, and this mod will look
-broken while doing nothing wrong. Running QOLLOCK? Its page and ours are the same Valve file: ours at a lower number
-means this page and no QOLLOCK board; a higher number means QOLLOCK's board and no map button.
+broken while doing nothing wrong. If the button never appears, another mod won the slot: rename this one to a lower
+free number (`pak01` → `pak02` → …). In the mod's own project, `python3 tools/pak_slot.py --status` prints every pak
+that ships that page, lowest first, and `--set N` moves this mod with backups.
 
-If the button never appears, another mod won the slot. Rename this one to a lower free number (`pak01` → `pak02` →
-…), and check with `python3 tools/pak_slot.py --status` in the project if you have a shell — it prints every pak that
-ships that page, lowest first, and `--set N` moves this mod with backups.
+**Running QOLLOCK?** You already have this. Since 2026-12-12 QOLLOCK ships this page inside its own pak — the map
+button, this board and Sage's tracker — so installing this pak on top replaces QOLLOCK's post-game page with the
+plain one and gains nothing.
 
 ### Deadlock Mod Manager
 
@@ -57,21 +68,18 @@ The repo also publishes a manager *source* at [`dmm/dmm-source.json`](dmm/dmm-so
 size and SHA-256. **No released manager build can read that format yet** (2.3.0 is current), so its one-click links in
 [`dmm/links.json`](dmm/links.json) do nothing for now. It is kept valid for the day one can.
 
-### The optional helper
+## Nothing else to install
 
-[Releases](https://github.com/Greamos/deadlock-postgame-map/releases) carry a small loopback helper for Windows and
-Linux. **You do not need it.** It makes the mod faster and cheaper:
+There is no second download, no tray app, and no companion to start. The page is served over https from this
+repository, and the layers that only a replay can produce — trooper positions, fog of war, zipline ownership, per-hit
+damage, casts, and the players' own names — are parsed for you by a small box this project hosts, running the same
+software the owner runs on their own PC. A match you have never opened fills in on its own: a few seconds for a short
+match, up to about two minutes for a long one, with a card that says so while it works, and the page opens it when it
+is ready.
 
-| without | with |
-|---|---|
-| opening a match is one request to the API | a match you have opened once opens in ~2 ms with no request |
-| the demo layers wait for a provider job | a replay on your disk parses locally in 2.6 s |
-| a match the API has not ingested costs the fresh-match allowance | read from Steam's cache or Valve's CDN, no provider at all |
-| the map needs the network | the map draws from disk |
-
-It binds `127.0.0.1:47615` only, has no telemetry, and never uploads a match. Run `poststats-local --check` and it
-prints what it found — the store, the port, Steam, the game, the replays folder, the salt ledger, the provider —
-then a verdict.
+That is why the map has troopers on a machine that has installed nothing but the pak. The box parses a handful of
+matches at a time and runs on a free tier with a hard budget, so a busy moment means your match waits its turn rather
+than failing, and nobody can make it fill itself on a whim.
 
 ## Where the numbers come from
 
@@ -79,11 +87,11 @@ The page reads [`api.deadlock-api.com`](https://deadlock-api.com) — a communit
 Valve. Two things worth knowing, because they explain the occasional "try again in a few minutes" card:
 
 - A match the API has already ingested is served almost for free. A match that finished in the **last few minutes**
-  costs a scarce allowance: **2 per hour per IP**, or 20 with a free API key (ask in the
-  [deadlock-api Discord](https://discord.gg/pqWQfTPQJu)). Everything else — analytics, history, the item and hero
-  tables — is generously budgeted and cached.
-- If you run the helper, none of that matters for your own matches: it keeps each document on your disk and reads
-  Valve's replay directly, which spends nothing.
+  costs a scarce allowance: about **2 requests an hour per address**, and a much larger one with a free API key (ask
+  in the [deadlock-api Discord](https://discord.gg/pqWQfTPQJu)). Everything else — analytics, history, the item and
+  hero tables — is generously budgeted and cached.
+- The hosted box keeps each match it has parsed, so a match it already has costs nothing to reopen, and a replay it
+  can reach does not spend that allowance at all.
 
 Every count on the page says **recorded** rather than pretending to be complete: the API holds what observers
 collected, and an account that is not friends with one of its bots only has partial history.
@@ -107,11 +115,15 @@ collected, and an account that is not friends with one of its bots only has part
 | `js/page.js` | the page (one IIFE); loaded behind `?v` so a re-open costs the 51 KB document, not this |
 | `replay.css` | the stylesheet; four base64 fonts dominate it |
 | `assets/` | the map, hero and item tables, pruned to the fields the page reads, so it draws with no network |
+| `CONTRACT.md` | the five calls and thirteen families a page must answer to be a design here — how the second board joined, and how a third would |
+| `SECOND-DESIGN.md` | what another front-end needs to start from, written for the author of the other board |
 | `dmm/` | the mod-manager source: descriptor, catalog, listing, the pak, and `links.json` |
 
-The page's own source, and the pak's, live in the mod repositories; this repo is the deployed copy plus the release.
+The page's own source, and the pak's, live in the mod repositories; this repo is the deployed copy, the pak download
+and the manager source.
 
 ## Credits
 
 Match data: [deadlock-api.com](https://deadlock-api.com) (community, MIT, not affiliated with Valve). Map and item
-art: the game's own assets. Deadlock is a trademark of Valve Corporation; this is an unofficial fan project.
+art: the game's own assets. The second board is [Sage's tracker](https://absolutesage.github.io/deadlock-postgame-map/design/tracker/).
+Deadlock is a trademark of Valve Corporation; this is an unofficial fan project.
