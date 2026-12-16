@@ -37,7 +37,8 @@
   --mark-big-face:calc(18px*var(--grow));  /* 20.2px - and his icon, was 18 */
   --av:calc(20px*var(--grow));             /* 22.4px - a timeline portrait, was 20 */
   --face:calc(28px*var(--grow));           /* 31.4px - a board row's portrait, was 28 */
-  --pcol:calc(30px*var(--grow));           /* 33.6px - the column sized for that 28px face, was 30 */
+  --pcol:calc(35px*var(--grow));           /* 39.2px - the column sized for that 28px face PLUS its ring; at 30 the
+                                              ring was clipped by the row, which is what cut Haze and Infernus */
   --band-side:calc(210px*var(--grow));     /* 235.2px - the timeline block sized for those portraits, was 210 */
 }
 *{box-sizing:border-box}
@@ -702,8 +703,24 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   white-space:nowrap}
 
 .bcols{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1 1 auto;min-height:0}
+/* A SIDE WEARS ITS COLOUR, FAINTLY. The board used to be two identical dark plates with only a dot in the header to say
+   which team was which; every list of players now carries a wash of that team's ink — amber for The Hidden King,
+   sapphire for The Archmother — at 5% and fading out by the middle, so it reads as a tint over the existing gradient and
+   never as a new colour. Same two inks as the band, the map markers and the versus sheet. */
 .bteam{border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a06);display:flex;flex-direction:column;
   min-height:0;overflow:hidden}
+.bteam.t1{background:
+  linear-gradient(180deg,rgba(232,146,12,.055),rgba(232,146,12,.012) 55%,rgba(232,146,12,0)),
+  linear-gradient(180deg,#0b0d09,#080a06)}
+.bteam.t2{background:
+  linear-gradient(180deg,rgba(77,127,224,.06),rgba(77,127,224,.012) 55%,rgba(77,127,224,0)),
+  linear-gradient(180deg,#0b0d09,#080a06)}
+/* the row keeps the tint on hover instead of painting over it */
+.bteam.t1 .pc:hover{background:rgba(232,146,12,.07)}
+.bteam.t2 .pc:hover{background:rgba(77,127,224,.08)}
+/* and the focused row is the same wash, stronger */
+.bteam.t1 .pc.foc{background:rgba(232,146,12,.10)}
+.bteam.t2 .pc.foc{background:rgba(77,127,224,.12)}
 .bteam .hd{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid var(--ink06);
   font-family:var(--f-block);font-size:8px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink27)}
 .bteam .hd i{width:7px;height:7px;flex:0 0 7px}
@@ -759,7 +776,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    out of the panel. `minmax(0,1fr)` is what allows the row to shrink below its content; without it a grid row refuses
    and the old overflow comes back. */
 .bteam .rows{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden;
-  display:grid;grid-auto-rows:minmax(0,1fr);grid-auto-flow:row}
+  display:grid;grid-auto-rows:minmax(0,var(--row-h,104px));align-content:center;grid-auto-flow:row}
 /* A ROW IS TWO LINES, NOT FOUR. It carried a build line and an ability line as well, and with six rows sharing the panel
    those two overflowed their row and printed over the next player — the "not all six fit, and the heights are off" the
    owner saw. The board is a scoreboard: face, name, souls, K/D/A, awards, and the damage line when the view is farm or
@@ -1529,7 +1546,7 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
    move puts the six real agents in it and nothing else — left to `flex:1` the window took eight and the line-up arrived
    with two strangers still standing beside it. */
 #opening .oview{position:relative;flex:0 0 auto;overflow:hidden;height:calc(var(--ocard-w,112px) + 10px);
-  width:calc(6 * var(--ocard-w,112px) + 5 * 10px + 2px);
+  width:calc(var(--slots,6) * var(--ocard-w,112px) + (var(--slots,6) - 1) * 10px + 2px);
   padding:5px 0;border-top:1px solid var(--ink11);border-bottom:1px solid var(--ink11);
   /* A card caught between two positions used to be sliced down its face, which reads as "cut off" rather than "rolling".
      The mask fades the outermost sliver of the window, so what crosses the edge dissolves instead of being chopped —

@@ -12065,20 +12065,21 @@
         var track = rowEl.querySelector(".otrack");
         if (!track) return;
         var mine = roster.filter(function(p){ return (rowOf(p) === 1 ? 1 : 0) === row; });
+        /* THE WINDOW IS AS WIDE AS THE TEAM. Six is the widest a side can be, not the size of every side: a four-a-side
+           record used to land four portraits beside two empty plates, and the owner asked for the plates gone and the
+           row smaller instead. So the strip is built for `n` — the number of players the record actually names — and the
+           window narrows to `n` cards; the row stays centred, so a 4v4 reads as a smaller, tighter versus. */
+        var n = Math.max(1, Math.min(OROW, mine.length || OROW));
+        rowEl.style.setProperty("--slots", n);
         var real = [];
-        for (var i = 0; i < OROW; i++){
+        for (var i = 0; i < n; i++){
           var p = mine[i];
           var url = p ? heroOf(p) : "";
-          if (!url){
-            // a spare slot in a mode with fewer than six a side: a dark plate, never a stranger
-            real.push("");
-          } else {
-            real.push(url);
-          }
+          real.push(url || "");          // no art is a plate; the strip builder turns it into one
         }
-        // six strangers that are not on this team, so the line-up is visibly "not these"
+        // `n` strangers that are not on this team, so the line-up is visibly "not these"
         var strangers = [], k = 0;
-        while (strangers.length < OROW){
+        while (strangers.length < n){
           var cand = pool[(k++ + row * 7) % pool.length];
           if (!cand || real.indexOf(cand) >= 0) continue;
           strangers.push(cand);
@@ -12102,8 +12103,8 @@
         setTimeout(function(){
           track.style.transform = row === 0 ? "translateX(-50%)" : "translateX(0)";
           var cards = track.querySelectorAll(".ocard");
-          var first = row === 0 ? OROW : 0;                 // where the real six actually sit
-          for (var c = first; c < first + OROW; c++){
+          var first = row === 0 ? n : 0;                    // where the real cards actually sit
+          for (var c = first; c < first + n; c++){
             (function(card, n){
               if (!card) return;
               setTimeout(function(){
