@@ -1558,12 +1558,32 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
 #opening .ocard.win::after{content:"";position:absolute;inset:0;background:rgba(255,239,215,.30);
   animation:oFlash .55s ease-out forwards}
 @keyframes oFlash{0%{opacity:.85}100%{opacity:0}}
+/* THESE ARE THE TEAMS: the faction names in their own inks, the "vs" between them in the page's display face, arriving
+   with a lift and a fade rather than appearing. It is the sentence the whole sheet exists to say. */
+#opening .oreveal{display:flex;align-items:baseline;gap:16px;opacity:0;transform:translateY(8px);
+  transition:opacity .5s ease,transform .5s cubic-bezier(.2,.72,.16,1)}
+#opening .oreveal.on{opacity:1;transform:none}
+#opening .oreveal b{font-family:var(--f-block);font-size:13px;letter-spacing:3px;text-transform:uppercase;font-weight:400}
+#opening .oreveal b.a{color:var(--amber)}
+#opening .oreveal b.b{color:var(--sapphire)}
+#opening .oreveal em{font-family:var(--f-display);font-style:normal;font-size:13px;letter-spacing:2px;
+  text-transform:uppercase;color:var(--ink27)}
 #opening .ofoot{font-family:var(--f-block);font-size:8px;letter-spacing:1.7px;text-transform:uppercase;color:var(--ink27)}
 #opening .osheet.done .ofoot,#opening .osheet.done .m{color:var(--ink44)}
 /* AND IT OPENS UP: the strips part along the seam, the sheet fades, the page is revealed from the middle out */
-#opening.part{opacity:0}
-#opening.part .orow.t1{transform:translateY(-52px)}
-#opening.part .orow.t2{transform:translateY(52px)}
+#opening.part{opacity:0;transition:opacity .82s ease}
+#opening.part .orow.t1{transform:translateY(-72px);transition:transform .82s cubic-bezier(.22,.72,.16,1)}
+#opening.part .orow.t2{transform:translateY(72px);transition:transform .82s cubic-bezier(.22,.72,.16,1)}
+/* THE PAGE RISES, IT DOES NOT APPEAR. `opening-reveal` holds it at zero while the sheet still covers it, `out` fades it
+   up over the same 620 ms the sheet takes to part — so the reveal is one movement in two layers instead of a cut. */
+body.opening-reveal .wrap{opacity:0}
+body.opening-reveal.out .wrap{opacity:1;transition:opacity .82s ease}
+/* the spare slot: a plate in the faction's ink, never an empty frame */
+#opening .ocard.blank{background:linear-gradient(180deg,#0c0f0a,#080a07)}
+#opening .ocard.blank i{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;
+  border:2px solid var(--ink11);opacity:.9}
+#opening .ocard.blank.t1 i{border-color:rgba(232,146,12,.35)}
+#opening .ocard.blank.t2 i{border-color:rgba(77,127,224,.4)}
 #opening.part .ohead,#opening.part .ofoot{opacity:0;transition:opacity .18s ease}
 @media (prefers-reduced-motion: reduce){
   #opening .otrack.go1,#opening .otrack.go2{animation-duration:14s}

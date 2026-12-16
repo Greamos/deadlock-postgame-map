@@ -11958,7 +11958,14 @@
      Directions differ, so the strip's own two states differ: team 1 starts at 0 and stops at one copy left; team 2 starts
      one copy left and stops at 0. */
   var OROW = 6;                      // cards visible at once, six a side
-  var ROLL_MS = 1150, HOLD_MS = 620; // the stop, then the border per card every 90 ms, then a beat to see it
+  /* THE BEAT SHEET, in one place, because every one of these is a taste decision the owner will want to nudge.
+       ROLL_MS    how long the strips slide to their stop
+       STEP_MS    the gap between one card's border and the next — the colour travelling along the row
+       REVEAL_MS  the pause before "these are the teams" fades in
+       HOLD_MS    how long that line sits there before the sheet parts
+       PART_MS    how long the parting (and the page rising behind it) takes
+     Slower than it was: 1.15 s of roll and a 0.62 s hold read as a glitch, not a reveal. */
+  var ROLL_MS = 1600, STEP_MS = 150, REVEAL_MS = 900, HOLD_MS = 2500, PART_MS = 820;
   function openingShell(){
     var host = document.getElementById("oCards");
     if (!host) return [];
@@ -11974,9 +11981,20 @@
     OPEN.rows = Array.prototype.slice.call(host.querySelectorAll(".orow"));
     return OPEN.rows;
   }
-  function stripHtml(urls){
+  /* A CARD ALWAYS HAS SOMETHING IN IT. This used to emit <img src=""> for a spare slot, and an empty source paints an empty
+     frame with a border — the blank boxes the owner saw in a four-a-side mode, where two of each six have no player. A
+     slot with no agent is a plate in its faction's ink with the faction's mark on it, which says "no one here" instead of
+     "this did not load". */
+  function stripHtml(urls, team){
     var out = "", i;
-    for (i = 0; i < urls.length; i++) out += '<div class="ocard"><img alt="" src="' + urls[i] + '"></div>';
+    for (i = 0; i < urls.length; i++){
+      out += urls[i]
+        // an image that never arrives must not leave an empty frame either: onerror turns the card into a plate, so a
+        // hero whose art the helper refuses (its host list is closed) reads as "no art", never as "did not load"
+        ? '<div class="ocard"><img alt="" src="' + urls[i] +
+          '" onerror="this.parentNode.classList.add(\'blank\')"></div>'
+        : '<div class="ocard blank t' + (team || 1) + '"><i></i></div>';
+    }
     return out;
   }
   /* twelve faces for a spinning strip: two copies of six different heroes, drawn from the released pool at an offset
@@ -12004,7 +12022,7 @@
       if (!track) return;
       track.classList.remove("land", "stopped");
       track.classList.remove("win", "t1", "t2");
-      track.innerHTML = stripHtml(spinStrip(offset, row));
+      track.innerHTML = stripHtml(spinStrip(offset, row), row + 1);
       track.style.transform = "";
       track.classList.remove("go1", "go2");
       void track.offsetWidth;
@@ -12013,17 +12031,31 @@
   }
   /* The landing: rebuild each strip as [strangers][the real six], then one decelerating move. */
   function openingLand(){
-    var roster = players.slice().sort(function(a, b){ return (a.player_slot || 0) - (b.player_slot || 0); });
+    /* THE PAGE'S OWN PLAYER OBJECTS, not the document's. By the time this runs `players[]` carries `slot`, `team`
+       normalised to 1|2, `hero` (the display name) and `icon` — the portrait URL, already resolved. Reading `hero_id`
+       off them returned undefined and landed twelve empty plates, which is what the last screenshot showed. */
+    var roster = players.slice().sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
     if (!OPEN.on || !OPEN.rows.length) return Promise.resolve();
+    /* WHICH ROW IS WHOSE, FROM THE RECORD ITSELF. Team values are 0/1 in a provider document and 1/2 in a record built
+       from a replay's board family, so "=== 2 is the second team" put all twelve in one strip whenever the document used
+       the other numbering — seen on a four-a-side record, where the top strip landed six empty plates. Group by whatever
+       the two distinct values ARE: the lower one is row 0, the higher one row 1. */
+    var teamVals = [];
+    roster.forEach(function(p){
+      var t = Number(p.team);
+      if (teamVals.indexOf(t) < 0) teamVals.push(t);
+    });
+    teamVals.sort(function(a, b){ return a - b; });
+    var rowOf = function(p){ var i = teamVals.indexOf(Number(p.team)); return i < 0 ? 0 : i; };
     var perTeam = [0, 0];
-    roster.forEach(function(p){ perTeam[Number(p.team) === 2 ? 1 : 0]++; });
+    roster.forEach(function(p){ perTeam[rowOf(p) === 1 ? 1 : 0]++; });
     var who = document.getElementById("oWho"), note = document.getElementById("oNote"),
         sheet = document.querySelector("#opening .osheet");
     if (who) who.textContent = roster.length + " players \u00b7 " + (DURATION ? fmt(DURATION) : "");
     if (sheet) sheet.classList.add("done");
     if (note) note.textContent = "landing";
     var heroOf = function(p){
-      return HERO_ICON[p.hero_id] || HERO_CARD[HERO_NAME[p.hero_id]] || "";
+      return p.icon || HERO_ICON[p.hero_id] || HERO_CARD[HERO_NAME[p.hero_id]] || "";
     };
     var pool = OPEN.pool.length ? OPEN.pool : Object.keys(HERO_ICON).map(function(k){ return HERO_ICON[k]; });
     return new Promise(function(resolve){
@@ -12032,7 +12064,7 @@
       OPEN.rows.forEach(function(rowEl, row){
         var track = rowEl.querySelector(".otrack");
         if (!track) return;
-        var mine = roster.filter(function(p){ return (Number(p.team) === 2 ? 1 : 0) === row; });
+        var mine = roster.filter(function(p){ return (rowOf(p) === 1 ? 1 : 0) === row; });
         var real = [];
         for (var i = 0; i < OROW; i++){
           var p = mine[i];
@@ -12053,8 +12085,14 @@
         }
         track.classList.remove("go1", "go2");
         track.classList.add("land");
-        track.innerHTML = stripHtml(strangers.concat(real));
-        // team 1 arrives from the right (strip starts at 0, ends one copy left); team 2 mirrored
+        /* THE REAL SIX GO WHERE THE STRIP STOPS, and the two rows stop at opposite ends of their own strip:
+             row 0 rolls left, so it starts at 0 (strangers) and stops at -50% (the real six at 6..11);
+             row 1 rolls right, so it starts at -50% (strangers) and stops at 0 (the real six at 0..5).
+           Built the other way round — [strangers][real] for both — the rightwards row finished showing its strangers and
+           its borders were painted on cards that had already left the window, which is why the blue was never seen. */
+        track.innerHTML = row === 0
+          ? stripHtml(strangers.concat(real), row + 1)
+          : stripHtml(real.concat(strangers), row + 1);
         track.style.transform = row === 0 ? "translateX(0)" : "translateX(-50%)";
         void track.offsetWidth;
         need = Math.max(need, ROLL_MS);
@@ -12064,17 +12102,27 @@
         setTimeout(function(){
           track.style.transform = row === 0 ? "translateX(-50%)" : "translateX(0)";
           var cards = track.querySelectorAll(".ocard");
-          for (var c = OROW; c < OROW * 2; c++){
+          var first = row === 0 ? OROW : 0;                 // where the real six actually sit
+          for (var c = first; c < first + OROW; c++){
             (function(card, n){
               if (!card) return;
               setTimeout(function(){
                 card.classList.add("win", row === 0 ? "t1" : "t2");
-              }, n * 90 + row * 45);
-            })(cards[c], c - OROW);
+              }, n * STEP_MS + row * (STEP_MS / 2));
+            })(cards[c], c - first);
           }
         }, 30);
       });
-      setTimeout(resolve, ROLL_MS + 30 + 5 * 90 + HOLD_MS);
+      /* THE REVEAL LINE: "The Hidden King vs The Archmother", in the two factions' inks, a beat after the last border. */
+      setTimeout(function(){
+        var line = document.getElementById("oReveal");
+        if (!line) return;
+        line.innerHTML = '<b class="a">' + esc(teamLabel(1)) + '</b><em>vs</em><b class="b">' + esc(teamLabel(2)) + '</b>';
+        line.classList.add("on");
+        var note = document.getElementById("oNote");
+        if (note) note.textContent = "these are the teams";
+      }, ROLL_MS + 30 + 5 * STEP_MS + REVEAL_MS);
+      setTimeout(resolve, ROLL_MS + 30 + 5 * STEP_MS + REVEAL_MS + HOLD_MS);
     });
   }
   function openingHide(){
@@ -12084,14 +12132,24 @@
     if (OPEN.show){ clearTimeout(OPEN.show); OPEN.show = 0; }
     OPEN.on = false;
     if (!host) return;
-    /* IT OPENS UP: the two strips part along the seam and the sheet fades, revealing the page from the middle out. */
+    /* IT OPENS UP, SLOWLY. The two strips part along the seam and the sheet fades over 620 ms; the page underneath comes
+       up from nothing over the same stretch rather than being revealed as a rectangle that was there all along. Two
+       classes on <body> do it: `opening-reveal` holds the page at zero while the sheet is still covering it, `out` lets
+       it rise. Nothing here waits on a paint, so a slow frame costs fade time and not correctness. */
     host.classList.add("part");
     host.classList.remove("on");
+    try {
+      document.body.classList.add("opening-reveal");
+      requestAnimationFrame(function(){
+        document.body.classList.add("out");
+      });
+      setTimeout(function(){ document.body.classList.remove("opening-reveal", "out"); }, PART_MS + 140);
+    } catch (e) { /* no body: nothing to fade */ }
     setTimeout(function(){
       if (OPEN.on) return;
       host.hidden = true;
       host.classList.remove("part");
-    }, 360);
+    }, PART_MS);
   }
   function openingStart(id){
     if (!id) return;
@@ -12108,6 +12166,8 @@
       if (who) who.textContent = "waiting for the players";
       if (note) note.textContent = "the twelve heroes arrive with the match record";
       if (sheet) sheet.classList.remove("done");
+      var rev = document.getElementById("oReveal");
+      if (rev){ rev.classList.remove("on"); rev.innerHTML = ""; }
       host.classList.remove("part");
       host.hidden = false;
       void host.offsetWidth;
@@ -12116,6 +12176,12 @@
       openingEnsureHeroes().then(function(){
         if (!OPEN.on) return;
         OPEN.pool = openingPool();
+        if (!OPEN.pool.length){
+          // no table at all: a wheel of empty frames is worse than the page behind it
+          var line = document.getElementById("oNote");
+          if (line) line.textContent = "the hero table has not answered \u00b7 waiting for the record";
+          return;
+        }
         OPEN.off = (OPEN.off || 0) + 5;
         openingRoll(OPEN.off);
       });

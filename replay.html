@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=203">
+<link rel="stylesheet" href="replay.css?v=205">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -23,6 +23,9 @@
       <span class="m" id="oWho">waiting for the players</span>
     </div>
     <div class="ocards" id="oCards"></div>
+    <!-- THESE ARE THE TEAMS. The line that turns a slot machine into a versus: it fades in once the twelve have taken
+         their colours, says which two factions are on screen, and holds for a beat before the sheet parts. -->
+    <div class="oreveal" id="oReveal"></div>
     <div class="ofoot" id="oNote">the twelve heroes arrive with the match record</div>
   </div>
 </div>
@@ -909,6 +912,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=215"></script>
+<script src="js/page.js?v=220"></script>
 </body>
 </html>
