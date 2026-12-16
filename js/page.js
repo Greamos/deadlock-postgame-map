@@ -703,7 +703,7 @@
   // max-age: a table refreshed on the origin is invisible to a panel that fetched it a minute ago, which is how a
   // published fix looked exactly like the bug it fixed. Moving this number with the scripts is what makes a
   // release a release.
-  var ASSET_V = "192";
+  var ASSET_V = "193";   // 193: the bundled heroes table carries in_development/disabled, which the wheel filters on
   var VENDORED = { map: "assets/map.json?v=" + ASSET_V, heroes: "assets/heroes.json?v=" + ASSET_V,
                    items: "assets/items.json?v=" + ASSET_V };
   function bundledPath(url){
@@ -2296,6 +2296,7 @@
       var info = (res[0] && res[0].match_info) || {}, assets = res[1] || {}, heroes = res[2] || [];
       heroes.forEach(function(h){
         if (!h || !h.id) return;
+        noteHero(h);
         HERO_NAME[h.id] = h.name;
         // the game's own minimap hero icon; the small portrait is the fallback
         var im = h.images || {};
@@ -6991,6 +6992,7 @@
   }
 
   function showPicker(mode){
+    openingHide();                    // a picker over a spinning wheel is two answers to the same question
     PICK_MODE = mode === "other" ? "other" : "noid";
     if (PICK_MODE === "noid") PICK_ID = "";
     PICK_OPEN = PICK_MODE === "other";
@@ -7924,6 +7926,10 @@
   }
   function showWaiting(id, st){
     WAIT.id = id; WAIT.polls = 0;
+    /* THE PLATE IS THE ANSWER, SO THE WHEEL GOES. A box held by its provider window is not going to produce a roster in
+       the next second, and leaving twelve cards spinning over the plate that explains why is a spinner nobody can
+       cancel — the exact complaint the note was rewritten for. */
+    openingHide();
     var card = document.getElementById("waitcard");
     if (card) card.classList.add("on");
     var reason = document.getElementById("reason");
@@ -11823,6 +11829,10 @@
   function loadInto(id){
     var mine = ++LOAD_GEN;
     stopWaiting(true);                 // a wait from the previous match belongs to the previous match
+    /* THE CARDS COME UP BEFORE THE SHELL DOES. If this load is not finished in 220 ms the opening spins over the page
+       instead of leaving seven empty panes and a 00:00 clock to look at; a cached match finishes first and never sees
+       it. See the block on the opening, above the veil. */
+    openingStart(id);
     resetForMatch();
     restartLoop();
     /* THE FILES ANSWER FIRST. A set of artifacts for THIS id has already been read and indexed, so there is no helper
@@ -11881,6 +11891,225 @@
         startLoad(id, mine);                                        // nothing came: the provider is the last resort
       });
     });
+  }
+
+  /* ---------------- the opening: twelve cards until the record names them ----------------
+     WHAT THIS REPLACES. Opening a match used to show the page's own shell while the record was in the air: a header, seven
+     empty panes, a timeline reading 00:00 and nothing else — the state that looks most like a fault and least like
+     loading. Instead the twelve hero cards cycle through the game's own roster until the record arrives, then lock one
+     at a time to the players it named. It is the case-opening beat the owner asked for, and it is honest: a spin says
+     "we do not know yet" and the lock is the exact moment we do.
+
+     IT COSTS NOTHING WHEN IT IS NOT NEEDED. The sheet only appears if the load has not finished in 220 ms, so a cached
+     match never flashes it; a failed load takes it down and lets the reason or picker card have the screen.
+
+     WHICH IMAGES. `HERO_CARD` is filled from the heroes table, which `loadMatch` fetches alongside the record — so on a
+     cold document there is nothing to spin. One extra read of the same table fills it here (bundled copy first, so it is
+     a local file in every build), and the spin starts as soon as it lands. */
+  var OPEN = { on: false, lock: [], pool: [], show: 0, wanted: "", rows: [] };
+  /* WHO MAY APPEAR ON THE WHEEL. The heroes table ships unreleased heroes too, and their "art" is a black card with the
+     name set in it — the wheel came up showing GUNSLINGER and FORTUNA between real faces. The table says which ones they
+     are, exactly: `in_development` and `disabled` are true on every one of them. The bundled copy beside this page now
+     carries those two fields (it did not before, which is why the filter looked broken), so the pool is the released
+     roster whether the box or the bundled table answered. */
+  var HERO_PLAYABLE = [];
+  function noteHero(h){
+    if (!h || !h.id) return;
+    if (h.in_development === true || h.disabled === true) return;
+    if (HERO_PLAYABLE.indexOf(h.id) < 0) HERO_PLAYABLE.push(h.id);
+  }
+  function openingPool(){
+    var seen = {}, out = [];
+    var ids = HERO_PLAYABLE.length ? HERO_PLAYABLE : Object.keys(HERO_ICON);
+    ids.forEach(function(k){
+      var url = HERO_ICON[k];
+      if (!url || seen[url]) return;
+      seen[url] = 1;
+      out.push(url);
+    });
+    return out;
+  }
+  function openingEnsureHeroes(){
+    if (openingPool().length >= 12) return Promise.resolve(true);
+    return getJSON(API + "/assets/heroes", TTL_ASSET).then(function(list){
+      (list || []).forEach(function(h){
+        if (!h || !h.id) return;
+        HERO_NAME[h.id] = h.name;
+        var im = h.images || {};
+        HERO_ICON[h.id] = imgSrc(im.minimap_image_webp || im.minimap_image || im.icon_image_small_webp || im.icon_image_small || "");
+        HERO_CARD[h.name] = imgSrc(im.icon_hero_card_webp || im.icon_hero_card ||
+                                   im.top_bar_vertical_image_webp || im.top_bar_vertical_image || "");
+        noteHero(h);
+      });
+      return true;
+    }, function(){ return false; });
+  }
+
+  /* TWO STRIPS, ROLLING OPPOSITE WAYS.
+     The Hidden King's strip runs right to left, The Archmother's left to right — one round of the wheel each, so the two
+     halves of the versus read as two machines rather than one list. Each strip is twelve cards: two copies of six, so a
+     `-50%` translate is a seamless loop and the CSS animation can run for as long as the record takes without a timer in
+     JS to drive it.
+
+     THE SECRET LINE-UP. When the roster lands, each strip is REBUILT as `[six strangers][the six real agents]` and given
+     one more move — a decelerating one — so the real six arrive from the direction the strip was already travelling and
+     stop exactly aligned in the window. That is the "lined up one revolution early" the owner asked for: the players are
+     never swapped in on screen, they are the next thing the wheel was always going to bring.
+     Directions differ, so the strip's own two states differ: team 1 starts at 0 and stops at one copy left; team 2 starts
+     one copy left and stops at 0. */
+  var OROW = 6;   // cards visible at once, six a side
+  function openingShell(){
+    var host = document.getElementById("oCards");
+    if (!host) return [];
+    if (OPEN.rows.length) return OPEN.rows;
+    var html = "", row, i;
+    for (row = 0; row < 2; row++){
+      html += '<div class="orow t' + (row + 1) + '">' +
+        '<span class="otag"><i></i>' + esc(teamLabel(row + 1)) + '</span>' +
+        '<div class="oview"><div class="otrack"></div></div>' +
+      '</div>';
+    }
+    host.innerHTML = html;
+    OPEN.rows = Array.prototype.slice.call(host.querySelectorAll(".orow"));
+    return OPEN.rows;
+  }
+  function stripHtml(urls){
+    var out = "", i;
+    for (i = 0; i < urls.length; i++) out += '<div class="ocard"><img alt="" src="' + urls[i] + '"></div>';
+    return out;
+  }
+  /* twelve faces for a spinning strip: two copies of six different heroes, drawn from the released pool at an offset
+     that moves each time, so two matches never open on the same six */
+  function spinStrip(offset){
+    var pool = OPEN.pool, out = [], i;
+    if (!pool.length) return [];
+    for (i = 0; i < OROW * 2; i++) out.push(pool[(offset + i) % pool.length]);
+    return out;
+  }
+  function openingRoll(offset){
+    OPEN.rows.forEach(function(rowEl, row){
+      var track = rowEl.querySelector(".otrack");
+      if (!track) return;
+      track.classList.remove("land");
+      track.innerHTML = stripHtml(spinStrip(offset + row * 3));
+      track.style.transform = "";
+      track.classList.remove("go1", "go2");
+      void track.offsetWidth;
+      track.classList.add(row === 0 ? "go1" : "go2");
+    });
+  }
+  /* The landing: rebuild each strip as [strangers][the real six], then one decelerating move. */
+  function openingLand(){
+    var roster = players.slice().sort(function(a, b){ return (a.player_slot || 0) - (b.player_slot || 0); });
+    if (!OPEN.on || !OPEN.rows.length) return Promise.resolve();
+    var perTeam = [0, 0];
+    roster.forEach(function(p){ perTeam[Number(p.team) === 2 ? 1 : 0]++; });
+    var who = document.getElementById("oWho"), note = document.getElementById("oNote"),
+        sheet = document.querySelector("#opening .osheet");
+    if (who) who.textContent = roster.length + " players \u00b7 " + (DURATION ? fmt(DURATION) : "");
+    if (sheet) sheet.classList.add("done");
+    if (note) note.textContent = "landing";
+    var heroOf = function(p){
+      return HERO_ICON[p.hero_id] || HERO_CARD[HERO_NAME[p.hero_id]] || "";
+    };
+    var pool = OPEN.pool.length ? OPEN.pool : Object.keys(HERO_ICON).map(function(k){ return HERO_ICON[k]; });
+    return new Promise(function(resolve){
+      if (!roster.length){ resolve(); return; }
+      var need = 0;
+      OPEN.rows.forEach(function(rowEl, row){
+        var track = rowEl.querySelector(".otrack");
+        if (!track) return;
+        var mine = roster.filter(function(p){ return (Number(p.team) === 2 ? 1 : 0) === row; });
+        var real = [];
+        for (var i = 0; i < OROW; i++){
+          var p = mine[i];
+          var url = p ? heroOf(p) : "";
+          if (!url){
+            // a spare slot in a mode with fewer than six a side: a dark plate, never a stranger
+            real.push("");
+          } else {
+            real.push(url);
+          }
+        }
+        // six strangers that are not on this team, so the line-up is visibly "not these"
+        var strangers = [], k = 0;
+        while (strangers.length < OROW){
+          var cand = pool[(k++ + row * 7) % pool.length];
+          if (!cand || real.indexOf(cand) >= 0) continue;
+          strangers.push(cand);
+        }
+        track.classList.remove("go1", "go2");
+        track.classList.add("land");
+        track.innerHTML = stripHtml(strangers.concat(real));
+        // team 1 arrives from the right (strip starts at 0, ends one copy left); team 2 mirrored
+        track.style.transform = row === 0 ? "translateX(0)" : "translateX(-50%)";
+        void track.offsetWidth;
+        need = Math.max(need, 900);
+        setTimeout(function(){
+          track.style.transform = row === 0 ? "translateX(-50%)" : "translateX(0)";
+          var cards = track.querySelectorAll(".ocard");
+          for (var c = OROW; c < cards.length; c++) cards[c].classList.add("win", row === 0 ? "t1" : "t2");
+        }, 30);
+      });
+      setTimeout(resolve, need + 60);
+    });
+  }
+  function openingHide(){
+    var host = document.getElementById("opening");
+    OPEN.lock.forEach(function(t){ clearTimeout(t); });
+    OPEN.lock = [];
+    if (OPEN.show){ clearTimeout(OPEN.show); OPEN.show = 0; }
+    OPEN.on = false;
+    if (!host) return;
+    /* IT OPENS UP: the two strips part along the seam and the sheet fades, revealing the page from the middle out. */
+    host.classList.add("part");
+    host.classList.remove("on");
+    setTimeout(function(){
+      if (OPEN.on) return;
+      host.hidden = true;
+      host.classList.remove("part");
+    }, 360);
+  }
+  function openingStart(id){
+    if (!id) return;
+    OPEN.wanted = String(id);
+    if (MATCH.loaded && String(MATCH.id) === String(id)) return;   // already drawn: nothing to open
+    openingHide();
+    OPEN.show = setTimeout(function(){
+      if (OPEN.wanted !== String(id)) return;
+      var host = document.getElementById("opening");
+      if (!host) return;
+      openingShell();
+      var who = document.getElementById("oWho"), note = document.getElementById("oNote"),
+          sheet = document.querySelector("#opening .osheet");
+      if (who) who.textContent = "waiting for the players";
+      if (note) note.textContent = "the twelve heroes arrive with the match record";
+      if (sheet) sheet.classList.remove("done");
+      host.classList.remove("part");
+      host.hidden = false;
+      void host.offsetWidth;
+      host.classList.add("on");
+      OPEN.on = true;
+      openingEnsureHeroes().then(function(){
+        if (!OPEN.on) return;
+        OPEN.pool = openingPool();
+        OPEN.off = (OPEN.off || 0) + 5;
+        openingRoll(OPEN.off);
+      });
+      /* A WHEEL WITH NO EXPLANATION IS A HANG. If nothing has landed in twelve seconds the line under the strips says
+         what is actually happening, in the page's own words — the strips keep rolling, because they are the honest
+         picture of "we still do not know", but the reader is told whether it is the network, the box or the provider.
+         The reason and waiting cards take the opening down when they have real news, so this only ever appears over a
+         load that is genuinely slow. */
+      OPEN.lock.push(setTimeout(function(){
+        if (!OPEN.on) return;
+        var line = document.getElementById("oNote");
+        if (!line) return;
+        line.textContent = LOCAL.ok
+          ? "the box has not named the players yet \u00b7 still asking"
+          : "no helper answered \u00b7 asking the provider for the record";
+      }, 12000));
+    }, 220);
   }
 
   /* ---------------- the versus veil ----------------
@@ -12091,7 +12320,15 @@
       paintAll();
       paintStats();
       if (VIEW === "board") renderBoard();
-      veilShow();                    // the versus sheet, over a map that is already drawn behind it
+      /* THE CARDS ARE THE REVEAL, when they were seen. If the opening was on screen it has already shown the twelve
+         heroes landing one at a time; playing the versus sheet over it would be the same roster twice in a row, so the
+         sheet is skipped and the page simply appears. A load fast enough to arrive before the opening (220 ms) keeps
+         the sheet — that is the case the sheet was designed for. */
+      var sawOpening = OPEN.on;
+      openingLand().then(function(){
+        openingHide();
+        if (!sawOpening) veilShow();   // the versus sheet, over a map that is already drawn behind it
+      });
       fetchNames();                  // never awaited: a name arrives when it arrives, and its absence changes nothing
       restartLoop();                 // one chain, restarted: never a second one beside it
       /* AND THE READER'S PLACE, when this load is an upgrade of a match they were already watching. The clock goes
@@ -12111,6 +12348,7 @@
          load is an upgrade attempt, and covering a readable scoreboard with "the provider did not answer" would throw
          away the thing the reader opened the panel for. The note keeps saying what the box is doing instead. */
       if (DRAWN[String(id)]){ paintNote(id, null); return; }
+      openingHide();                 // no roster is coming: the reason card behind it says why
       var line = document.getElementById("matchLine");
       if (line) line.textContent = "Match " + id + " \u00b7 not loaded";
       // A 429 is not a missing match: the provider is well and asking us to slow down, which is a different thing to

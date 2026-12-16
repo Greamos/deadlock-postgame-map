@@ -4,11 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=196">
+<link rel="stylesheet" href="replay.css?v=202">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
 <div id="vsveil" hidden></div>
+<!-- ============ THE OPENING ============
+     What a match looks like while the page does not know who played it: twelve hero cards cycling through the game's own
+     roster, two rows of six, spinning until the record names the players and then locking card by card — the case-opening
+     beat the owner asked for, and a better answer than the empty shell the page used to show (a header, seven empty
+     panes and a timeline reading 00:00). It is not a progress bar and never claims to be one: the spin says "we do not
+     know yet", and the lock is the moment the record arrives. It costs nothing when the record is already cached,
+     because it only appears if the load takes longer than a quarter of a second. -->
+<div id="opening" hidden>
+  <div class="osheet">
+    <div class="ohead">
+      <span class="k">opening</span>
+      <span class="m" id="oWho">waiting for the players</span>
+    </div>
+    <div class="ocards" id="oCards"></div>
+    <div class="ofoot" id="oNote">the twelve heroes arrive with the match record</div>
+  </div>
+</div>
 <div class="wrap">
 
 <header class="top">
@@ -892,6 +909,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=206"></script>
+<script src="js/page.js?v=214"></script>
 </body>
 </html>

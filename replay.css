@@ -750,11 +750,27 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .mode .mtx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc .mode .mnum{flex:0 0 auto}
 .pc .kda{flex:0 0 auto}
-.bteam .rows{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
-.bteam .rows::-webkit-scrollbar{width:5px}
-.bteam .rows::-webkit-scrollbar-thumb{background:var(--ink11)}
+/* SIX ROWS, SIX SHARES OF THE PANEL — no scrollbar, and the two halves on the same lines.
+   The list used to be a flex column whose rows were `flex:0 0 auto` with a 52px floor, so a row carrying an award line
+   and a build line was taller than the floor, six of them outgrew the panel, and the last one was cut off behind a
+   scrollbar — the "not all six fit" the owner saw at 2560x1440, with the left and right columns drifting apart because
+   each sized its own rows. A grid with 1fr rows makes every row the same height in both halves BY CONSTRUCTION, and
+   nothing can overflow: a row that needs more room clips its least important line instead of pushing the last player
+   out of the panel. `minmax(0,1fr)` is what allows the row to shrink below its content; without it a grid row refuses
+   and the old overflow comes back. */
+.bteam .rows{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden;
+  display:grid;grid-auto-rows:minmax(0,1fr);grid-auto-flow:row}
+/* A ROW IS TWO LINES, NOT FOUR. It carried a build line and an ability line as well, and with six rows sharing the panel
+   those two overflowed their row and printed over the next player — the "not all six fit, and the heights are off" the
+   owner saw. The board is a scoreboard: face, name, souls, K/D/A, awards, and the damage line when the view is farm or
+   damage. The build and the abilities are one press away in the Player tab, which shows them at a size that can be read.
+   `.kit` and `.mode` are still rendered (the Player tab and the legend use them); they are simply not drawn in these
+   rows. */
+.bteam .rows .pc{grid-template-rows:auto auto;overflow:hidden}
+.bteam .rows .pc .kit,.bteam .rows .pc .mode{display:none}
 .pc{display:grid;grid-template-columns:var(--pcol) minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;gap:2px 9px;
-  align-content:center;align-items:center;width:100%;flex:0 0 auto;min-height:52px;text-align:left;padding:6px 10px;border:0;
+  align-content:center;align-items:center;width:100%;flex:0 0 auto;min-height:0;overflow:hidden;
+  text-align:left;padding:4px 10px;border:0;
   border-bottom:1px solid var(--ink03);background:transparent;color:var(--ink67);cursor:pointer;font-family:var(--f-sans)}
 .pc:hover{background:var(--ink03);color:var(--ink)}
 .pc .face{grid-row:1 / span 2;width:var(--face);height:var(--face);border-radius:50%;display:block;object-fit:cover;
@@ -1459,3 +1475,90 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
   opacity:.55;transition:opacity .7s ease;
   background:radial-gradient(60% 50% at 50% 50%,rgba(255,239,215,.10) 0%,rgba(255,239,215,.03) 42%,transparent 72%)}
 #vsveil.open .glow{opacity:0}
+
+/* ============ THE OPENING: two strips, rolling opposite ways ============
+   A slot machine, not a spinner. The Hidden King's strip runs right to left and The Archmother's left to right; each is
+   twelve cards (two copies of six) so a `-50%` translate loops seamlessly, and the CSS carries the motion so no timer in
+   JS has to babysit it. When the record lands the strip is REBUILT as [six strangers][the real six] and given one
+   decelerating move, so the agents arrive out of the direction the wheel was already going and stop aligned.
+
+   The surface is split down the middle the way the versus sheet is: amber above the seam, sapphire below it, a hard ink
+   line between them, halftone dots over both halves and a VS badge on the seam — comic-book, which is the register the
+   design is already written in. */
+#opening{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;
+  background:#050604;opacity:0;transition:opacity .3s ease;overflow:hidden}
+#opening.on{opacity:1}
+#opening[hidden]{display:none}
+/* the split: two fields meeting on a hard line, each with its own halftone, plus the page's grain on top */
+#opening::before{content:"";position:absolute;inset:0;
+  background:
+    radial-gradient(900px 520px at 8% -10%,rgba(232,146,12,.30) 0%,rgba(232,146,12,.06) 55%,transparent 75%),
+    radial-gradient(900px 520px at 92% 110%,rgba(77,127,224,.32) 0%,rgba(77,127,224,.07) 55%,transparent 75%),
+    linear-gradient(180deg,#0d1108 0%,#0a0d07 46%,#080a0c 54%,#060709 100%);
+  pointer-events:none}
+#opening::after{content:"";position:absolute;left:0;right:0;top:50%;height:2px;transform:translateY(-1px);
+  background:linear-gradient(90deg,transparent,var(--ink20) 12%,var(--ink44) 50%,var(--ink20) 88%,transparent);
+  pointer-events:none}
+/* halftone: comic-book dots that sit UNDER the cards, densest toward the seam */
+#opening .ohalf{display:none}
+#opening .osheet{position:relative;display:flex;flex-direction:column;gap:18px;align-items:center;
+  width:min(1120px,94vw);z-index:1}
+#opening .osheet::before{content:"";position:absolute;left:-6%;right:-6%;top:-24px;bottom:-24px;z-index:-1;
+  background-image:radial-gradient(rgba(255,239,215,.16) 1px,transparent 1.6px);
+  background-size:7px 7px;opacity:.5;pointer-events:none;
+  -webkit-mask-image:linear-gradient(180deg,transparent,#000 18%,#000 82%,transparent);
+  mask-image:linear-gradient(180deg,transparent,#000 18%,#000 82%,transparent)}
+#opening .ohead{display:flex;align-items:baseline;gap:12px}
+#opening .k{font-family:var(--f-block);font-size:9px;letter-spacing:2.6px;text-transform:uppercase;color:var(--brand)}
+#opening .m{font-family:var(--f-block);font-size:9px;letter-spacing:1.6px;text-transform:uppercase;color:var(--ink44)}
+#opening .ocards{display:flex;flex-direction:column;gap:22px;width:100%;align-items:center}
+/* ONE ROW PER FACTION: the tag sits on the outer edge, the window runs inward toward the seam */
+#opening .orow{display:flex;align-items:center;justify-content:center;gap:18px;width:100%;
+  transition:transform .36s ease,opacity .36s ease}
+#opening .orow.t2{margin-top:2px}
+#opening .otag{display:flex;align-items:center;gap:8px;font-family:var(--f-block);font-size:9px;letter-spacing:2.2px;
+  text-transform:uppercase;white-space:nowrap;flex:0 0 auto;min-width:170px}
+#opening .otag i{width:8px;height:8px;flex:0 0 8px}
+#opening .orow.t1{flex-direction:row-reverse}
+#opening .orow.t1 .otag{color:var(--amber);justify-content:flex-end}
+#opening .orow.t1 .otag i{background:var(--amber)}
+#opening .orow.t2 .otag{color:var(--sapphire)}
+#opening .orow.t2 .otag i{background:var(--sapphire)}
+/* THE WINDOW: six cards wide, clipped, with an ink rule top and bottom so it reads as a machine */
+/* SIX IN THE WINDOW, NOT "WHATEVER FITS". The window is exactly six cards and five gaps wide, so the landing's half-strip
+   move puts the six real agents in it and nothing else — left to `flex:1` the window took eight and the line-up arrived
+   with two strangers still standing beside it. */
+#opening .oview{position:relative;flex:0 0 auto;overflow:hidden;height:calc(var(--ocard-w,112px) + 10px);
+  width:calc(6 * var(--ocard-w,112px) + 5 * 10px);
+  padding:5px 0;border-top:1px solid var(--ink11);border-bottom:1px solid var(--ink11)}
+#opening .otrack{display:flex;gap:10px;width:max-content;will-change:transform}
+#opening .ocard{position:relative;flex:0 0 var(--ocard-w,112px);width:var(--ocard-w,112px);height:var(--ocard-w,112px);
+  border:2px solid var(--ink11);background:#0b0d09;overflow:hidden}
+#opening .ocard img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;display:block;
+  filter:saturate(.9) brightness(.92)}
+/* the roll: one copy of six per loop, linear, so a strip of twelve cards never shows a seam */
+#opening .otrack.go1{animation:oRollL 5.5s linear infinite}
+#opening .otrack.go2{animation:oRollR 6.5s linear infinite}
+@keyframes oRollL{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes oRollR{from{transform:translateX(-50%)}to{transform:translateX(0)}}
+/* the stop: the same distance, eased out, so the agents slide in and settle instead of snapping */
+#opening .otrack.land{animation:none;transition:transform .9s cubic-bezier(.10,.72,.06,1)}
+/* a card that won its place wears its faction's colour */
+#opening .ocard.win{border-color:var(--ink27)}
+#opening .ocard.win.t1{box-shadow:inset 0 0 0 2px var(--amber),0 0 18px rgba(232,146,12,.28)}
+#opening .ocard.win.t2{box-shadow:inset 0 0 0 2px var(--sapphire),0 0 18px rgba(77,127,224,.3)}
+#opening .ocard.win::after{content:"";position:absolute;inset:0;background:rgba(255,239,215,.30);
+  animation:oFlash .55s ease-out forwards}
+@keyframes oFlash{0%{opacity:.85}100%{opacity:0}}
+#opening .ofoot{font-family:var(--f-block);font-size:8px;letter-spacing:1.7px;text-transform:uppercase;color:var(--ink27)}
+#opening .osheet.done .ofoot,#opening .osheet.done .m{color:var(--ink44)}
+/* AND IT OPENS UP: the strips part along the seam, the sheet fades, the page is revealed from the middle out */
+#opening.part{opacity:0}
+#opening.part .orow.t1{transform:translateY(-52px)}
+#opening.part .orow.t2{transform:translateY(52px)}
+#opening.part .ohead,#opening.part .ofoot{opacity:0;transition:opacity .18s ease}
+@media (prefers-reduced-motion: reduce){
+  #opening .otrack.go1,#opening .otrack.go2{animation-duration:14s}
+  #opening .otrack.land{transition-duration:.3s}
+  #opening .ocard.win::after{animation:none;opacity:0}
+}
