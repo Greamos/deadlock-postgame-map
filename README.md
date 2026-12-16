@@ -55,8 +55,8 @@ broken while doing nothing wrong. If the button never appears, another mod won t
 free number (`pak01` → `pak02` → …). In the mod's own project, `python3 tools/pak_slot.py --status` prints every pak
 that ships that page, lowest first, and `--set N` moves this mod with backups.
 
-**Running QOLLOCK?** You already have this. Since 2026-12-12 QOLLOCK ships this page inside its own pak — the map
-button, this board and Sage's tracker — so installing this pak on top replaces QOLLOCK's post-game page with the
+**Running QOLLOCK?** You already have this. QOLLOCK has shipped this page inside its own pak since 2026-12-12, and
+both buttons since its 2026-12-16 merge, so installing this pak on top replaces QOLLOCK's post-game page with the
 plain one and gains nothing.
 
 ### Deadlock Mod Manager
@@ -112,7 +112,7 @@ collected, and an account that is not friends with one of its bots only has part
 |---|---|
 | `replay.html` | the document: markup, a fault reporter, and three script tags |
 | `js/core.js` | the projection and small helpers |
-| `js/page.js` | the page (one IIFE); loaded behind `?v` so a re-open costs the 51 KB document, not this |
+| `js/page.js` | the page (one IIFE); loaded behind `?v` so a re-open costs the 64 KB document, not this |
 | `replay.css` | the stylesheet; four base64 fonts dominate it |
 | `assets/` | the map, hero and item tables, pruned to the fields the page reads, so it draws with no network |
 | `CONTRACT.md` | the five calls and thirteen families a page must answer to be a design here — how the second board joined, and how a third would |
