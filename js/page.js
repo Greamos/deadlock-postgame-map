@@ -11092,6 +11092,12 @@
     });
     var swVeil = document.getElementById("swVeil");
     if (swVeil) swVeil.classList.toggle("on", VEIL_EASE);
+    /* ONE SECOND IN, WHILE IT IS COVERED. At 00:00 the record has nothing to draw yet — no marker has a sample behind it
+       and the band is empty — so the sheet would uncover a map that fills in after the reader is already looking at it.
+       Seeking to 00:01 puts the twelve players on the map, the band on its first column and the panes on their first
+       rows, all behind the sheet; the cleanup below rewinds to 00:00 before playback starts, so the match is watched
+       from its beginning and nothing is skipped. */
+    try { if (DURATION > 1) seekTo(1); } catch (e) { /* no timeline yet */ }
     // the clock waits: the map is warm behind the sheet and nobody has looked at it yet
     if (!veilUp){ veilWasPlaying = playing; veilUp = true; }
     playing = false;
@@ -11124,6 +11130,8 @@
         document.body.classList.remove("veiling");
         document.body.classList.remove("veil-open");
       } catch (e) { /* no body */ }
+      // back to the first frame before it plays: the second shown while covered is a preview, not a head start
+      try { if (clockT !== 0) seekTo(0); } catch (e) { /* no timeline */ }
       // the sheet is gone: whoever was playing when it went up plays again, and only then
       if (veilUp){
         veilUp = false;
