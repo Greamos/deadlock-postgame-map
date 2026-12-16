@@ -250,23 +250,63 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 
 /* which match? — the same plate as the reason card, left-aligned because it holds a list and an input. It is a
    different question from the card next door: that one is about a match we know, this one is about not knowing which */
-/* the waiting card: what the companion is doing, an INDETERMINATE bar (it reports no progress, so none is drawn),
-   and its own countdown. Same plate as the other two. */
+/* the waiting card: what the helper is doing, its own steps, and a bar that counts the STAGES it reports. Same plate
+   as the other two, a size bigger because this is the one card read while waiting rather than skimmed. */
 .waiter{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,5,.93);z-index:21}
 .waiter.on{display:flex}
-.waiter .card{width:340px;padding:20px 20px 18px;border:1px solid var(--ink11);
+.waiter .card{width:470px;padding:22px 22px 20px;border:1px solid var(--ink11);
   background:linear-gradient(180deg,#0d100a,#080a07);text-align:left}
-.waiter .code{font-family:var(--f-block);font-size:8.5px;letter-spacing:2px;text-transform:uppercase;color:var(--ink27)}
-.waiter h3{font-family:var(--f-block);font-size:12px;letter-spacing:1.8px;text-transform:uppercase;margin:9px 0 7px}
-.waiter p{margin:0;font-size:11.5px;color:var(--ink44);line-height:1.6}
-.waiter .bar{position:relative;height:2px;background:var(--ink06);overflow:hidden;margin:13px 0 0}
-.waiter .bar i{position:absolute;top:0;bottom:0;width:36%;background:var(--brand);animation:waitSlide 1.2s ease-in-out infinite}
+.waiter .code{font-family:var(--f-block);font-size:9px;letter-spacing:2px;text-transform:uppercase;color:var(--brand)}
+.waiter h3{font-family:var(--f-block);font-size:13px;letter-spacing:1.8px;text-transform:uppercase;margin:10px 0 9px}
+.waiter p{margin:0;font-size:12.5px;color:var(--ink44);line-height:1.62}
+/* THE STEPS. One line per stage the helper names, the reached one in brand ink with a filled dot, the ones after it
+   in the muted ink. It is the same word the helper used (`noted`, `metadata`, `demo`, `partial`), so the list is a
+   reading and not a progress bar with words next to it. */
+.waiter .wsteps{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:4px 12px}
+.waiter .wsteps li{font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;text-transform:uppercase;
+  color:var(--ink27);position:relative;padding-left:11px}
+.waiter .wsteps li::before{content:"";position:absolute;left:0;top:3px;width:5px;height:5px;border-radius:50%;
+  border:1px solid var(--ink27)}
+.waiter .wsteps li.done{color:var(--ink44)}
+.waiter .wsteps li.done::before{background:var(--ink44);border-color:var(--ink44)}
+.waiter .wsteps li.now{color:var(--brand)}
+.waiter .wsteps li.now::before{background:var(--brand);border-color:var(--brand);box-shadow:0 0 6px rgba(95,230,158,.6)}
+.waiter .bar{position:relative;height:6px;background:var(--ink06);overflow:hidden;margin:14px 0 0}
+.waiter .bar i{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(95,230,158,.55);
+  transition:width .4s ease}
+.waiter .bar.unk i{width:36%;animation:waitSlide 1.2s ease-in-out infinite}
 @keyframes waitSlide{0%{left:-36%}100%{left:100%}}
-@media (prefers-reduced-motion: reduce){.waiter .bar i{animation:none;left:0;width:100%;opacity:.45}}
+@media (prefers-reduced-motion: reduce){.waiter .bar.unk i{animation:none;left:0;width:100%;opacity:.45}}
 .waiter .actions{display:flex;gap:6px;margin-top:14px}
 .waiter .retry{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;
   padding:6px 12px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer}
 .waiter .retry:hover{color:var(--brand);border-color:rgba(95,230,158,.4)}
+
+/* THE NOTE UNDER THE TITLE, in the mockup's own grammar (`docs/design/optifine-map-mockup.html`): a hairline band,
+   an 8px block-font state word in the brand ink the header's `.k` uses, a flat bar whose fill is the amber the design
+   gives every progress bar, one line of `--ink44` prose at 12px, and the helper's numbers in 8px `--ink27`. Nothing
+   rounded, nothing glowing, no new colour: a state word, a fill, a sentence. Hidden by the `hidden` attribute, so a
+   match that is complete costs no pixels — not an empty 24px band on every open. */
+.psnote{flex:0 0 auto;display:flex;align-items:center;gap:12px;height:24px;padding:0 2px;
+  border-top:1px solid var(--ink06);border-bottom:1px solid var(--ink06)}
+.psnote[hidden]{display:none}
+.psnote .pnstate{font-family:var(--f-block);font-size:8px;letter-spacing:2px;text-transform:uppercase;
+  color:var(--brand);flex:0 0 auto;min-width:92px}
+.psnote.warn .pnstate{color:var(--warn)}
+.psnote .pnbar{position:relative;flex:0 0 150px;height:6px;background:var(--ink06);overflow:hidden}
+.psnote .pnbar i{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(95,230,158,.55);
+  transition:width .45s ease}
+.psnote.warn .pnbar i{background:rgba(232,146,12,.65)}
+.psnote .pnbar.unk i{width:30%;animation:noteSlide 1.4s ease-in-out infinite}
+@keyframes noteSlide{0%{left:-30%}100%{left:100%}}
+@media (prefers-reduced-motion: reduce){.psnote .pnbar.unk i{animation:none;left:0;width:100%;opacity:.45}}
+.psnote .pnword{font-size:12px;color:var(--ink44);line-height:1;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;min-width:0;flex:1 1 auto}
+.psnote .pnmeta{font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase;
+  color:var(--ink27);flex:0 0 auto;white-space:nowrap}
+.psnote .pnx{background:transparent;border:0;color:var(--ink27);cursor:pointer;font-family:var(--f-block);
+  font-size:12px;line-height:1;padding:0 4px;flex:0 0 auto}
+.psnote .pnx:hover{color:var(--ink)}
 .picker{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,5,.93);z-index:21}
 .picker.on{display:flex}
 .picker .card{width:372px;padding:20px 20px 18px;border:1px solid var(--ink11);
@@ -450,6 +490,14 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .tl .head .clock{font-family:var(--f-display);font-size:15px;letter-spacing:1px;margin-left:6px}
 .tl .head .clock small{font-family:var(--f-block);font-size:9px;color:var(--ink27)}
 .tl .head .sep{flex:1}
+/* A RECORD WITH NO PER-SECOND SERIES GETS NO BAND, and says so in the head. The blocks and the twelve portraits stay:
+   a final soul total is the record's own number. The lead curve does not, because it would be that one number drawn
+   forty times — the shape of nothing. */
+.tl .head .tlnote{font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;text-transform:uppercase;
+  color:var(--ink20);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:44ch}
+.tl .head .tlnote:empty{display:none}
+.tl.noseries .graph{display:none}
+.tl.noseries .band{border-top:1px solid var(--ink06)}
 .tl .head select{font-family:var(--f-block);font-size:9px;letter-spacing:1.2px;background:#0d1009;color:var(--ink67);
   border:1px solid var(--ink11);padding:4px 5px}
 
@@ -803,7 +851,7 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
    is the whole reason the shrunk map and the full-size one are the same picture: the art, the ink groups, the HTML
    markers and the pings all compute from a 1000 x 1000 user space or from a percentage of that square, so nothing
    re-projects when the box changes and nothing can drift out of alignment with anything else. */
-.viewwrap{flex:1 1 auto;min-height:0;min-width:0;display:flex;gap:9px}
+.viewwrap{flex:1 1 auto;min-height:0;min-width:0;display:flex;gap:9px;position:relative}
 .viewwrap > .stage{flex:1 1 auto;min-width:0}
 .wrap[data-view="board"] .board,
 .wrap[data-view="player"] #pvPlayer,
@@ -815,6 +863,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
    waiter, picker) stay, because those are what a reader needs when nothing can be drawn. */
 .wrap.no-map .plotWrap,.wrap.no-map .legend,.wrap.no-map .dockcap{display:none}
 .wrap.no-map #views button[data-v="map"]{display:none}
+/* A CARD CANNOT HANG ON A 16px STRIP. Off the map tab the stage is a 306px rail and its map box is the toolbar alone,
+   so `.reason`, `.waiter` and `.picker` — `position:absolute;inset:0` against that box — measured 306x16 while their
+   own plate was 263px tall: centered in 16px, the plate sat at y = -70 and `overflow:hidden` on `.mapbox` left one
+   clipped line of the paragraph at the top of the rail (2026-12-16, seen in game as "…been ingested; anything much
+   older than that is"). Making the map box static there moves the containing block up to `.viewwrap` — which is the
+   whole view area — and the same markup is a full centered plate on all five tabs. On the map tab the map box keeps
+   `position:relative`, where covering the map is exactly right. */
+.wrap:not([data-view="map"]) .mapbox{position:static}
 #mapNote{color:var(--warn)}
 /* The dock is a COLUMN, not a picture: the minimap on top, and the same seven side panes the map view has on its
    right, underneath. Nothing is moved out of the document and nothing is a second copy - the events feed, the

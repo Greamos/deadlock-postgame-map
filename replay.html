@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=192">
+<link rel="stylesheet" href="replay.css?v=195">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -189,6 +189,22 @@
   <button class="btn" id="btnBack" title="Back to the post-game page">Close</button>
 </header>
 
+<!-- ============ THE NOTE UNDER THE TITLE: what is still being fetched ============
+     One row, the grammar of the timeline footer: a state word, a bar, a sentence, and the numbers the helper itself
+     reported. It appears only while a record on screen can still get better — a board read from the game's own
+     scoreboard while the replay is parsed, or a document whose demo families are still arriving — and it removes
+     itself the moment the box says the match is complete. It is never a card and never covers anything, because when
+     there IS something to read, the thing a reader needs is the reading plus one line about the rest, not a plate in
+     the middle of the page. The bar is a STAGE count, not a percentage: the helper publishes no percentage, and a
+     number this page invented would be a lie with a progress-bar shape. -->
+<div class="psnote" id="psnote" hidden>
+  <span class="pnstate" id="pnState">asked</span>
+  <span class="pnbar" id="pnBar" title="How far the fetch has got, counted in stages the helper reports. Not a percentage: the helper publishes none."><i id="pnFill"></i></span>
+  <span class="pnword" id="pnWord"></span>
+  <span class="pnmeta" id="pnMeta"></span>
+  <button class="pnx" id="pnClose" title="Hide this note. The page keeps asking, and the header still says where the record came from.">&times;</button>
+</div>
+
 <div class="viewwrap" id="viewwrap">
   <div class="stage" data-v="map">
   <div class="mapbox">
@@ -276,10 +292,15 @@
          stops a small square in the corner from being mistaken for a legend -->
     <div class="dockcap" id="dockCap">minimap <b id="dockWho"></b></div>
 
-    <!-- The two cards live on the MAP BOX, not inside #plot: #plot takes its size from fitPlot(), which only runs
+    <!-- The three cards live on the MAP BOX, not inside #plot: #plot takes its size from fitPlot(), which only runs
          once a match has loaded, so a card inside it has no box at all on the picker path — and on a failed load,
          which is the one case the reason card exists for. Covering the map area is what they were always meant to
-         do; the legend goes under them with them. -->
+         do; the legend goes under them with them.
+         AND ON THE OTHER FOUR TABS THERE IS NO MAP BOX TO COVER: the stage becomes a 306px rail whose map box is a
+         16px toolbar strip, so a card anchored to it had a 16px window onto a 263px plate and the reader saw one
+         clipped line of prose at the top of the rail — measured 2026-12-16, `#reason 306x16`, its card at `-70`.
+         `.wrap:not([data-view="map"]) .mapbox{position:static}` in the stylesheet moves the containing block up to
+         `.viewwrap`, which is the whole view area, so the same markup is a full plate on every tab. -->
     <div class="reason" id="reason">
       <div class="card">
         <div class="code" id="rCode">not-ingested</div>
@@ -292,12 +313,17 @@
         </div>
       </div>
     </div>
+    <!-- THE WAITING PLATE, when there is nothing to read yet. It carries the helper's own numbers and its own steps,
+         because "preparing" over an empty page is the one screen a reader cannot judge: they cannot tell a match two
+         seconds from ready from one the provider's window has shut on for an hour. Every line below is filled from
+         `/match/<id>/status`; the bar is a stage count, and the steps list marks the stage the box named. -->
     <div class="waiter" id="waitcard">
       <div class="card">
         <div class="code" id="wStep">waiting</div>
-        <h3>The companion is preparing this match</h3>
-        <p id="wBody">The local companion has this match and is working on it.</p>
-        <div class="bar"><i></i></div>
+        <h3 id="wTitle">The helper is preparing this match</h3>
+        <ol class="wsteps" id="wSteps"></ol>
+        <p id="wBody">The helper has this match and is working on it.</p>
+        <div class="bar" id="wBar"><i id="wFill"></i></div>
         <div class="actions"><button class="retry" id="wStop">Stop waiting</button><button class="retry" id="wOther">Open another cached match</button></div>
       </div>
     </div>
@@ -604,6 +630,10 @@
     <div class="head">
       <span class="cap">Timeline</span>
       <span class="clock"><span id="clock">00:00</span><small id="clockTot"> / &mdash;</small></span>
+      <!-- WHY THERE IS NO BAND, when there is none. A board read off the game's own post-game screen carries twelve
+           final rows and no per-second series, and a flat lead line drawn from the finals is a picture of a match
+           nobody played. So the graph hides itself and this says which record would fill it. -->
+      <span class="tlnote" id="tlNote"></span>
       <button class="btn on" id="btnPlay">Play</button>
       <button class="btn" id="btnPrev">&#9664;&#9664;</button>
       <button class="btn" id="btnNext">&#9654;&#9654;</button>
@@ -865,6 +895,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=194"></script>
+<script src="js/page.js?v=200"></script>
 </body>
 </html>

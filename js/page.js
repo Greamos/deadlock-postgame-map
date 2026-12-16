@@ -2249,6 +2249,14 @@
      for one would spend a slot of a three-an-hour budget on a document the files already answer — so the fallback here
      is not a fallback, it is the record. */
   function matchDocument(id){
+    /* THE GAME'S OWN BOARD, when the pak read one off the post-game screen. It is the freshest record that can exist
+       for a match played a minute ago, it costs nothing, and it is drawn on the first frame; the helper is asked
+       behind it by `watchBox`, and a complete record replaces this one without the reader doing anything. Set on the
+       first pass only (`GAME.spent`), or the second pass would answer from the same stale board forever. */
+    if (gameHave(id)){
+      MATCH_SOURCE = "the game's own scoreboard";
+      return Promise.resolve(GAME.doc);
+    }
     if (filesHave(id)){
       return boardDocument(id).then(function(doc){
         MATCH_SOURCE = "the replay's own board";
@@ -2372,6 +2380,16 @@
               (STORE.count === 1 ? "" : "es") : "so nothing here was asked of api.deadlock-api.com") +
             ". A replay's scoreboard carries no winner, no team score, no damage matrix, no objectives and no accolades: " +
             "those are absent because the record does not have them. " + killFeedNote() + nameSourceNote();
+        } else if (MATCH_SOURCE === "the game's own scoreboard"){
+          /* THE SCREEN, NOT A DOCUMENT. Every figure here was read off the game's own post-game scoreboard by the pak
+             and handed over in this URL, so the sentence has to say two things a reader cannot see: that this is the
+             game's own reading rather than a parse, and that a fuller record is on its way behind it. */
+          src.textContent = "game · board";
+          src.title = "Twelve rows read off the game's own post-game scoreboard by the pak (2d_native.js) and carried " +
+            "in this page's URL" + (GAME && GAME.at ? ", " + agoWord(GAME.at) : "") + ". No provider was asked for " +
+            "this, and no replay was parsed for it: the board, the table, the player tab and the versus tab are the " +
+            "screen's own numbers, which is why the map says it needs positions. The box is asked behind this page and " +
+            "a complete record — positions, paths, troopers, fog, the band — replaces this one the moment it exists.";
         }
       }
       var tot = document.getElementById("clockTot");
@@ -2523,6 +2541,23 @@
       // only the series this build reads: assists, per-player and objective damage have no per-time source in
       // either endpoint, and the rows that used to print them as dashes are gone with them
       COL_T = []; (["w1","w2","lead","k1","k2","d1","d2"]).forEach(function(k){ SERIES[k] = []; });
+      /* IS THERE A SECOND-BY-SECOND SOURCE AT ALL. A provider document carries `stats[]` per player; a replay carries
+         the board family; a board read off the game's own post-game screen carries NEITHER — twelve final rows and
+         nothing per second. `worthAt` answers a final-only player with his final figure, so the lead line would be
+         that number drawn forty times: a flat band claiming the lead never changed. Where there is no series the
+         graph is hidden and the head says which record would fill it, which is the same rule the empty map follows. */
+      var hasSeries = !!(MI && MI.timeline && MI.timeline.length);
+      for (var s0 = 0; !hasSeries && s0 < players.length; s0++){
+        if (players[s0] && players[s0].stats && players[s0].stats.length) hasSeries = true;
+      }
+      var tlEl = document.getElementById("tl"), tlNote = document.getElementById("tlNote");
+      if (tlEl) tlEl.classList.toggle("noseries", !hasSeries);
+      if (tlNote){
+        tlNote.textContent = hasSeries ? "" : "band needs the replay";
+        tlNote.title = hasSeries ? "" : "This record carries twelve final rows and no per-second series, so the lead " +
+          "band has nothing true to draw. The block totals and the portraits are the record's own numbers; the band " +
+          "arrives with the replay's board family.";
+      }
       for (var c = 0; c < COLUMNS; c++){
         var t = (c / (COLUMNS - 1)) * DURATION;
         COL_T.push(t);
@@ -4701,6 +4736,15 @@
      led says so in words, with its closest approach and when, computed from the same 40 columns the curve is drawn from
      so the sentence and the shape cannot disagree. A side that did lead gets no extra line. */
   function paintLeadNotes(){
+    /* NO COLUMNS, NO CLAIM. A record with no per-second series has no lead to describe: "never led · best −98 142 at
+       01:12" would be computed from forty identical copies of the final totals, which is a sentence about arithmetic
+       and not about the match. Both notes stay empty and say why. */
+    if (!SERIES.lead.length || document.getElementById("tl").classList.contains("noseries")){
+      var a = document.getElementById("tb1Never"), b = document.getElementById("tb2Never");
+      if (a){ a.textContent = ""; a.title = "This record has no per-second series: the lead is not known, only the two final totals."; }
+      if (b){ b.textContent = ""; b.title = "This record has no per-second series: the lead is not known, only the two final totals."; }
+      return;
+    }
     /* The note under each block is about a team that never led, which is a fact about the team plot only: on the
        player and VS plots the same slot says which of the two was ahead, and that is in the axis label instead. */
     if (BAND.mode !== "team"){
@@ -6809,6 +6853,53 @@
     return out;
   })();
 
+  /* ---------------- the game's own scoreboard, carried in the URL ----------------
+     WHY IT IS HERE. A match that ended a moment ago has no replay: Valve publishes it 2.5 to 5.1 minutes after the bell,
+     and the parse on the box is another 16 to 110 s after that. Meanwhile the game's own post-game screen is one panel
+     behind the map with every number on it, and the Detailed PostGame mod proves those numbers can be read off the
+     panels. `2d_native.js` in the pak reads them (twelve rows, six a side, plus both team totals and the result) and
+     this page is the only thing that can draw them — so the pak carries them here in the panel URL, which is the one
+     channel a CEF document has. It is the SAME document shape the helper serves, so nothing below this comment knows
+     the difference: the board, the table, the player tab and the versus tab read it unchanged, and the map says what
+     it always says when there are no positions (board only).
+
+     THE FORMAT, one line, because a URL is a budget: `1~id~duration_s~winning_team~score0~score1~at~rows`, rows split
+     on `;`, a row's fields on `,` in the order below, the last field the player's name percent-encoded (it is the only
+     free text in it). ~1 KB for a match, against 2.8 KB of the pak's own JSON. A leading `1` is the format's version:
+     a page that meets a `2` it does not know decodes nothing and falls through to the helper, which is the right
+     failure for a contract that changed under it. */
+  var GAME = (function(){
+    var raw = String(HASH.g || "");
+    if (!raw) return null;
+    var p = raw.split("~");
+    if (p.length < 8 || p[0] !== "1") return null;
+    var id = String(p[1] || "").replace(/[^0-9]/g, "");
+    if (!id) return null;
+    var win = parseInt(p[3], 10);
+    var doc = { match_info: { match_id: Number(id), duration_s: Number(p[2]) || 0,
+      winning_team: isFinite(win) && win >= 0 ? win : null, players: [] }, timeline: [] };
+    if (p[4] !== "" && p[5] !== "") doc.match_info.team_score = [Number(p[4]) || 0, Number(p[5]) || 0];
+    String(p[7] || "").split(";").forEach(function(row){
+      if (!row) return;
+      var f = row.split(",");
+      if (f.length < 11) return;
+      var one = { player_slot: Number(f[0]), account_id: Number(f[1]) || 0, hero_id: Number(f[2]) || 0,
+        team: Number(f[0]) < 6 ? 0 : 1, net_worth: Number(f[3]) || 0, kills: Number(f[4]) || 0,
+        deaths: Number(f[5]) || 0, assists: Number(f[6]) || 0, player_damage: Number(f[7]) || 0,
+        objective_damage: Number(f[8]) || 0, player_healing: Number(f[9]) || 0, mvp_rank: Number(f[10]) || 0 };
+      var nm = String(f[11] || "");
+      // Absent stays absent: the screen may not have filled a name yet, and an empty string would read as a blank one
+      if (nm){ try { one.personaname = decodeURIComponent(nm); } catch (e) { one.personaname = nm; } }
+      doc.match_info.players.push(one);
+    });
+    if (!doc.match_info.players.length) return null;
+    doc._capture = { source: "2d_native.js", at: Number(p[6]) || 0, players: doc.match_info.players.length,
+      timeline_columns: 0, note: "Read from the game's own post-game scoreboard by the pak, and carried in this URL." };
+    return { id: id, at: Number(p[6]) || 0, doc: doc, spent: false };
+  })();
+  /* Has this page been handed the game's own board for this match, and has it not drawn it yet. */
+  function gameHave(id){ return !!(GAME && GAME.id === String(id) && !GAME.spent); }
+
   /* ---------------- which match? ----------------
      The pak opens this panel with no match id when the game's own page is throttled, so the first question is not what
      is wrong with a match but which match. ONE rule decides what an id is, and every way in uses it: trim, drop anything
@@ -7446,6 +7537,188 @@
   }
   var WAIT = { id: "", timer: 0, polls: 0, tick: 0, until: 0, st: null };
 
+  /* ---------------- the note under the title, and the box behind a board ----------------
+     THE WAIT, WHEN THERE IS SOMETHING TO READ. A card in the middle of the page is the right answer when nothing can be
+     drawn — there is nothing to cover. It is the wrong answer the moment a board IS on screen: the reader wants the
+     scoreboard, plus one line saying what else is coming and when. So the same information lives in two places, and
+     which one appears is decided by whether anything is drawn.
+
+     WHAT IT SAYS IS THE HELPER'S OWN. `state` is the pipeline's word, `detail` is the helper's own sentence (today
+     often the provider's quota: "2 per hour, 0 left, 3598 s to wait"), `next_pull_in_s` / `retry_after` is its own
+     countdown, and `replay.part_bytes` is the download on its disk. Nothing here is inferred, and the bar is a STAGE
+     COUNT — the helper publishes no percentage, and a percentage this page invented would be a lie with a progress
+     bar's shape. */
+  var NOTE = { id: "", off: {} };
+  var NOTE_STAGE = [
+    ["asked", 0, "asked the box for this match"],
+    ["noted", 1, "the box knows the id; waiting for Valve to publish the replay"],
+    ["metadata", 2, "the box is reading the match document"],
+    ["demo", 3, "the box is downloading and parsing the replay"],
+    ["partial", 4, "the box is finishing the last families"],
+    ["ready", 5, "the box has the whole match"]
+  ];
+  function noteStage(state){
+    for (var i = 0; i < NOTE_STAGE.length; i++) if (NOTE_STAGE[i][0] === state) return { i: NOTE_STAGE[i][1], word: NOTE_STAGE[i][2] };
+    return null;
+  }
+  function agoWord(at){
+    var ms = Date.now() - Number(at || 0);
+    if (!(ms > 0)) return "";
+    var s = Math.round(ms / 1000);
+    if (s < 90) return "read " + s + " s ago";
+    return "read " + Math.round(s / 60) + " min ago";
+  }
+  function mbWord(bytes){
+    var b = Number(bytes) || 0;
+    if (!(b > 0)) return "";
+    return b >= 1048576 ? (b / 1048576).toFixed(0) + " MB" : Math.round(b / 1024) + " KB";
+  }
+  /* HOW FAR THE DOWNLOAD HAS GOT, WHEN THE BOX CAN SAY. `total_bytes` is the replay's own Content-Length as the box's
+     read loop saw it and `part_bytes` is what is on its disk; both are the box's numbers, and the bar is their ratio.
+     A box built before the field existed reports neither, returns null here, and the bar counts stages instead — no
+     percentage is ever claimed that the helper did not give. Once the replay is whole the ratio pins at 1, which is
+     true and uninformative: the card says "parsing" in words and the stage count takes the bar back. */
+  function replayFraction(st){
+    var r = (st && st.replay) || null;
+    if (!r) return null;
+    var total = Number(r.total_bytes) || 0;
+    var have = Number(r.bytes) || Number(r.part_bytes) || 0;
+    if (!(total > 0) || !(have > 0)) return null;
+    var frac = have / total;
+    if (!(frac < 0.999)) return null;      // whole: the download is not the thing being waited on any more
+    return Math.max(0.01, Math.min(0.99, frac));
+  }
+  function replayBytesWord(st){
+    var r = (st && st.replay) || null;
+    if (!r) return "";
+    var have = mbWord(Number(r.bytes) || Number(r.part_bytes)), total = mbWord(r.total_bytes);
+    if (!have) return "";
+    return total ? have + " of " + total : have;
+  }
+  /* One line of what the helper is doing, from its own fields. `st` may be null (no answer at all), which is a state
+     of its own and says so rather than leaving the last sentence up as if it were still true. */
+  function noteWord(id, st){
+    var state = String((st && st.state) || "");
+    var stage = noteStage(state), bits = [];
+    if (!st){
+      bits.push("the helper did not answer; this page keeps asking");
+    } else if (state === "rate-limited"){
+      bits.push("the box is holding its own requests" + (st.detail ? " — " + st.detail : ""));
+    } else if (state === "api-error" || state === "no-demo"){
+      bits.push("the box could not get this one" + (st.detail ? " — " + st.detail : "") + "; it will try again");
+    } else if (state === "stale"){
+      bits.push("the box's copy is from an older format and will be re-read" + (st.detail ? " — " + st.detail : ""));
+    } else if (stage){
+      bits.push(stage.word);
+      if (st.detail) bits.push(st.detail);
+    } else {
+      bits.push("the box has nothing for this id yet; it has been asked");
+    }
+    var part = replayBytesWord(st);
+    if (part) bits.push("replay " + part);
+    var wait = statusWait(st);
+    if (wait > 0 && state !== "demo") bits.push("next try in " + waitWord(wait));
+    return bits.join(" · ");
+  }
+  function paintNote(id, st){
+    var el = document.getElementById("psnote");
+    if (!el || !id || NOTE.off[id]) return;
+    var state = String((st && st.state) || "");
+    var stage = noteStage(state);
+    var warn = state === "rate-limited" || state === "api-error" || state === "no-demo" || state === "stale";
+    el.hidden = false;
+    el.classList.toggle("warn", !!warn);
+    var word = document.getElementById("pnState"), bar = document.getElementById("pnBar"),
+        fill = document.getElementById("pnFill"), line = document.getElementById("pnWord"),
+        meta = document.getElementById("pnMeta");
+    if (word) word.textContent = state || (st ? "asked" : "no answer");
+    if (bar && fill){
+      var frac = warn ? null : replayFraction(st);
+      if (frac !== null){
+        bar.classList.remove("unk");
+        fill.style.width = Math.round(frac * 100) + "%";
+      } else if (stage && !warn){
+        bar.classList.remove("unk");
+        fill.style.width = (Math.max(4, Math.round(stage.i / 5 * 100))) + "%";
+      } else if (warn){
+        // NOTHING IS MOVING, so nothing is drawn moving: an empty track with the state word in the warning ink and the
+        // box's own countdown in the meta. A pulsing bar over "the provider window is spent" is the animation that made
+        // forty minutes of nothing look like work.
+        bar.classList.remove("unk");
+        fill.style.width = "0";
+      } else {
+        bar.classList.add("unk");
+        fill.style.width = "";
+      }
+    }
+    if (line){
+      line.textContent = noteWord(id, st);
+      line.title = line.textContent;
+    }
+    if (meta){
+      var bits = [], spent = BOXW.id === id && BOXW.start ? Math.round((Date.now() - BOXW.start) / 1000) : 0;
+      if (spent > 2) bits.push("asking for " + waitWord(spent));
+      if (GAME && GAME.id === String(id) && GAME.at) bits.push("board " + agoWord(GAME.at));
+      meta.textContent = bits.join(" · ");
+    }
+    NOTE.id = String(id);
+  }
+  function hideNote(){
+    var el = document.getElementById("psnote");
+    if (el) el.hidden = true;
+    NOTE.id = "";
+  }
+  (function(){
+    var x = document.getElementById("pnClose");
+    if (x) x.addEventListener("click", function(){
+      if (NOTE.id) NOTE.off[NOTE.id] = 1;      // dismissed for this match, this session
+      hideNote();
+    });
+  })();
+
+  /* THE BOX, BEHIND A BOARD. Started when the first paint came from the game's own scoreboard, or when the record on
+     screen is a document without its demo families: either way something better exists or will. It asks only the two
+     routes that answer "is there more": `/status`, and a HEAD on the document itself — never the provider, which this
+     page has already spent its quota on once today. When the answer is yes it re-enters the ordinary load path, which
+     is the one place that decides what to draw; nothing here draws anything. */
+  var BOXW = { id: "", timer: 0, polls: 0, start: 0 };
+  function boxStop(){
+    if (BOXW.timer){ clearTimeout(BOXW.timer); BOXW.timer = 0; }
+    BOXW.id = ""; BOXW.polls = 0; BOXW.start = 0;
+  }
+  function watchBox(id){
+    if (!id || NOTE.off[id]) return;
+    if (BOXW.id !== id){ boxStop(); BOXW.id = String(id); BOXW.start = Date.now(); }
+    if (BOXW.timer) return;
+    armBox();
+  }
+  function armBox(){
+    var id = BOXW.id;
+    if (!id) return;
+    var wait = BOXW.polls < 15 ? 4000 : 9000;          // the first minute is worth watching closely
+    BOXW.timer = setTimeout(function(){
+      BOXW.timer = 0;
+      if (BOXW.id !== id) return;
+      if (String(CURRENT || "") !== String(id)){ boxStop(); return; }
+      if (BOXW.polls > 90){ boxStop(); return; }        // ~12 minutes: the box's own schedule is longer than a look
+      BOXW.polls++;
+      probeLocal().then(function(up){ return up ? statusOf(id) : null; }).then(function(st){
+        if (BOXW.id !== id) return;
+        paintNote(id, st);
+        var state = String((st && st.state) || "");
+        if ((st && st.cached) || state === "ready" || state === "demo" || state === "partial"){
+          return recordAvailable(id).then(function(have){
+            if (BOXW.id !== id) return;
+            if (!have){ armBox(); return; }
+            boxStop();
+            loadInto(id);                        // the ordinary path, now that there is more to read
+          });
+        }
+        armBox();
+      }).catch(function(){ if (BOXW.id === id) armBox(); });
+    }, wait);
+  }
+
   /* The countdown: the companion's own number, kept in step locally so it moves between polls instead of standing still
      for two seconds at a time. It is a clock on a number the helper gave, never a progress figure this page made up. */
   function waitTick(){
@@ -7480,18 +7753,68 @@
      difference is worth a word: "the local companion" about a box in Frankfurt is the sentence that makes a reader
      give up looking for something to install. */
   function companionName(){
-    return LOCAL.home ? "the local companion" : "the companion";
+    return LOCAL.home ? "the local helper" : "the box";
   }
   function companionTitle(){
-    return LOCAL.home ? "The local companion" : "The companion";
+    return LOCAL.home ? "The local helper" : "The box";
   }
+  /* THE STAGES, SHORT. One dot per stage the helper reports, so the card says where in the fetch it is at a glance; the
+     words are the helper's own states, shortened to fit a card. */
+  var STEP_LABEL = { asked: "asked", noted: "published", metadata: "document", demo: "replay", partial: "families", ready: "done" };
+  function paintSteps(state){
+    var list = document.getElementById("wSteps");
+    if (!list) return;
+    var stage = noteStage(state), now = stage ? stage.i : 0, html = "";
+    for (var i = 0; i < NOTE_STAGE.length; i++){
+      var cls = i < now ? "done" : i === now ? "now" : "";
+      html += "<li" + (cls ? ' class="' + cls + '"' : "") + ">" + STEP_LABEL[NOTE_STAGE[i][0]] + "</li>";
+    }
+    list.innerHTML = html;
+  }
+  function paintWaitBar(state, st){
+    var bar = document.getElementById("wBar"), fill = document.getElementById("wFill");
+    if (!bar || !fill) return;
+    var stage = noteStage(state), frac = replayFraction(st);
+    var stuck = state === "rate-limited" || state === "api-error" || state === "no-demo" || state === "stale";
+    if (frac !== null){ bar.classList.remove("unk"); fill.style.width = Math.round(frac * 100) + "%"; }
+    else if (stage && !stuck){ bar.classList.remove("unk"); fill.style.width = Math.max(4, Math.round(stage.i / 5 * 100)) + "%"; }
+    else if (stuck){ bar.classList.remove("unk"); fill.style.width = "0"; }
+    else { bar.classList.add("unk"); fill.style.width = ""; }
+  }
+  function waitTitle(state){
+    if (state === "noted") return "Waiting for Valve to publish the replay";
+    if (state === "rate-limited") return "The box's provider window is spent";
+    if (state === "api-error" || state === "no-demo") return "The box could not get this one";
+    if (state === "ready") return "The box has the whole match";
+    return (LOCAL.home ? "The local helper" : "The box") + " is preparing this match";
+  }
+  /* Everything the waiting plate shows, in one place: called on the first paint and on every poll, so the steps, the
+     bar, the title and the paragraph can never disagree with each other. */
+  function paintWait(id, st){
+    var state = String((st && st.state) || "waiting");
+    var step = document.getElementById("wStep"), body = document.getElementById("wBody"),
+        title = document.getElementById("wTitle");
+    if (step) step.textContent = state;
+    if (title) title.textContent = waitTitle(state);
+    if (body) body.textContent = waitBody(st);
+    paintSteps(state);
+    paintWaitBar(state, st);
+  }
+  /* A WINDOW THAT IS SPENT IS NOT A MATCH THAT IS BROKEN. The box answers `rate-limited` with the provider's own numbers
+     in `detail`, and a card that says "preparing" over that is the sentence that had a reader waiting forty minutes on
+     a match nothing was fetching. This branch says which of the two it is. */
   function waitBody(st){
     var state = String((st && st.state) || "");
     var wait = statusWait(st), bits = [];
-    if (state === "noted"){
+    if (state === "rate-limited"){
+      bits.push("The provider window this box shares is spent" +
+        (st && st.detail ? " — " + st.detail : "") + ", so it cannot ask for anything at all right now. " +
+        "Nothing is wrong with this match.");
+      if (wait > 0) bits.push("The window opens again in about " + waitWord(wait) + ".");
+    } else if (state === "noted"){
       // the id is known and nothing is published: say what happens, and when the companion will ask again
       bits.push(companionTitle() + " knows this match's id, and nothing is published for it yet.");
-      bits.push("The provider publishes a match 5 to 15 minutes after it ends.");
+      bits.push("Valve publishes a replay 2.5 to 5 minutes after the bell, and the box parses it a few seconds later.");
       if (wait > 0) bits.push("The next try is in about " + waitWord(wait) + ".");
       if (isFinite(+st.retry_after) && +st.retry_after > 0 && wait <= 0) bits.push("The provider asked us to wait.");
       var pulls = Number(st.pulls);
@@ -7501,12 +7824,14 @@
         ". Its replay is 200\u2013400 MB and the parse is a few seconds \u2014 measured on the box that answers for " +
         "everyone, 16 s for a short match and 110 s for a long one.");
       if (wait > 0) bits.push("Its own estimate is about " + waitWord(wait) + ".");
+      var bytes = replayBytesWord(st);
+      if (bytes) bits.push("Its replay is " + bytes + " so far.");
       var quota = (st && st.quota) || null;
       if (quota && isFinite(+quota.limit) && isFinite(+quota.period) && +quota.limit > 0 && +quota.period > 0){
         bits.push("The provider's window is " + Math.round(+quota.limit) + " requests " + periodWord(+quota.period) + ".");
       }
     }
-    bits.push("This page asks the companion only, every 2 seconds, and opens the match by itself when it is ready.");
+    bits.push("This page asks " + companionName() + " only, every 2 seconds, and opens the match by itself when the record lands.");
     return bits.join(" ");
   }
   function showWaiting(id, st){
@@ -7516,12 +7841,10 @@
     var reason = document.getElementById("reason");
     if (reason) reason.classList.remove("on");
     hidePicker();
-    var step = document.getElementById("wStep"), body = document.getElementById("wBody");
-    if (step) step.textContent = String((st && st.state) || "waiting");
-    if (body) body.textContent = waitBody(st);
+    paintWait(id, st);
     waitSet(st);
     var line = document.getElementById("matchLine");
-    if (line) line.textContent = "Match " + id + " \u00b7 waiting for the companion";
+    if (line) line.textContent = "Match " + id + " \u00b7 waiting for " + companionName();
   }
   function stopWaiting(quiet){
     if (WAIT.timer){ clearTimeout(WAIT.timer); WAIT.timer = 0; }
@@ -7549,24 +7872,20 @@
           return recordAvailable(id).then(function(have){
             if (mine !== LOAD_GEN || WAIT.id !== id) return;
             if (have){ stopWaiting(true); startLoad(id, mine); return; }
-            var s2 = document.getElementById("wStep"), b2 = document.getElementById("wBody");
-            if (s2) s2.textContent = state;
-            if (b2) b2.textContent = waitBody(st);
+            paintWait(id, st);
             waitSet(st);
             pollWaiting(id, mine);
           });
         }
         if (PENDING_STEP[state]){
-          var step = document.getElementById("wStep"), body = document.getElementById("wBody");
-          if (step) step.textContent = state;
-          if (body) body.textContent = waitBody(st);
+          paintWait(id, st);
           waitSet(st);
           pollWaiting(id, mine);
           return;
         }
         stopWaiting(true);
         var line = document.getElementById("matchLine");
-        if (state === "ready" && line) line.textContent = "Match " + id + " \u00b7 ready from the companion";
+        if (state === "ready" && line) line.textContent = "Match " + id + " \u00b7 ready from " + companionName();
         // ready, silent, or final: the ordinary load path decides what to draw, and it is the path ?m= takes
         startLoad(id, mine);
       });
@@ -7622,6 +7941,9 @@
   var CURRENT = "";
   // The load generation: a load that is overtaken by a newer one stops quietly instead of painting over it.
   var LOAD_GEN = 0;
+  /* Every id this document has actually drawn. Consulted by the failure path — an upgrade that fails must not cover a
+     board that is already readable — and by nothing else: it is a record of what happened, not of what was asked. */
+  var DRAWN = {};
 
   /* ---------------- the board: the screen our pak replaced ----------------
      Scoreboard, twelve cards and the money graph, all from the metadata already loaded — nothing here fetches, and a
@@ -11365,6 +11687,11 @@
     if (HASH.v && VIEWS[HASH.v]) setView(HASH.v, false);
     if (HASH.season === "1") setSeasonLayer(true);
     var id = matchId(HASH.m);
+    /* THE BOARD CAN NAME THE MATCH WHEN THE GAME WILL NOT. The pak opens this panel with no id whenever Valve's own
+       post-game page is throttled, and the same pak reads the scoreboard — which carries `{s:match_id}` on every row.
+       So a capture in the URL is an id this page did not have to ask anybody for, and the picker's whole question is
+       answered before it is asked. */
+    if (!id && GAME) id = matchId(GAME.id);
     if (!id){
       /* NO ID: THE PICKER IS STILL THE ANSWER, but it is no longer the last word. The card is put up first, exactly as
          it is today, and only then is the companion asked the one question that can take the page over — a match the
@@ -11406,6 +11733,11 @@
        to probe, no status to wait on and nothing to wake: the ordinary startLoad path draws it, from the board and the
        artifacts in memory, exactly as it draws a companion match. */
     if (filesHave(id)){ startLoad(id, mine); return; }
+    /* THE GAME'S OWN BOARD IS ALREADY IN HAND, so there is nothing to wait for: the pak read the post-game screen and
+       carried it here, and the board it makes is on the first frame. The helper is asked behind it by `watchBox`, and
+       a complete record replaces the board when it exists — the one thing that does NOT happen is a waiting card over
+       a match that can already be read. */
+    if (gameHave(id)){ startLoad(id, mine); return; }
     // The companion is the only one asked whether this match is ready: if it is still working, the waiting card takes
     // over and polls it every 2 s; anything else falls through to the ordinary load, which knows what to say.
     probeLocal().then(function(up){
@@ -11617,6 +11949,9 @@
   function startLoad(id, mine, partial){
     loadMatch(id).then(function(){
       if (mine !== LOAD_GEN) return;
+      /* A MATCH THAT IS ON SCREEN IS A MATCH THAT MUST NOT BE COVERED BY A LATER FAILURE. One entry per id, kept for
+         the life of the document: `DRAWN` is what the failure path consults before it paints a card over a board. */
+      DRAWN[String(id)] = 1;
       document.getElementById("reason").classList.remove("on");
       hidePicker();
       var tl = document.getElementById("tl");
@@ -11638,6 +11973,20 @@
         var line = document.getElementById("matchLine");
         if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min \u00b7 board \u2014 map layers still parsing";
       }
+      /* WHERE THIS FIRST PAINT CAME FROM DECIDES WHAT HAPPENS NEXT. A board read off the game's own screen is the
+         freshest thing that exists for a match a minute old, and it is also the most incomplete: no positions, no
+         band, no trooper layer. So the board is painted at once and the box is watched behind it — one line under the
+         title saying what is still coming, and the ordinary load path re-entered the moment there is more. */
+      if (MATCH_SOURCE === "the game's own scoreboard"){
+        GAME.spent = true;
+        watchBox(id);
+        paintNote(id, null);          // "asked", until the first /status answer has numbers in it
+      } else if (partial){
+        watchBox(id);                 // a document without its demo: the families are still arriving
+        paintNote(id, null);
+      } else {
+        hideNote();                   // nothing left to fetch: the note has no reason to exist
+      }
       paintAll();
       paintStats();
       if (VIEW === "board") renderBoard();
@@ -11647,6 +11996,10 @@
     }).catch(function(e){
       if (mine !== LOAD_GEN) return;
       var why = String((e && e.message) || e);
+      /* AN UPGRADE THAT FAILED IS NOT A MATCH THAT FAILED. When a board is already on screen for this id, the second
+         load is an upgrade attempt, and covering a readable scoreboard with "the provider did not answer" would throw
+         away the thing the reader opened the panel for. The note keeps saying what the box is doing instead. */
+      if (DRAWN[String(id)]){ paintNote(id, null); return; }
       var line = document.getElementById("matchLine");
       if (line) line.textContent = "Match " + id + " \u00b7 not loaded";
       // A 429 is not a missing match: the provider is well and asking us to slow down, which is a different thing to
