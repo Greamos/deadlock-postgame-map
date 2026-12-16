@@ -137,7 +137,7 @@
     Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
       layers[sw.dataset.layer] = sw.classList.contains("on");
     });
-    return { heat: !!heatOn, layers: layers, art: artMode || "",
+    return { heat: !!heatOn, layers: layers, art: artMode || "", ease: !!VEIL_EASE,
              nums: { TRAIL_LEN: TRAIL_LEN, TRAIL_STEP: TRAIL_STEP, TRAIL_W: TRAIL_W, DEATH_LINGER: DEATH_LINGER,
                      MINION_R: MINION_R, MARK_SCALE: MARK_SCALE } };
   }
@@ -158,6 +158,11 @@
       });
     }
     if (u.art) setArtMode(u.art);
+    if (u.ease !== undefined){
+      VEIL_EASE = u.ease !== false;
+      var swVeil = document.getElementById("swVeil");
+      if (swVeil) swVeil.classList.toggle("on", VEIL_EASE);
+    }
     if (u.layers){
       Array.prototype.forEach.call(document.querySelectorAll(".sw[data-layer]"), function(sw){
         var want = !!u.layers[sw.dataset.layer];
@@ -5481,6 +5486,16 @@
   function tick(ts){
     LOOP.frames++;
     PROBE_FRAME.frames++;
+    /* IS THE PAGE SMOOTH YET? Twenty-four frames in a row inside 17.5 ms is ~57 fps, which is this panel's refresh rate,
+       so the sheet has done its job and stops being the thing between the reader and the map. A long frame resets the
+       run: a single hitch during the warm-up must not count as smooth. */
+    if (veilUp){
+      var vms = veilRaf.last ? (ts - veilRaf.last) : 0;
+      veilRaf.last = ts;
+      if (vms > 0 && vms <= VEIL_SMOOTH_MS) veilRaf.run++;
+      else if (vms > VEIL_SMOOTH_MS) veilRaf.run = 0;
+      if (VEIL_EASE && veilRaf.run >= VEIL_SMOOTH_RUN && (Date.now() - veilShownAt) >= VEIL_MIN_MS) veilOpen();
+    } else if (veilRaf.last || veilRaf.run){ veilRaf.last = 0; veilRaf.run = 0; }
     var mine = LOOP.gen;                        // the generation this callback belongs to
     if (!last) last = ts;
     var dt = (ts - last) / 1000; last = ts;
@@ -6295,6 +6310,17 @@
     FLIP = !FLIP;
     applyFlip(); calSave();
   });
+  /* The sheet holds until the page is smooth again, not for a number of seconds. Off: it holds the full 3.4 s and the
+     open is the same shape every time, which is what someone who likes the transition as a title card would rather. */
+  var swEase = document.getElementById("swVeil");
+  if (swEase){
+    swEase.classList.toggle("on", VEIL_EASE);
+    swEase.addEventListener("click", function(){
+      VEIL_EASE = !VEIL_EASE;
+      swEase.classList.toggle("on", VEIL_EASE);
+      uixSave();
+    });
+  }
   document.getElementById("swBright").addEventListener("click", function(){
     CAL.bright = !CAL.bright;
     applyCal(); calSave();
@@ -10955,6 +10981,14 @@
      A click or any key skips it, and it happens once per match per document: re-reading the same match does not replay
      it. A page with no players — the picker, a failed load — never sees it at all. */
   var VEIL_HOLD_MS = 3400, VEIL_OPEN_MS = 820, veilTimer = 0, veilSeen = {};
+  /* HOW LONG THE SHEET STAYS IS THE PAGE'S OWN ANSWER. The engine chokes for the first stretch of an open — measured in
+     game at about 12 fps against the page's 53-60 (FINDINGS.md §13a) — so the sheet is worth holding until the panel is
+     running smoothly again, and not one frame longer. "Smooth" is the page's own animation loop: 24 frames in a row at
+     17.5 ms or less is ~57 fps, which is the refresh rate this panel runs at. A reader who would rather always see the
+     full 3.4 s turns this off in the menu, and the fixed hold comes back. */
+  var VEIL_MIN_MS = 1400, VEIL_MAX_MS = 5200, VEIL_SMOOTH_MS = 17.5, VEIL_SMOOTH_RUN = 24;
+  var VEIL_EASE = true;                 // persisted in ps2d:ui as `ease`
+  var veilRaf = { last: 0, run: 0 }, veilShownAt = 0;
   /* WHO PAUSED THE CLOCK, ONCE. Two matches opened seconds apart used to leave the page paused for ever: the first
      sheet remembered "it was playing", the second sheet captured the false the first one had just written, and when
      both came down neither remembered to start again. Measured in game as `paintms=0 paints=0 frames=300` — a page
@@ -10970,8 +11004,9 @@
   function veilCards(list, k0){
     return list.map(function(p, k){
       var art = HERO_CARD[p.hero] || p.icon || "";
-      return '<figure class="vs-card" style="--k:' + (k0 + k) + '">' +
-        (art ? '<img src="' + esc(art) + '" alt="">' : '<span class="blank"></span>') +
+      return '<figure class="vs-card" style="--k:' + (k0 + k) +
+        (art ? ';--art:url(&quot;' + esc(art) + '&quot;)' : '') + '">' +
+        (art ? '' : '<span class="blank"></span>') +
         '<figcaption><b>' + esc(p.name || "unknown") + '</b><i>' + esc(p.hero || "") + '</i></figcaption>' +
         '</figure>';
     }).join("");
@@ -10992,17 +11027,28 @@
           '<span class="teams"><i class="a"></i><span class="t1">' + esc(teamLabel(1)) + '</span>' +
           '<em>vs</em><span class="t2">' + esc(teamLabel(2)) + '</span><i class="b"></i></span>' +
         '</div>' +
+        '<div class="glow"></div>' +
         '<div class="grain"></div>' +
       '</div>';
     host.classList.remove("open");
     host.hidden = false;
     if (veilTimer){ clearTimeout(veilTimer); veilTimer = 0; }
+    // the page sits back while the sheet is up; it comes forward as the sheet parts
+    try {
+      document.body.classList.add("veiling");
+      document.body.classList.remove("veil-open");
+    } catch (e) { /* no body yet */ }
+    veilShownAt = Date.now();
+    veilRaf.last = 0; veilRaf.run = 0;
+    var swVeil = document.getElementById("swVeil");
+    if (swVeil) swVeil.classList.toggle("on", VEIL_EASE);
     // the clock waits: the map is warm behind the sheet and nobody has looked at it yet
     if (!veilUp){ veilWasPlaying = playing; veilUp = true; }
     playing = false;
     syncPlayButton();
     requestAnimationFrame(function(){ host.classList.add("in"); });
-    veilTimer = setTimeout(veilOpen, VEIL_HOLD_MS);
+    // with easing on, the tick ends the hold the moment the page is smooth; this timer is the ceiling, not the plan
+    veilTimer = setTimeout(veilOpen, VEIL_EASE ? VEIL_MAX_MS : VEIL_HOLD_MS);
     try { document.title = "2DPS-ERROR: veil up " + (one.length + two.length) + " cards"; } catch (e) {}
   }
   function veilOpen(){
@@ -11010,10 +11056,15 @@
     if (!host || host.hidden) return;
     if (veilTimer){ clearTimeout(veilTimer); veilTimer = 0; }
     host.classList.add("open");
+    try { document.body.classList.add("veil-open"); } catch (e) { /* no body */ }
     veilTimer = setTimeout(function(){
       host.classList.remove("in", "open");
       host.innerHTML = "";
       host.hidden = true;
+      try {
+        document.body.classList.remove("veiling");
+        document.body.classList.remove("veil-open");
+      } catch (e) { /* no body */ }
       // the sheet is gone: whoever was playing when it went up plays again, and only then
       if (veilUp){
         veilUp = false;

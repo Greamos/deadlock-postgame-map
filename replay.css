@@ -1315,32 +1315,36 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
 #vsveil.open .half.r{transform:translateX(102%)}
 
 /* three wide, two tall, per side — the hero cards are painted portraits, so they want height */
+#vsveil{--cw:clamp(84px,11.1vw,176px);--ch:calc(var(--cw) * 1.352);--cg:calc(var(--cw) * .091);--edge:clamp(28px,9.6vw,150px)}
 #vsveil .side{position:absolute;top:50%;transform:translateY(-50%);display:grid;
-  grid-template-columns:repeat(3,var(--cw,176px));grid-template-rows:repeat(2,var(--ch,238px));
-  gap:var(--cg,16px)}
+  grid-template-columns:repeat(3,var(--cw));grid-template-rows:repeat(2,var(--ch));
+  gap:var(--cg)}
 /* the two blocks face each other across the seam, so "outward from the middle" is the direction they came from */
-#vsveil .half.l .side{right:var(--edge,150px)}
-#vsveil .half.r .side{left:var(--edge,150px)}
+#vsveil .half.l .side{right:var(--edge)}
+#vsveil .half.r .side{left:var(--edge)}
 
-#vsveil .vs-card{position:relative;margin:0;overflow:hidden;background:#0b0d08;
-  border:1px solid var(--ink20);box-shadow:0 0 0 1px #05060300, 6px 6px 0 rgba(0,0,0,.55);
-  clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%);
+/* THE ART IS THE FLOOR, NOT AN <img> IN A CLIPPED BOX. A clip-path on a container and a filter on the image both cost
+   a raster of the wrong size in Chromium, and 280x380 art shown at 176x238 came out soft: the size was never the
+   problem. The corner notch is a solid triangle of the sheet's own colour instead of a clipped corner. */
+#vsveil .vs-card{position:relative;margin:0;overflow:hidden;background-color:#0b0d08;
+  background-image:var(--art);background-size:cover;background-position:50% 20%;background-repeat:no-repeat;
+  border:1px solid var(--ink27);
   opacity:0;
   transition:opacity .42s ease, transform .52s cubic-bezier(.18,.78,.12,1);
   transform:translateX(calc(var(--dir,1) * 26%)) scale(.94)}
+#vsveil .vs-card::before{content:"";position:absolute;right:0;bottom:0;width:15px;height:15px;z-index:3;
+  background:linear-gradient(225deg,#080906 0 50%,transparent 50%)}
 #vsveil.in .vs-card{opacity:1;transform:none;transition-delay:calc(.10s + var(--k) * .13s)}
 #vsveil .half.l .vs-card{--dir:1}
 #vsveil .half.r .vs-card{--dir:-1}
-#vsveil .vs-card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 22%;
-  filter:saturate(.92) contrast(1.02)}
 #vsveil .vs-card .blank{position:absolute;inset:0;background:repeating-linear-gradient(135deg,rgba(255,239,215,.05) 0 6px,transparent 6px 12px)}
 #vsveil .vs-card::after{content:"";position:absolute;inset:0;pointer-events:none;
   background:linear-gradient(to top,rgba(6,7,4,.94) 0%,rgba(6,7,4,.55) 26%,transparent 52%)}
 #vsveil .vs-card figcaption{position:absolute;left:0;right:0;bottom:0;padding:9px 10px 10px;z-index:2;
   display:flex;flex-direction:column;line-height:1.12}
-#vsveil .vs-card figcaption b{font:600 15px/1.1 var(--f-sans);color:var(--ink);
+#vsveil .vs-card figcaption b{font:600 clamp(11px,calc(var(--cw) * .086),15px)/1.1 var(--f-sans);color:var(--ink);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#vsveil .vs-card figcaption i{font:400 12px/1.2 var(--f-block);font-style:normal;letter-spacing:.06em;text-transform:uppercase;
+#vsveil .vs-card figcaption i{font:400 clamp(9px,calc(var(--cw) * .069),12px)/1.2 var(--f-block);font-style:normal;letter-spacing:.06em;text-transform:uppercase;
   color:var(--ink53);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* the team rule faces the seam, so each side is marked on the edge it meets the other on */
 #vsveil .half.l .vs-card{border-right:3px solid var(--amber)}
@@ -1350,19 +1354,19 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
 
 /* the seam: the one thing on the centre line, so "outward from the inside" reads at a glance */
 #vsveil .seam{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;text-align:center;
-  width:0;display:flex;flex-direction:column;align-items:center;gap:1.4vh;pointer-events:none;
+  width:max-content;max-width:60vw;display:flex;flex-direction:column;align-items:center;gap:1.4vh;pointer-events:none;
   opacity:0;transition:opacity .5s ease .35s}
 #vsveil.in .seam{opacity:1}
 #vsveil.open .seam{opacity:0;transition-duration:.28s}
-#vsveil .seam .vs{font:400 46px/1 var(--f-display);letter-spacing:.06em;color:var(--ink);
+#vsveil .seam .vs{font:400 clamp(28px,2.9vw,46px)/1 var(--f-display);letter-spacing:.06em;color:var(--ink);
   text-shadow:0 0 34px rgba(255,239,215,.18)}
 #vsveil .seam .vs::before,#vsveil .seam .vs::after{content:"";position:absolute;top:50%;width:1px;height:64vh;
   background:linear-gradient(to bottom,transparent,var(--ink27) 18%,var(--ink27) 82%,transparent)}
 #vsveil .seam .vs::before{left:-1.1vw}
 #vsveil .seam .vs::after{left:1.1vw}
-#vsveil .seam .mid{font:400 15px/1.3 var(--f-block);color:var(--ink67);white-space:nowrap;letter-spacing:.04em;
+#vsveil .seam .mid{font:400 clamp(11px,.95vw,15px)/1.3 var(--f-block);color:var(--ink67);white-space:nowrap;letter-spacing:.04em;
   text-shadow:0 2px 10px rgba(0,0,0,.9)}
-#vsveil .seam .teams{display:flex;align-items:center;gap:10px;font:600 17px/1 var(--f-sans);white-space:nowrap;
+#vsveil .seam .teams{display:flex;align-items:center;gap:8px;font:600 clamp(11px,1.08vw,17px)/1 var(--f-sans);white-space:nowrap;
   text-shadow:0 2px 10px rgba(0,0,0,.9)}
 #vsveil .seam .teams i{width:.62vh;height:.62vh;transform:rotate(45deg);display:inline-block}
 #vsveil .seam .teams i.a{background:var(--amber)}
@@ -1370,3 +1374,19 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
 #vsveil .seam .teams .t1{color:var(--t1)} #vsveil .seam .teams .t2{color:var(--t2)}
 #vsveil .seam .teams em{font:400 13px/1 var(--f-block);font-style:normal;color:var(--ink27);
   text-transform:uppercase;letter-spacing:.16em}
+
+/* =============================================================================
+   The page is part of the reveal. While the sheet is up the page sits back — a
+   little smaller and dimmed — and as the sheet parts it comes forward to full size
+   and full light, so the two halves of the gesture read as one move instead of a
+   sheet sliding off a finished page. Only opacity and transform are animated, so
+   this costs the compositor nothing on a 2560x1440 surface.
+   ============================================================================= */
+body.veiling .wrap{opacity:.46;transform:scale(1.016);transform-origin:50% 50%;
+  transition:opacity .55s ease, transform .9s cubic-bezier(.2,.72,.16,1)}
+body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, transform 1.05s cubic-bezier(.2,.72,.16,1)}
+/* a warm line on the seam, brightest while the sheet is closed, gone as it opens */
+#vsveil .glow{position:absolute;left:50%;top:0;bottom:0;width:34vw;margin-left:-17vw;z-index:1;pointer-events:none;
+  opacity:.55;transition:opacity .7s ease;
+  background:radial-gradient(60% 50% at 50% 50%,rgba(255,239,215,.10) 0%,rgba(255,239,215,.03) 42%,transparent 72%)}
+#vsveil.open .glow{opacity:0}
