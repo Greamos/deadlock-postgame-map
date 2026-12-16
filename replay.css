@@ -1315,7 +1315,7 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
 #vsveil.open .half.r{transform:translateX(102%)}
 
 /* three wide, two tall, per side — the hero cards are painted portraits, so they want height */
-#vsveil{--cw:clamp(84px,11.1vw,176px);--ch:calc(var(--cw) * 1.352);--cg:calc(var(--cw) * .091);--edge:clamp(28px,9.6vw,150px)}
+#vsveil{--cw:clamp(104px,15.4vw,228px);--ch:calc(var(--cw) * 1.352);--cg:calc(var(--cw) * .084);--edge:clamp(24px,8.2vw,132px)}
 #vsveil .side{position:absolute;top:50%;transform:translateY(-50%);display:grid;
   grid-template-columns:repeat(3,var(--cw));grid-template-rows:repeat(2,var(--ch));
   gap:var(--cg)}
@@ -1330,11 +1330,12 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
   background-image:var(--art);background-size:cover;background-position:50% 20%;background-repeat:no-repeat;
   border:1px solid var(--ink27);
   opacity:0;
-  transition:opacity .42s ease, transform .52s cubic-bezier(.18,.78,.12,1);
-  transform:translateX(calc(var(--dir,1) * 26%)) scale(.94)}
+  transition:opacity .34s ease, transform .46s cubic-bezier(.18,.78,.12,1);
+  transform:translateX(calc(var(--dir,1) * 22%))}
 #vsveil .vs-card::before{content:"";position:absolute;right:0;bottom:0;width:15px;height:15px;z-index:3;
   background:linear-gradient(225deg,#080906 0 50%,transparent 50%)}
-#vsveil.in .vs-card{opacity:1;transform:none;transition-delay:calc(.10s + var(--k) * .13s)}
+/* the stagger is under a second end to end, so every card is rasterised at its final size before the sheet opens */
+#vsveil.in .vs-card{opacity:1;transform:none;transition-delay:calc(.06s + var(--k) * .075s)}
 #vsveil .half.l .vs-card{--dir:1}
 #vsveil .half.r .vs-card{--dir:-1}
 #vsveil .vs-card .blank{position:absolute;inset:0;background:repeating-linear-gradient(135deg,rgba(255,239,215,.05) 0 6px,transparent 6px 12px)}

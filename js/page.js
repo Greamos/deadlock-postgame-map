@@ -5492,10 +5492,18 @@
     if (veilUp){
       var vms = veilRaf.last ? (ts - veilRaf.last) : 0;
       veilRaf.last = ts;
-      if (vms > 0 && vms <= VEIL_SMOOTH_MS) veilRaf.run++;
-      else if (vms > VEIL_SMOOTH_MS) veilRaf.run = 0;
-      if (VEIL_EASE && veilRaf.run >= VEIL_SMOOTH_RUN && (Date.now() - veilShownAt) >= VEIL_MIN_MS) veilOpen();
-    } else if (veilRaf.last || veilRaf.run){ veilRaf.last = 0; veilRaf.run = 0; }
+      if (vms > 0){
+        veilRaf.run = vms <= VEIL_SMOOTH_MS ? veilRaf.run + 1 : 0;
+        // a rolling second of frame times, so "smooth" is an average and not one lucky burst
+        veilRaf.frames.push(vms); veilRaf.sum += vms;
+        if (veilRaf.frames.length > 60) veilRaf.sum -= veilRaf.frames.shift();
+        var avg = veilRaf.sum / veilRaf.frames.length;
+        if (VEIL_EASE && veilRaf.run >= VEIL_SMOOTH_RUN && veilRaf.frames.length >= 60 &&
+            avg <= VEIL_SMOOTH_MS && (Date.now() - veilShownAt) >= VEIL_MIN_MS) veilOpen();
+      }
+    } else if (veilRaf.last || veilRaf.run || veilRaf.frames.length){
+      veilRaf.last = 0; veilRaf.run = 0; veilRaf.frames.length = 0; veilRaf.sum = 0;
+    }
     var mine = LOOP.gen;                        // the generation this callback belongs to
     if (!last) last = ts;
     var dt = (ts - last) / 1000; last = ts;
@@ -10986,9 +10994,13 @@
      running smoothly again, and not one frame longer. "Smooth" is the page's own animation loop: 24 frames in a row at
      17.5 ms or less is ~57 fps, which is the refresh rate this panel runs at. A reader who would rather always see the
      full 3.4 s turns this off in the menu, and the fixed hold comes back. */
-  var VEIL_MIN_MS = 1400, VEIL_MAX_MS = 5200, VEIL_SMOOTH_MS = 17.5, VEIL_SMOOTH_RUN = 24;
+  var VEIL_MIN_MS = 2200, VEIL_MAX_MS = 6000, VEIL_SMOOTH_MS = 17.5, VEIL_SMOOTH_RUN = 60;
   var VEIL_EASE = true;                 // persisted in ps2d:ui as `ease`
-  var veilRaf = { last: 0, run: 0 }, veilShownAt = 0;
+  /* A RUN OF GOOD FRAMES IS NOT RECOVERY. Measured on the open at 01:30: the page averaged 38 fps over the first five
+     seconds while the game was at 16, and a 24-frame run let the sheet go after 2.2 s — into the lag it was there to
+     cover. Sixty frames in a row inside 17.5 ms is a full second of 57 fps with a hitch resetting it, and the average
+     over the last sixty has to agree, so a burst between two slow frames cannot pass for smooth. */
+  var veilRaf = { last: 0, run: 0, frames: [], sum: 0 }, veilShownAt = 0;
   /* WHO PAUSED THE CLOCK, ONCE. Two matches opened seconds apart used to leave the page paused for ever: the first
      sheet remembered "it was playing", the second sheet captured the false the first one had just written, and when
      both came down neither remembered to start again. Measured in game as `paintms=0 paints=0 frames=300` — a page
@@ -11039,7 +11051,7 @@
       document.body.classList.remove("veil-open");
     } catch (e) { /* no body yet */ }
     veilShownAt = Date.now();
-    veilRaf.last = 0; veilRaf.run = 0;
+    veilRaf.last = 0; veilRaf.run = 0; veilRaf.frames.length = 0; veilRaf.sum = 0;
     var swVeil = document.getElementById("swVeil");
     if (swVeil) swVeil.classList.toggle("on", VEIL_EASE);
     // the clock waits: the map is warm behind the sheet and nobody has looked at it yet
