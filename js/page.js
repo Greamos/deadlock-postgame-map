@@ -11097,9 +11097,14 @@
        Seeking to 00:01 puts the twelve players on the map, the band on its first column and the panes on their first
        rows, all behind the sheet; the cleanup below rewinds to 00:00 before playback starts, so the match is watched
        from its beginning and nothing is skipped. */
+    /* WHY THIS IS CAPTURED BEFORE THE SEEK. seekTo() calls setClock(), and setClock() pauses. Warming the map to
+       00:01 for the sheet therefore sets `playing` false, so a snapshot taken afterwards recorded "it was already
+       paused" on every single open: the resume below never fired and the sheet parted on a frozen timeline and a
+       motionless map — the fault logged as `veil gone playing=0`. What the resume needs is the reader's intent when
+       the sheet covered the page, so that is read first and the page is moved for the preview second. */
+    if (!veilUp){ veilWasPlaying = playing; veilUp = true; }
     try { if (DURATION > 1) seekTo(1); } catch (e) { /* no timeline yet */ }
     // the clock waits: the map is warm behind the sheet and nobody has looked at it yet
-    if (!veilUp){ veilWasPlaying = playing; veilUp = true; }
     playing = false;
     syncPlayButton();
     /* THE SHEET IS ALSO A WARMING ROOM. The map asks for the item table the first time a reader touches the build panel;

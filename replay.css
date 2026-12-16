@@ -1327,7 +1327,10 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
    a raster of the wrong size in Chromium, and 280x380 art shown at 176x238 came out soft: the size was never the
    problem. The corner notch is a solid triangle of the sheet's own colour instead of a clipped corner. */
 #vsveil .vs-card{position:relative;margin:0;overflow:hidden;background-color:#0b0d08;
-  background-image:var(--art);background-size:100% 100%;background-repeat:no-repeat;
+  /* COVER, NOT STRETCH. The card art the asset publishes is 280x380 and the veil's cell is nearly square, so
+     `100% 100%` squashed a portrait into a box and the face came out both distorted and soft. `cover` keeps the
+     aspect and crops; the 22% vertical bias keeps the face in frame instead of the boots. */
+  background-image:var(--art);background-size:cover;background-position:center 22%;background-repeat:no-repeat;
   image-rendering:-webkit-optimize-contrast;
   border:1px solid var(--ink27);
   opacity:0;
