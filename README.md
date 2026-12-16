@@ -55,32 +55,6 @@ broken while doing nothing wrong. If the button never appears, another mod won t
 free number (`pak01` → `pak02` → …). In the mod's own project, `python3 tools/pak_slot.py --status` prints every pak
 that ships that page, lowest first, and `--set N` moves this mod with backups.
 
-**Running QOLLOCK?** You already have this. QOLLOCK has shipped this page inside its own pak since 2026-12-12, and
-both buttons since its 2026-12-16 merge, so installing this pak on top replaces QOLLOCK's post-game page with the
-plain one and gains nothing.
-
-### Deadlock Mod Manager
-
-When this mod is in the manager's Mods Store, that is the one-click route. It is not listed yet; the download above is
-what works today.
-
-The repo also publishes a manager *source* at [`dmm/dmm-source.json`](dmm/dmm-source.json), with every pak pinned by
-size and SHA-256. **No released manager build can read that format yet** (2.3.0 is current), so its one-click links in
-[`dmm/links.json`](dmm/links.json) do nothing for now. It is kept valid for the day one can.
-
-## Nothing else to install
-
-There is no second download, no tray app, and no companion to start. The page is served over https from this
-repository, and the layers that only a replay can produce — trooper positions, fog of war, zipline ownership, per-hit
-damage, casts, and the players' own names — are parsed for you by a small box this project hosts, running the same
-software the owner runs on their own PC. A match you have never opened fills in on its own: a few seconds for a short
-match, up to about two minutes for a long one, with a card that says so while it works, and the page opens it when it
-is ready.
-
-That is why the map has troopers on a machine that has installed nothing but the pak. The box parses a handful of
-matches at a time and runs on a free tier with a hard budget, so a busy moment means your match waits its turn rather
-than failing, and nobody can make it fill itself on a whim.
-
 ## Where the numbers come from
 
 The page reads [`api.deadlock-api.com`](https://deadlock-api.com) — a community project that ingests matches from
