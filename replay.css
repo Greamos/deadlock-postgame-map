@@ -1529,8 +1529,13 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
    move puts the six real agents in it and nothing else — left to `flex:1` the window took eight and the line-up arrived
    with two strangers still standing beside it. */
 #opening .oview{position:relative;flex:0 0 auto;overflow:hidden;height:calc(var(--ocard-w,112px) + 10px);
-  width:calc(6 * var(--ocard-w,112px) + 5 * 10px);
-  padding:5px 0;border-top:1px solid var(--ink11);border-bottom:1px solid var(--ink11)}
+  width:calc(6 * var(--ocard-w,112px) + 5 * 10px + 2px);
+  padding:5px 0;border-top:1px solid var(--ink11);border-bottom:1px solid var(--ink11);
+  /* A card caught between two positions used to be sliced down its face, which reads as "cut off" rather than "rolling".
+     The mask fades the outermost sliver of the window, so what crosses the edge dissolves instead of being chopped —
+     the same trick the minimap art uses at its rim. */
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 14px,#000 34px,#000 calc(100% - 34px),rgba(0,0,0,.35) calc(100% - 14px),transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 14px,#000 34px,#000 calc(100% - 34px),rgba(0,0,0,.35) calc(100% - 14px),transparent 100%)}
 #opening .otrack{display:flex;gap:10px;width:max-content;will-change:transform}
 #opening .ocard{position:relative;flex:0 0 var(--ocard-w,112px);width:var(--ocard-w,112px);height:var(--ocard-w,112px);
   border:2px solid var(--ink11);background:#0b0d09;overflow:hidden}
@@ -1545,8 +1550,11 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
 #opening .otrack.land{animation:none;transition:transform .9s cubic-bezier(.10,.72,.06,1)}
 /* a card that won its place wears its faction's colour */
 #opening .ocard.win{border-color:var(--ink27)}
-#opening .ocard.win.t1{box-shadow:inset 0 0 0 2px var(--amber),0 0 18px rgba(232,146,12,.28)}
-#opening .ocard.win.t2{box-shadow:inset 0 0 0 2px var(--sapphire),0 0 18px rgba(77,127,224,.3)}
+#opening .ocard.win.t1{border-color:var(--amber);box-shadow:inset 0 0 0 2px var(--amber),0 0 22px rgba(232,146,12,.45)}
+#opening .ocard.win.t2{border-color:var(--sapphire);box-shadow:inset 0 0 0 2px var(--sapphire),0 0 22px rgba(77,127,224,.5)}
+/* the border lands with a beat of its own, so the eye can follow it across the six */
+#opening .ocard.win{animation:oWin .34s cubic-bezier(.2,.9,.2,1.4)}
+@keyframes oWin{0%{transform:scale(1)}45%{transform:scale(1.07)}100%{transform:scale(1)}}
 #opening .ocard.win::after{content:"";position:absolute;inset:0;background:rgba(255,239,215,.30);
   animation:oFlash .55s ease-out forwards}
 @keyframes oFlash{0%{opacity:.85}100%{opacity:0}}

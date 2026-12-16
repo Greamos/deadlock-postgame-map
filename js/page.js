@@ -11957,7 +11957,8 @@
      never swapped in on screen, they are the next thing the wheel was always going to bring.
      Directions differ, so the strip's own two states differ: team 1 starts at 0 and stops at one copy left; team 2 starts
      one copy left and stops at 0. */
-  var OROW = 6;   // cards visible at once, six a side
+  var OROW = 6;                      // cards visible at once, six a side
+  var ROLL_MS = 1150, HOLD_MS = 620; // the stop, then the border per card every 90 ms, then a beat to see it
   function openingShell(){
     var host = document.getElementById("oCards");
     if (!host) return [];
@@ -11980,18 +11981,30 @@
   }
   /* twelve faces for a spinning strip: two copies of six different heroes, drawn from the released pool at an offset
      that moves each time, so two matches never open on the same six */
-  function spinStrip(offset){
+  /* NO FACE IN BOTH WINDOWS. Row 1 takes six consecutive heroes of the pool, row 2 takes the SIX AFTER THEM, so at every
+     moment the twelve visible cards are twelve different heroes — an offset of three per row (what this did first) let the
+     same face stand in both strips twice a rotation, which is the one thing a versus cannot show. The strip is then that
+     six doubled, so a `-50%` loop still steps exactly one card.
+     With a pool shorter than twelve the rows would have to overlap; the released roster is ~50, and the fallback clamps
+     to a half-pool split rather than ever printing a duplicate. */
+  function spinStrip(offset, row){
     var pool = OPEN.pool, out = [], i;
     if (!pool.length) return [];
-    for (i = 0; i < OROW * 2; i++) out.push(pool[(offset + i) % pool.length]);
+    var half = Math.max(1, Math.floor(pool.length / 2));
+    var base = (offset + row * Math.min(OROW, half)) % pool.length;
+    var pick = [];
+    for (i = 0; i < OROW; i++) pick.push(pool[(base + i) % pool.length]);
+    for (i = 0; i < OROW; i++) out.push(pick[i]);
+    for (i = 0; i < OROW; i++) out.push(pick[i]);      // the second copy, so -50% is a seamless step
     return out;
   }
   function openingRoll(offset){
     OPEN.rows.forEach(function(rowEl, row){
       var track = rowEl.querySelector(".otrack");
       if (!track) return;
-      track.classList.remove("land");
-      track.innerHTML = stripHtml(spinStrip(offset + row * 3));
+      track.classList.remove("land", "stopped");
+      track.classList.remove("win", "t1", "t2");
+      track.innerHTML = stripHtml(spinStrip(offset, row));
       track.style.transform = "";
       track.classList.remove("go1", "go2");
       void track.offsetWidth;
@@ -12044,14 +12057,24 @@
         // team 1 arrives from the right (strip starts at 0, ends one copy left); team 2 mirrored
         track.style.transform = row === 0 ? "translateX(0)" : "translateX(-50%)";
         void track.offsetWidth;
-        need = Math.max(need, 900);
+        need = Math.max(need, ROLL_MS);
+        /* THE STOP, THEN THE COLOURS, THEN THE OPEN. Three beats, because the owner asked to SEE the border land: the
+           strips slide for ROLL_MS, then each of the six takes its faction's border 90 ms after the one before it — the
+           payout of a slot machine — and only once the last one has been up for HOLD_MS does the sheet part. */
         setTimeout(function(){
           track.style.transform = row === 0 ? "translateX(-50%)" : "translateX(0)";
           var cards = track.querySelectorAll(".ocard");
-          for (var c = OROW; c < cards.length; c++) cards[c].classList.add("win", row === 0 ? "t1" : "t2");
+          for (var c = OROW; c < OROW * 2; c++){
+            (function(card, n){
+              if (!card) return;
+              setTimeout(function(){
+                card.classList.add("win", row === 0 ? "t1" : "t2");
+              }, n * 90 + row * 45);
+            })(cards[c], c - OROW);
+          }
         }, 30);
       });
-      setTimeout(resolve, need + 60);
+      setTimeout(resolve, ROLL_MS + 30 + 5 * 90 + HOLD_MS);
     });
   }
   function openingHide(){
