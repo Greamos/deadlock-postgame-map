@@ -10614,6 +10614,11 @@
     var p = defaultPlayer();
     var head = document.getElementById("pvHead");
     if (!head) return;
+    /* THE PLAYER PANEL WEARS ITS SIDE. Nothing on this panel carried a team before — the team appeared as text in the
+       header and nowhere else — so the wash in replay.css had no class to hang on. One word, set here rather than in the
+       markup, because the markup has no player and a guess in static HTML would be a rule that lies on first paint. */
+    var panel = document.getElementById("pvPlayer");
+    if (panel) panel.className = "panev" + (p ? (Number(p.team) === 2 ? " t2" : " t1") : "");
     if (!p){
       head.innerHTML = '<div class="dempty">no match loaded</div>';
       ["pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "pvPick"].forEach(function(id){
@@ -10842,7 +10847,7 @@
       var ahead = side === "a" ? wa > wb : wb > wa;
       if (!p) return '<div class="vsside" data-side="' + side + '"><div class="who"><b>pick a player</b>' +
         '<span>' + cls + "</span></div></div>";
-      return '<div class="vsside ' + side + (sel === p.i ? " on" : "") + '" data-side="' + side +
+      return '<div class="vsside ' + side + (sel === p.i ? " on" : "") + (Number(p.team) === 2 ? " t2" : " t1") + '" data-side="' + side +
         '" data-i="' + p.i + '">' + avatar(p) + '<div class="who"><b>' + esc(p.name) + "</b><span>" +
         esc(teamLabel(p.team)) + (nameOf(p) ? " \u00b7 " + esc(nameOf(p)) : "") + '</span></div>' +
         '<div class="souls' + (ahead ? " win" : "") + '">' +
@@ -12059,27 +12064,61 @@
   /* The seam is at the window when the strip is exactly a copy in — that is the only instant a swap is invisible. */
   function swapToReal(st){
     st.swapped = true;
-    // three copies of the real line-up: room to travel a whole loop either way and still land aligned
-    st.track.innerHTML = stripHtml(st.pending.concat(st.pending, st.pending), st.team);
-    /* the window narrows HERE, not at the moment the record arrived: a four-a-side team is four cards wide, and changing
-       that mid-roll would be its own jump. During the spin it stays six wide, because six is what is rolling. */
-    if (st.rowEl && st.slots) st.rowEl.style.setProperty("--slots", st.slots);
-    st.w = stripWidth(st.track, st.slots) || st.w;
+    /* THREE COPIES OF THE WHOLE LINE-UP: the real agents, then the spare slots a smaller side leaves empty. The window
+       stays six wide through the wind-down, so nothing changes shape while the strip is still moving; the spares fade and
+       the window narrows afterwards, when the eye is on the reveal line. */
+    var n = st.slots || OROW;
+    /* NOTHING EMPTY, EVER. A spare slot used to be a dark plate, and a plate still reads as a box that failed to load —
+       the owner said so twice. Every slot now carries a face: the real agents, then a random hero for each slot the side
+       does not have. Those extras are marked so they can (a) be skipped by the border run, because they are not players,
+       and (b) fade out once the strip has stopped, which is how a 4v4 sheds its two spare slots without the frame
+       changing in one step. */
+    var extras = [];
+    var pool2 = OPEN.pool.length ? OPEN.pool : [];
+    var k2 = 0;
+    while (extras.length < OROW - n && pool2.length){
+      var cand = pool2[(k2++ + 3) % pool2.length];
+      if (!cand || st.pending.indexOf(cand) >= 0) continue;
+      extras.push(cand);
+    }
+    var unit = "";
+    for (var a = 0; a < n; a++) unit += '<div class="ocard"><img alt="" src="' + (st.pending[a] || "") + '"></div>';
+    for (var b = 0; b < OROW - n; b++){
+      unit += extras[b]
+        ? '<div class="ocard extra t' + st.team + '"><img alt="" src="' + extras[b] + '"></div>'
+        : '<div class="ocard extra t' + st.team + '"></div>';
+    }
+    st.track.innerHTML = unit + unit + unit;
+    st.w = stripWidth(st.track, OROW) || st.w;
     st.x = st.v < 0 ? 0 : -st.w;
     st.from = st.x;
     st.to = st.v < 0 ? -st.w : 0;
     st.t0 = performance.now();
     st.dur = WIND_MS;
     st.phase = "wind";
-    /* the colours land as it settles, 90 ms apart, so the border run reads as the machine giving up its answer */
+    /* THE BORDERS GO ON THE CARDS THAT ARE IN THE WINDOW. Every copy carries the class — only one is visible — and the
+       spare slots are skipped, because a plate is not a player. This is the second time this bug bit: the first run put
+       the colours on cards that had already left the frame, which is why the amber was missing on the top row. */
     var cards = st.track.querySelectorAll(".ocard");
-    for (var i = 0; i < st.slots; i++){
-      (function(card, n){
-        if (!card) return;
-        setTimeout(function(){
-          if (OPEN.on) card.classList.add("win", st.team === 2 ? "t2" : "t1");
-        }, WIND_MS - 520 + n * STEP_MS);
-      })(cards[i], i);
+    var shown = [];
+    for (var c = 0; c < cards.length; c++) if (!cards[c].classList.contains("extra")) shown.push(cards[c]);
+    var firstReal = st.v < 0 ? (OROW - 0) : 0;      // the window sits on the second copy for a leftwards strip
+    shown.forEach(function(card, i){
+      setTimeout(function(){
+        if (OPEN.on) card.classList.add("win", st.team === 2 ? "t2" : "t1");
+      }, WIND_MS - 520 + (i % OROW) * STEP_MS);
+    });
+    /* THEN THE SPARE SLOTS LEAVE. They fade where they sit, and only once they are gone does the window narrow to the
+       side's real width — so the change from six boxes to four happens off-screen instead of in the reader's face. */
+    if (st.slots && st.slots < st.slots0){
+      setTimeout(function(){
+        if (!OPEN.on) return;
+        Array.prototype.forEach.call(st.track.querySelectorAll(".ocard.extra"), function(c){ c.classList.add("gone"); });
+      }, WIND_MS - 200);
+      setTimeout(function(){
+        if (!OPEN.on) return;
+        if (st.rowEl) st.rowEl.style.setProperty("--slots", st.slots);
+      }, WIND_MS + 320);
     }
   }
   function openingRoll(offset){
@@ -12092,7 +12131,7 @@
       track.style.transition = "none";
       track.innerHTML = stripHtml(spinStrip(offset, row), row + 1);
       var st = {
-        track: track, rowEl: rowEl, team: row + 1, slots: OROW, w: 0,
+        track: track, rowEl: rowEl, team: row + 1, slots: OROW, slots0: OROW, w: 0,
         x: row === 0 ? 0 : 0, v: row === 0 ? -SPIN_PX_S : SPIN_PX_S,
         phase: "spin", pending: null, swapped: false, from: 0, to: 0, t0: 0, dur: WIND_MS
       };

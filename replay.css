@@ -374,9 +374,14 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 /* ---------------- side panel ---------------- */
 .side{grid-column:2;grid-row:1;min-height:0;min-width:0;border:1px solid var(--ink11);
   background:linear-gradient(180deg,#0b0d09,#070806);display:flex;flex-direction:column;overflow:hidden}
-.side .tabs{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--ink06)}
-.side .tabs button{flex:1 0 33%;font-family:var(--f-block);font-size:8px;letter-spacing:1.3px;text-transform:uppercase;
-  padding:7px 0;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--ink27);cursor:pointer}
+/* SEVEN TABS, ONE ROW. Wrapped at a third of the width they took three rows in a 300px rail — a permanent 3-row header
+   over a pane that is usually half empty, which is the "so much wasted space" the owner flagged. All seven share the row
+   now: equal widths, a smaller face and tighter tracking, and each keeps its full name in the title attribute so the
+   abbreviation a narrow rail forces is never the only spelling of it. The active one is still the amber underline. */
+.side .tabs{display:flex;flex-wrap:nowrap;border-bottom:1px solid var(--ink06)}
+.side .tabs button{flex:1 1 0;min-width:0;font-family:var(--f-block);font-size:7.5px;letter-spacing:.8px;
+  text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  padding:6px 1px;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--ink27);cursor:pointer}
 .side .tabs button:hover{color:var(--ink67)}
 .side .tabs button.on{color:var(--ink);border-bottom-color:var(--amber)}
 .side .pane{display:none;padding:9px;overflow-y:auto;flex:1 1 auto;min-height:0}
@@ -909,6 +914,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
    whole view area — and the same markup is a full centered plate on all five tabs. On the map tab the map box keeps
    `position:relative`, where covering the map is exactly right. */
 .wrap:not([data-view="map"]) .mapbox{position:static}
+/* THE LEGEND IS FOR THE MAP. On the board, table, player and vs tabs the docked minimap is a locator, and the key under it
+   spent a third of a small column explaining inks nobody was reading there — the owner's "wastes so much time, only show
+   that on the map window". */
+.wrap:not([data-view="map"]) .legend{display:none}
 #mapNote{color:var(--warn)}
 /* The dock is a COLUMN, not a picture: the minimap on top, and the same seven side panes the map view has on its
    right, underneath. Nothing is moved out of the document and nothing is a second copy - the events feed, the
@@ -1601,9 +1610,51 @@ body.opening-reveal.out .wrap{opacity:1;transition:opacity .82s ease}
   border:2px solid var(--ink11);opacity:.9}
 #opening .ocard.blank.t1 i{border-color:rgba(232,146,12,.35)}
 #opening .ocard.blank.t2 i{border-color:rgba(77,127,224,.4)}
+/* A SPARE SLOT LEAVES INSTEAD OF VANISHING: it fades where it stands, and the window narrows to the side's real width only
+   after that, so a 4v4 stops showing six slots without the frame changing in one step. */
+#opening .ocard.gone{opacity:0;transition:opacity .42s ease}
+#opening .oview{transition:width .42s ease}
 #opening.part .ohead,#opening.part .ofoot{opacity:0;transition:opacity .18s ease}
 @media (prefers-reduced-motion: reduce){
   #opening .otrack.go1,#opening .otrack.go2{animation-duration:14s}
   #opening .otrack.land{transition-duration:.3s}
   #opening .ocard.win::after{animation:none;opacity:0}
 }
+
+/* ============ TEAM WASHES, TAB BY TAB ============
+   The board's two columns wear their side's ink and the owner likes it, so the other three tabs now do the same, per
+   player, with the same two inks and the same alphas (never above .12): amber rgb(232,146,12) is The Hidden King,
+   sapphire rgb(77,127,224) is The Archmother. Every rule restates the panel's own base gradient underneath, so the tint
+   sits ON the existing surface rather than replacing it. */
+
+/* TABLE — every row already carries `t1`/`t2` (the renderer emits class="t' + p.team on the <tr>). A flat tint rather
+   than the vertical ramp: a ramp inside a 26px row would fade at every row's bottom and band the table. */
+#sbWrap .sbt tbody tr.t1, #sbWrap .sbt tbody tr.t1 td{background:rgba(232,146,12,.04)}
+#sbWrap .sbt tbody tr.t2, #sbWrap .sbt tbody tr.t2 td{background:rgba(77,127,224,.045)}
+#sbWrap .sbt tbody tr.t1:hover td{background:rgba(232,146,12,.07)}
+#sbWrap .sbt tbody tr.t2:hover td{background:rgba(77,127,224,.075)}
+#sbWrap .sbt tbody tr.t1.foc td{background:rgba(232,146,12,.10)}
+#sbWrap .sbt tbody tr.t2.foc td{background:rgba(77,127,224,.105)}
+
+/* PLAYER — the whole panel takes the focused player's TEAM (set in js/page.js, renderDossier). */
+#pvPlayer.t1{background:linear-gradient(180deg,rgba(232,146,12,.05),rgba(232,146,12,.012) 55%,rgba(232,146,12,0)),
+  linear-gradient(180deg,#0b0d09,#070806)}
+#pvPlayer.t2{background:linear-gradient(180deg,rgba(77,127,224,.055),rgba(77,127,224,.012) 55%,rgba(77,127,224,0)),
+  linear-gradient(180deg,#0b0d09,#070806)}
+
+/* VS — each half takes its player's team, in both the resting and the selected state. */
+#pvVS .vsside.t1{background:linear-gradient(180deg,rgba(232,146,12,.055),rgba(232,146,12,.012) 55%,rgba(232,146,12,0)),
+  rgba(255,239,215,.015)}
+#pvVS .vsside.t2{background:linear-gradient(180deg,rgba(77,127,224,.06),rgba(77,127,224,.012) 55%,rgba(77,127,224,0)),
+  rgba(255,239,215,.015)}
+#pvVS .vsside.t1.on{background:linear-gradient(180deg,rgba(232,146,12,.055),rgba(232,146,12,.012) 55%,rgba(232,146,12,0)),
+  rgba(255,239,215,.04)}
+#pvVS .vsside.t2.on{background:linear-gradient(180deg,rgba(77,127,224,.06),rgba(77,127,224,.012) 55%,rgba(77,127,224,0)),
+  rgba(255,239,215,.04)}
+/* AND THE VS ROWS FIND THEIR CENTRE. `.vsrow` has five tracks — value, bar, 96px caption, bar, value — but the caption
+   was assigned to track 2 (the amber bar's), copied from `.vssum`, which only has three tracks. So nothing filled the
+   middle: every row shipped a 96px hole dead centre with its caption displaced under the left bar, and the right-hand
+   value was bumped to a second line. The caption belongs in track 3, and every child on one row. */
+#pvVS .vsrow .lbl{grid-column:3;grid-row:1}
+#pvVS .vsrow > *{grid-row:1}
+#pvVS > div:first-child{justify-content:center}
