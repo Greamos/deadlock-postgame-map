@@ -12016,118 +12016,158 @@
     for (i = 0; i < OROW; i++) out.push(pick[i]);      // the second copy, so -50% is a seamless step
     return out;
   }
+  /* THE ROLL IS DRIVEN BY HAND, ONE FRAME AT A TIME, because a CSS animation cannot be stopped smoothly from an
+     arbitrary position: the landing used to replace the strip's contents and reset its transform in the same frame, so a
+     fast linear roll cut straight into a slow stop — the harshness the owner saw. Here a strip keeps an `x` in pixels and
+     a velocity; nothing is ever reset, so there is no jump to see.
+     THE WIND-DOWN: when the record names the players, the real cards are queued and swapped in AT THE NEXT SEAM (the
+     instant the boundary between the strip's two copies crosses the window, where a content swap cannot be seen), and
+     from there the strip travels ONE MORE WHOLE LOOP over 2.4 s on a quartic ease-out. So the agents come round once,
+     then the wheel winds down and settles — never a cut. */
+  var SPIN_PX_S = 560, WIND_MS = 2400;
+  function stripWidth(track, slots){
+    var card = track.querySelector(".ocard");
+    if (!card) return 0;
+    return (card.offsetWidth + 10) * slots;
+  }
+  function rollFrame(ts){
+    if (!OPEN.on) return;
+    var dt = OPEN.last ? Math.min(48, ts - OPEN.last) : 16;
+    OPEN.last = ts;
+    OPEN.rows.forEach(function(rowEl){
+      var st = rowEl._st;
+      if (!st) return;
+      if (st.phase === "spin"){
+        st.x += st.v * dt / 1000;
+        var wrapped = false;
+        if (st.v < 0 && st.x <= -st.w){ st.x += st.w; wrapped = true; }
+        if (st.v > 0 && st.x >= 0){ st.x -= st.w; wrapped = true; }
+        if (st.x > 0) st.x = 0;
+        if (wrapped && st.pending && !st.swapped) swapToReal(st);
+      } else if (st.phase === "wind"){
+        var k = Math.min(1, (ts - st.t0) / st.dur);
+        var e = 1 - Math.pow(1 - k, 4);                  // quartic ease-out: fast, then a long settle
+        st.x = st.from + (st.to - st.from) * e;
+        if (k >= 1){ st.phase = "done"; }
+      }
+      st.track.style.transform = "translateX(" + st.x.toFixed(1) + "px)";
+    });
+    var moving = OPEN.rows.some(function(r){ return r._st && r._st.phase !== "done"; });
+    if (moving) OPEN.raf = requestAnimationFrame(rollFrame);
+    else OPEN.raf = 0;
+  }
+  /* The seam is at the window when the strip is exactly a copy in — that is the only instant a swap is invisible. */
+  function swapToReal(st){
+    st.swapped = true;
+    // three copies of the real line-up: room to travel a whole loop either way and still land aligned
+    st.track.innerHTML = stripHtml(st.pending.concat(st.pending, st.pending), st.team);
+    /* the window narrows HERE, not at the moment the record arrived: a four-a-side team is four cards wide, and changing
+       that mid-roll would be its own jump. During the spin it stays six wide, because six is what is rolling. */
+    if (st.rowEl && st.slots) st.rowEl.style.setProperty("--slots", st.slots);
+    st.w = stripWidth(st.track, st.slots) || st.w;
+    st.x = st.v < 0 ? 0 : -st.w;
+    st.from = st.x;
+    st.to = st.v < 0 ? -st.w : 0;
+    st.t0 = performance.now();
+    st.dur = WIND_MS;
+    st.phase = "wind";
+    /* the colours land as it settles, 90 ms apart, so the border run reads as the machine giving up its answer */
+    var cards = st.track.querySelectorAll(".ocard");
+    for (var i = 0; i < st.slots; i++){
+      (function(card, n){
+        if (!card) return;
+        setTimeout(function(){
+          if (OPEN.on) card.classList.add("win", st.team === 2 ? "t2" : "t1");
+        }, WIND_MS - 520 + n * STEP_MS);
+      })(cards[i], i);
+    }
+  }
   function openingRoll(offset){
+    if (OPEN.raf){ cancelAnimationFrame(OPEN.raf); OPEN.raf = 0; }
+    OPEN.last = 0;
     OPEN.rows.forEach(function(rowEl, row){
       var track = rowEl.querySelector(".otrack");
       if (!track) return;
-      track.classList.remove("land", "stopped");
-      track.classList.remove("win", "t1", "t2");
+      track.classList.remove("land", "go1", "go2");
+      track.style.transition = "none";
       track.innerHTML = stripHtml(spinStrip(offset, row), row + 1);
-      track.style.transform = "";
-      track.classList.remove("go1", "go2");
-      void track.offsetWidth;
-      track.classList.add(row === 0 ? "go1" : "go2");
+      var st = {
+        track: track, rowEl: rowEl, team: row + 1, slots: OROW, w: 0,
+        x: row === 0 ? 0 : 0, v: row === 0 ? -SPIN_PX_S : SPIN_PX_S,
+        phase: "spin", pending: null, swapped: false, from: 0, to: 0, t0: 0, dur: WIND_MS
+      };
+      st.w = stripWidth(track, OROW);
+      if (row === 1) st.x = -st.w;          // start a copy in, so the rightwards roll has room
+      rowEl._st = st;
+      track.style.transform = "translateX(" + st.x.toFixed(1) + "px)";
     });
+    if (!OPEN.raf) OPEN.raf = requestAnimationFrame(rollFrame);
   }
+
   /* The landing: rebuild each strip as [strangers][the real six], then one decelerating move. */
   function openingLand(){
-    /* THE PAGE'S OWN PLAYER OBJECTS, not the document's. By the time this runs `players[]` carries `slot`, `team`
-       normalised to 1|2, `hero` (the display name) and `icon` — the portrait URL, already resolved. Reading `hero_id`
-       off them returned undefined and landed twelve empty plates, which is what the last screenshot showed. */
+    /* the page's own player objects, not the document's: `players[]` carries slot, team (1|2), hero and icon */
     var roster = players.slice().sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
     if (!OPEN.on || !OPEN.rows.length) return Promise.resolve();
-    /* WHICH ROW IS WHOSE, FROM THE RECORD ITSELF. Team values are 0/1 in a provider document and 1/2 in a record built
-       from a replay's board family, so "=== 2 is the second team" put all twelve in one strip whenever the document used
-       the other numbering — seen on a four-a-side record, where the top strip landed six empty plates. Group by whatever
-       the two distinct values ARE: the lower one is row 0, the higher one row 1. */
-    var teamVals = [];
-    roster.forEach(function(p){
-      var t = Number(p.team);
-      if (teamVals.indexOf(t) < 0) teamVals.push(t);
-    });
-    teamVals.sort(function(a, b){ return a - b; });
-    var rowOf = function(p){ var i = teamVals.indexOf(Number(p.team)); return i < 0 ? 0 : i; };
-    var perTeam = [0, 0];
-    roster.forEach(function(p){ perTeam[rowOf(p) === 1 ? 1 : 0]++; });
     var who = document.getElementById("oWho"), note = document.getElementById("oNote"),
         sheet = document.querySelector("#opening .osheet");
     if (who) who.textContent = roster.length + " players \u00b7 " + (DURATION ? fmt(DURATION) : "");
     if (sheet) sheet.classList.add("done");
     if (note) note.textContent = "landing";
-    var heroOf = function(p){
-      return p.icon || HERO_ICON[p.hero_id] || HERO_CARD[HERO_NAME[p.hero_id]] || "";
-    };
+    /* which row is whose, from the record's own team values (0|1 in a document, 1|2 in a board-built record) */
+    var teamVals = [];
+    roster.forEach(function(p){ var t = Number(p.team); if (teamVals.indexOf(t) < 0) teamVals.push(t); });
+    teamVals.sort(function(a, b){ return a - b; });
+    var rowOf = function(p){ var i = teamVals.indexOf(Number(p.team)); return i < 0 ? 0 : i; };
+    var heroOf = function(p){ return p.icon || HERO_ICON[p.hero_id] || HERO_CARD[HERO_NAME[p.hero_id]] || ""; };
     var pool = OPEN.pool.length ? OPEN.pool : Object.keys(HERO_ICON).map(function(k){ return HERO_ICON[k]; });
-    return new Promise(function(resolve){
-      if (!roster.length){ resolve(); return; }
-      var need = 0;
-      OPEN.rows.forEach(function(rowEl, row){
-        var track = rowEl.querySelector(".otrack");
-        if (!track) return;
-        var mine = roster.filter(function(p){ return (rowOf(p) === 1 ? 1 : 0) === row; });
-        /* THE WINDOW IS AS WIDE AS THE TEAM. Six is the widest a side can be, not the size of every side: a four-a-side
-           record used to land four portraits beside two empty plates, and the owner asked for the plates gone and the
-           row smaller instead. So the strip is built for `n` — the number of players the record actually names — and the
-           window narrows to `n` cards; the row stays centred, so a 4v4 reads as a smaller, tighter versus. */
-        var n = Math.max(1, Math.min(OROW, mine.length || OROW));
-        rowEl.style.setProperty("--slots", n);
-        var real = [];
-        for (var i = 0; i < n; i++){
-          var p = mine[i];
-          var url = p ? heroOf(p) : "";
-          real.push(url || "");          // no art is a plate; the strip builder turns it into one
-        }
-        // `n` strangers that are not on this team, so the line-up is visibly "not these"
-        var strangers = [], k = 0;
-        while (strangers.length < n){
-          var cand = pool[(k++ + row * 7) % pool.length];
-          if (!cand || real.indexOf(cand) >= 0) continue;
-          strangers.push(cand);
-        }
-        track.classList.remove("go1", "go2");
-        track.classList.add("land");
-        /* THE REAL SIX GO WHERE THE STRIP STOPS, and the two rows stop at opposite ends of their own strip:
-             row 0 rolls left, so it starts at 0 (strangers) and stops at -50% (the real six at 6..11);
-             row 1 rolls right, so it starts at -50% (strangers) and stops at 0 (the real six at 0..5).
-           Built the other way round — [strangers][real] for both — the rightwards row finished showing its strangers and
-           its borders were painted on cards that had already left the window, which is why the blue was never seen. */
-        track.innerHTML = row === 0
-          ? stripHtml(strangers.concat(real), row + 1)
-          : stripHtml(real.concat(strangers), row + 1);
-        track.style.transform = row === 0 ? "translateX(0)" : "translateX(-50%)";
-        void track.offsetWidth;
-        need = Math.max(need, ROLL_MS);
-        /* THE STOP, THEN THE COLOURS, THEN THE OPEN. Three beats, because the owner asked to SEE the border land: the
-           strips slide for ROLL_MS, then each of the six takes its faction's border 90 ms after the one before it — the
-           payout of a slot machine — and only once the last one has been up for HOLD_MS does the sheet part. */
-        setTimeout(function(){
-          track.style.transform = row === 0 ? "translateX(-50%)" : "translateX(0)";
-          var cards = track.querySelectorAll(".ocard");
-          var first = row === 0 ? n : 0;                    // where the real cards actually sit
-          for (var c = first; c < first + n; c++){
-            (function(card, n){
-              if (!card) return;
-              setTimeout(function(){
-                card.classList.add("win", row === 0 ? "t1" : "t2");
-              }, n * STEP_MS + row * (STEP_MS / 2));
-            })(cards[c], c - first);
-          }
-        }, 30);
-      });
-      /* THE REVEAL LINE: "The Hidden King vs The Archmother", in the two factions' inks, a beat after the last border. */
-      setTimeout(function(){
-        var line = document.getElementById("oReveal");
-        if (!line) return;
+    var worst = 0;
+    OPEN.rows.forEach(function(rowEl, row){
+      var st = rowEl._st;
+      if (!st) return;
+      var mine = roster.filter(function(p){ return (rowOf(p) === 1 ? 1 : 0) === row; });
+      /* THE WINDOW IS AS WIDE AS THE TEAM: six is the widest a side can be, not the size of every side. */
+      var n = Math.max(1, Math.min(OROW, mine.length || OROW));
+      st.slots = n;
+      rowEl.style.setProperty("--slots", n);
+      var real = [];
+      for (var i = 0; i < n; i++){
+        var p = mine[i];
+        real.push(p ? (heroOf(p) || "") : "");       // no art is a plate; the strip builder makes one
+      }
+      var strangers = [], k = 0;
+      while (strangers.length < n){
+        var cand = pool[(k++ + row * 7) % pool.length];
+        if (!cand || real.indexOf(cand) >= 0) continue;
+        strangers.push(cand);
+      }
+      /* NOTHING ON SCREEN CHANGES HERE. This only queues the line-up; the swap happens at the seam, inside the frame
+         loop, and the window narrows at that same instant. Touching the strip here — which the first version did — was
+         the cut the owner saw, just moved from the stop to the landing. */
+      st.pending = real;
+      st.slots = n;
+      st.strangers = strangers;
+      worst = Math.max(worst, WIND_MS);
+    });
+    /* the reveal line and the parting wait on the wind-down, then on the same hold as before */
+    setTimeout(function(){
+      var line = document.getElementById("oReveal");
+      if (line){
         line.innerHTML = '<b class="a">' + esc(teamLabel(1)) + '</b><em>vs</em><b class="b">' + esc(teamLabel(2)) + '</b>';
         line.classList.add("on");
-        var note = document.getElementById("oNote");
-        if (note) note.textContent = "these are the teams";
-      }, ROLL_MS + 30 + 5 * STEP_MS + REVEAL_MS);
-      setTimeout(resolve, ROLL_MS + 30 + 5 * STEP_MS + REVEAL_MS + HOLD_MS);
+      }
+      var note2 = document.getElementById("oNote");
+      if (note2) note2.textContent = "these are the teams";
+    }, worst + REVEAL_MS);
+    return new Promise(function(resolve){
+      setTimeout(resolve, worst + REVEAL_MS + HOLD_MS);
     });
   }
   function openingHide(){
     var host = document.getElementById("opening");
+    if (OPEN.raf){ cancelAnimationFrame(OPEN.raf); OPEN.raf = 0; }
+    OPEN.rows.forEach(function(r){ if (r._st) r._st.phase = "done"; });
+    OPEN.last = 0;
     OPEN.lock.forEach(function(t){ clearTimeout(t); });
     OPEN.lock = [];
     if (OPEN.show){ clearTimeout(OPEN.show); OPEN.show = 0; }
