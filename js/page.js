@@ -208,6 +208,13 @@
      carrier-forward replaces them (the marker hides itself while health is 0) and deaths come from
      `death_details[].death_pos`, which is full precision. */
   var players = [], deaths = [], EVENTS = [], OBJECTIVES = [], HERO_NAME = {}, HERO_ICON = {}, HERO_CARD = {};
+  /* SQUARE ART, FOR SQUARE CARDS. `HERO_ICON` is the minimap icon — 50x50 — and it was what a 112px card in the
+     opening wheel was drawing: a 2.2x upscale of the smallest hero art Valve ships, which is why the owner called the
+     wheel's faces low quality. `HERO_SQ` is a 280x280 square cut from the official 280x380 card, shipped beside this
+     page in `img/heroes/<id>_sq.webp` (tools/hero_squares.py in the mod repository cuts them, once); `HERO_MED` is the
+     assets API's own `icon_image_small`, 128x128, and is what a miss falls back to before the minimap icon. Keyed by
+     hero id, because the codenames in the URLs cannot be derived from a name — Infernus is `inferno`. */
+  var HERO_SQ = {}, HERO_MED = {}, FACE_FB = {}, HERO_ID = {};   // FACE_FB: square url -> the 128px square to fall back to
   // /v1/assets/items, keyed by the class_name the damage matrix uses: the damage sources that resolve to a real
   // item or ability (125 of the 165 names in a real match do) get their own icon; the generic ones do not.
   var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, DMG = null, MID_BOSS = [];
@@ -2305,6 +2312,7 @@
            has always read; a pruned bundled copy carries only the icons, and then the veil falls back to them. */
         HERO_CARD[h.name] = imgSrc(im.icon_hero_card_webp || im.icon_hero_card ||
                                    im.top_bar_vertical_image_webp || im.top_bar_vertical_image || "");
+        noteSquare(h);
       });
       DURATION = Number(info.duration_s) || 0;
       MATCH = { id: String(id), loaded: true, why: "", from: MATCH_SOURCE };
@@ -5715,17 +5723,29 @@
     paintEvents(); paintNet(); paintObjectives(); paintCreeps(); paintDamage(); paintKills();
     paintActiveView();          // the scoreboard / dossier / VS numbers, in the same frame as the map
   }
+  /* A PROBE IS NOT A FAULT, AND IT IS NOT FOR EVER. Every one of these lines used to carry the `2DPS-ERROR:` prefix,
+     which is the channel the pak logs as a page fault — so a healthy open wrote `the page reported 2DPS-ERROR: frame
+     probe …` every five seconds, and the tab in a real browser was titled the same thing. It is telemetry: it says
+     `2DPS:NOTE`, the pak prints it as a note, and the two real fault reporters keep the word ERROR to themselves.
+     IT ALSO STOPS. Sixty samples is five minutes of an open, which covers every moment worth measuring; a panel that
+     is drawing nothing (CEF throttles a surface nobody is looking at) reports two idle samples and gives up, so a
+     window left open overnight does not turn into a wall of zeroes. */
+  var PROBE_LEFT = 60, PROBE_IDLE = 0;
   setInterval(function(){
-    var p = PROBE_FRAME, was = "";
+    if (PROBE_LEFT <= 0) return;
+    var p = PROBE_FRAME, was = "", idle = (p.paints === 0 && p.frames === 0);
+    var line = "2DPS:NOTE frame probe paints=" + p.paints + " paintms=" + Math.round(p.paintMs) +
+               " minionpaints=" + p.minions + " dots=" + p.dots + " frames=" + p.frames;
+    p.paints = 0; p.paintMs = 0; p.minions = 0; p.dots = 0; p.frames = 0;
+    if (idle){
+      if (++PROBE_IDLE >= 2){ PROBE_LEFT = 0; return; }
+    } else PROBE_IDLE = 0;
+    PROBE_LEFT--;
     try { was = String(document.title || ""); } catch (e) { was = ""; }
-    try {
-      document.title = "2DPS-ERROR: frame probe paints=" + p.paints + " paintms=" + Math.round(p.paintMs) +
-        " minionpaints=" + p.minions + " dots=" + p.dots + " frames=" + p.frames;
-    } catch (e) { /* the document is the casualty */ }
+    try { document.title = line; } catch (e) { /* the document is the casualty */ }
     if (was.indexOf("2DPS:MATCH") === 0 || was.indexOf("2DPS:CLOSE") === 0){
       setTimeout(function(){ try { document.title = was; } catch (e) {} }, 100);
     }
-    p.paints = 0; p.paintMs = 0; p.minions = 0; p.dots = 0; p.frames = 0;
   }, 5000);
 
   /* ---------------- clock ---------------- */
@@ -11917,7 +11937,11 @@
      WHICH IMAGES. `HERO_CARD` is filled from the heroes table, which `loadMatch` fetches alongside the record — so on a
      cold document there is nothing to spin. One extra read of the same table fills it here (bundled copy first, so it is
      a local file in every build), and the spin starts as soon as it lands. */
-  var OPEN = { on: false, lock: [], pool: [], show: 0, wanted: "", rows: [] };
+  var OPEN = { on: false, lock: [], pool: [], show: 0, wanted: "", rows: [], skipped: false, shownAt: 0 };
+  /* HOW LONG THE WHEEL IS ENTITLED TO ROLL BEFORE THE WIND-DOWN, measured from the frame it went up. Without a floor a
+     cached record lands in the same tick as the press and the "spin" is a single frame of strangers snapping straight to
+     the line-up, which is the cut the hand-driven roll exists to avoid. A reader who is in a hurry clicks. */
+  var OPEN_MIN_MS = 1400;
   /* WHO MAY APPEAR ON THE WHEEL. The heroes table ships unreleased heroes too, and their "art" is a black card with the
      name set in it — the wheel came up showing GUNSLINGER and FORTUNA between real faces. The table says which ones they
      are, exactly: `in_development` and `disabled` are true on every one of them. The bundled copy beside this page now
@@ -11929,11 +11953,24 @@
     if (h.in_development === true || h.disabled === true) return;
     if (HERO_PLAYABLE.indexOf(h.id) < 0) HERO_PLAYABLE.push(h.id);
   }
+  /* WHERE A SQUARE FACE COMES FROM. Ours first — cut once from the card at 280 and shipped beside this document — then
+     the assets API's 128px square, then the 50px minimap icon it used to draw. One function so the wheel, the landing
+     and the versus veil cannot disagree about which art a hero wears. */
+  function noteSquare(h){
+    var im = (h && h.images) || {};
+    if (h.name) HERO_ID[h.name] = h.id;
+    var med = imgSrc(im.icon_image_small_webp || im.icon_image_small || "");
+    if (med) HERO_MED[h.id] = med;
+    HERO_SQ[h.id] = "img/heroes/" + h.id + "_sq.webp";
+    if (med) FACE_FB[HERO_SQ[h.id]] = med;
+  }
+  function heroSquare(id, fallback){
+    return HERO_SQ[id] || HERO_MED[id] || fallback || "";
+  }
   function openingPool(){
-    var seen = {}, out = [];
-    var ids = HERO_PLAYABLE.length ? HERO_PLAYABLE : Object.keys(HERO_ICON);
+    var seen = {}, out = [], ids = HERO_PLAYABLE.length ? HERO_PLAYABLE : Object.keys(HERO_ICON);
     ids.forEach(function(k){
-      var url = HERO_ICON[k];
+      var url = heroSquare(k, HERO_ICON[k]);
       if (!url || seen[url]) return;
       seen[url] = 1;
       out.push(url);
@@ -11951,6 +11988,7 @@
         HERO_CARD[h.name] = imgSrc(im.icon_hero_card_webp || im.icon_hero_card ||
                                    im.top_bar_vertical_image_webp || im.top_bar_vertical_image || "");
         noteHero(h);
+        noteSquare(h);
       });
       return true;
     }, function(){ return false; });
@@ -11996,14 +12034,20 @@
      frame with a border — the blank boxes the owner saw in a four-a-side mode, where two of each six have no player. A
      slot with no agent is a plate in its faction's ink with the faction's mark on it, which says "no one here" instead of
      "this did not load". */
+  /* A FACE THAT CANNOT BE EMPTY: the square art, then the 128px square, then whatever came in as the last resort. The
+     fallback lives in the element rather than in JS, because an image that dies during parsing has done so before any
+     listener could be attached — and a blank frame is the one thing a card must never be. */
+  function faceImg(src, fallback){
+    var fb = (fallback && fallback !== src) ? fallback : "";
+    return '<img alt="" src="' + esc(src || "") + '"' + (fb ? ' data-fb="' + esc(fb) + '"' : "") +
+      ' onerror="var f=this.getAttribute(&quot;data-fb&quot;);' +
+      'if(f){this.removeAttribute(&quot;data-fb&quot;);this.src=f}else{this.parentNode.classList.add(&quot;blank&quot;)}">';
+  }
   function stripHtml(urls, team){
     var out = "", i;
     for (i = 0; i < urls.length; i++){
       out += urls[i]
-        // an image that never arrives must not leave an empty frame either: onerror turns the card into a plate, so a
-        // hero whose art the helper refuses (its host list is closed) reads as "no art", never as "did not load"
-        ? '<div class="ocard"><img alt="" src="' + urls[i] +
-          '" onerror="this.parentNode.classList.add(\'blank\')"></div>'
+        ? '<div class="ocard">' + faceImg(urls[i], FACE_FB[urls[i]]) + '</div>'
         : '<div class="ocard blank t' + (team || 1) + '"><i></i></div>';
     }
     return out;
@@ -12088,10 +12132,12 @@
       extras.push(cand);
     }
     var unit = "";
-    for (var a = 0; a < n; a++) unit += '<div class="ocard"><img alt="" src="' + (st.pending[a] || "") + '"></div>';
+    /* the same square art the wheel was rolling: a landing that swapped to a smaller picture would be the one frame the
+       reader is actually looking at */
+    for (var a = 0; a < n; a++) unit += '<div class="ocard">' + faceImg(st.pending[a] || "", FACE_FB[st.pending[a]]) + '</div>';
     for (var b = 0; b < OROW - n; b++){
       unit += extras[b]
-        ? '<div class="ocard extra t' + st.team + '"><img alt="" src="' + extras[b] + '"></div>'
+        ? '<div class="ocard extra t' + st.team + '">' + faceImg(extras[b], FACE_FB[extras[b]]) + '</div>'
         : '<div class="ocard extra t' + st.team + '"></div>';
     }
     st.track.innerHTML = unit + unit + unit;
@@ -12154,6 +12200,12 @@
     /* the page's own player objects, not the document's: `players[]` carries slot, team (1|2), hero and icon */
     var roster = players.slice().sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
     if (!OPEN.on || !OPEN.rows.length) return Promise.resolve();
+    /* THE FLOOR BEFORE THE WIND-DOWN, and a re-entry rather than a timer inside the animation: a reader who skips while
+       it waits turns `OPEN.on` off and the second call returns immediately, so a skipped sheet can never land on itself. */
+    var hold = (OPEN.shownAt + OPEN_MIN_MS) - Date.now();
+    if (hold > 0){
+      return new Promise(function(res){ setTimeout(res, hold); }).then(openingLand);
+    }
     var who = document.getElementById("oWho"), note = document.getElementById("oNote"),
         sheet = document.querySelector("#opening .osheet");
     if (who) who.textContent = roster.length + " players \u00b7 " + (DURATION ? fmt(DURATION) : "");
@@ -12164,7 +12216,14 @@
     roster.forEach(function(p){ var t = Number(p.team); if (teamVals.indexOf(t) < 0) teamVals.push(t); });
     teamVals.sort(function(a, b){ return a - b; });
     var rowOf = function(p){ var i = teamVals.indexOf(Number(p.team)); return i < 0 ? 0 : i; };
-    var heroOf = function(p){ return p.icon || HERO_ICON[p.hero_id] || HERO_CARD[HERO_NAME[p.hero_id]] || ""; };
+    /* A DOCUMENT'S PLAYER CARRIES A HERO NAME, NOT AN ID. `p.hero_id` only exists on a record the pak built from the
+       game's own scoreboard, so keying the squares on it alone sent every landed card back to `p.icon` — the 50px
+       minimap art the wheel had just stopped drawing, which is exactly the softening this change exists to remove.
+       `HERO_ID` (name -> id, filled from the same table) is what makes the landing wear the same square the roll did. */
+    var heroOf = function(p){
+      var hid = p.hero_id || HERO_ID[p.hero] || 0;
+      return heroSquare(hid, p.icon || HERO_ICON[hid] || HERO_CARD[p.hero] || HERO_CARD[HERO_NAME[hid]] || "");
+    };
     var pool = OPEN.pool.length ? OPEN.pool : Object.keys(HERO_ICON).map(function(k){ return HERO_ICON[k]; });
     var worst = 0;
     OPEN.rows.forEach(function(rowEl, row){
@@ -12242,7 +12301,15 @@
     OPEN.wanted = String(id);
     if (MATCH.loaded && String(MATCH.id) === String(id)) return;   // already drawn: nothing to open
     openingHide();
-    OPEN.show = setTimeout(function(){
+    /* IT OPENS ON THE PRESS, NOT ON A MISSED DEADLINE. This used to be a 220 ms timer, so a match whose record was
+       already cached — every re-read of a match, every `filesHave`/`gameHave` open — finished the load before the
+       sheet was allowed up and the wheel was never seen; the log then said `veil up 12 cards`, which is the OLD versus
+       sheet, and the owner read it as "the slot machine did not open". A press is a deliberate act and the wheel is
+       what a press looks like now, so it goes up in the same frame. The record landing is what starts the wind-down,
+       and `OPEN_MIN_MS` keeps that from being an instant cut. */
+    OPEN.skipped = false;
+    OPEN.shownAt = Date.now();
+    (function(){
       if (OPEN.wanted !== String(id)) return;
       var host = document.getElementById("opening");
       if (!host) return;
@@ -12284,7 +12351,7 @@
           ? "the box has not named the players yet \u00b7 still asking"
           : "no helper answered \u00b7 asking the provider for the record";
       }, 12000));
-    }, 220);
+    })();
   }
 
   /* ---------------- the versus veil ----------------
@@ -12414,7 +12481,7 @@
     requestAnimationFrame(function(){ host.classList.add("in"); });
     // with easing on, the tick ends the hold the moment the page is smooth; this timer is the ceiling, not the plan
     veilTimer = setTimeout(veilOpen, VEIL_EASE ? VEIL_MAX_MS : VEIL_HOLD_MS);
-    try { document.title = "2DPS-ERROR: veil up " + (one.length + two.length) + " cards"; } catch (e) {}
+    try { document.title = "2DPS:NOTE veil up " + (one.length + two.length) + " cards"; } catch (e) {}
   }
   function veilOpen(){
     var host = document.getElementById("vsveil");
@@ -12437,12 +12504,20 @@
         veilUp = false;
         if (veilWasPlaying){ playing = true; syncPlayButton(); restartLoop(); }
         veilWasPlaying = false;
-        try { document.title = "2DPS-ERROR: veil gone playing=" + (playing ? 1 : 0); } catch (e) {}
+        try { document.title = "2DPS:NOTE veil gone playing=" + (playing ? 1 : 0); } catch (e) {}
       }
     }, VEIL_OPEN_MS);
   }
-  document.addEventListener("keydown", function(){ veilOpen(); }, true);
-  document.addEventListener("click", function(){ veilOpen(); }, true);
+  /* ANY CLICK OR KEY ENDS WHICHEVER SHEET IS UP. The wheel is the longer of the two now that it opens on every press, so
+     it listens to the same "let me in" the versus sheet always did; a skip does not re-open the versus sheet afterwards,
+     because the reader has already said what they want to look at. */
+  function openingSkip(){
+    if (!OPEN.on) return;
+    OPEN.skipped = true;
+    openingHide();
+  }
+  document.addEventListener("keydown", function(){ openingSkip(); veilOpen(); }, true);
+  document.addEventListener("click", function(){ openingSkip(); veilOpen(); }, true);
 
   /* The load itself, once we know the match is worth asking for. `mine` is the generation: if a newer load has started
      in the meantime, this one finishes its request and paints nothing. */
@@ -12499,7 +12574,7 @@
          heroes landing one at a time; playing the versus sheet over it would be the same roster twice in a row, so the
          sheet is skipped and the page simply appears. A load fast enough to arrive before the opening (220 ms) keeps
          the sheet — that is the case the sheet was designed for. */
-      var sawOpening = OPEN.on;
+      var sawOpening = OPEN.on || OPEN.skipped;
       openingLand().then(function(){
         openingHide();
         if (!sawOpening) veilShow();   // the versus sheet, over a map that is already drawn behind it

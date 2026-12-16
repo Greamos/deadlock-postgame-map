@@ -1540,8 +1540,12 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
   pointer-events:none}
 /* halftone: comic-book dots that sit UNDER the cards, densest toward the seam */
 #opening .ohalf{display:none}
+/* THE CARD IS AS BIG AS THE WINDOW ALLOWS. 112px was sized for a 50px minimap icon, which is all the wheel had to draw
+   with; the faces are 280px squares cut from the official cards now, so the card grows to 168 at 2560 and never drops
+   under 112 — 2.5x the pixels in the same slot, at the size the art was made for. */
+#opening{--ocard-w:clamp(112px, 7vw, 168px)}
 #opening .osheet{position:relative;display:flex;flex-direction:column;gap:18px;align-items:center;
-  width:min(1120px,94vw);z-index:1}
+  width:min(1500px,96vw);z-index:1}
 #opening .osheet::before{content:"";position:absolute;left:-6%;right:-6%;top:-24px;bottom:-24px;z-index:-1;
   background-image:radial-gradient(rgba(255,239,215,.16) 1px,transparent 1.6px);
   background-size:7px 7px;opacity:.5;pointer-events:none;
@@ -1578,8 +1582,10 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
 #opening .otrack{display:flex;gap:10px;width:max-content;will-change:transform}
 #opening .ocard{position:relative;flex:0 0 var(--ocard-w,112px);width:var(--ocard-w,112px);height:var(--ocard-w,112px);
   border:2px solid var(--ink11);background:#0b0d09;overflow:hidden}
-#opening .ocard img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;display:block;
-  filter:saturate(.9) brightness(.92)}
+/* the square is already square (img/heroes/<id>_sq.webp), so cover has nothing to cut and `contain` would letterbox a
+   portrait if a fallback ever lands here — cover is the safe default either way */
+#opening .ocard img{width:100%;height:100%;object-fit:cover;object-position:50% 20%;display:block;
+  filter:saturate(.96) brightness(.96)}
 /* the roll: one copy of six per loop, linear, so a strip of twelve cards never shows a seam */
 #opening .otrack.go1{animation:oRollL 5.5s linear infinite}
 #opening .otrack.go2{animation:oRollR 6.5s linear infinite}

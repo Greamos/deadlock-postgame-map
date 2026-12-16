@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=211">
+<link rel="stylesheet" href="replay.css?v=212">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -822,10 +822,10 @@ window.onerror = function(msg, src, line, col, err){
    Two lines, not one: a title only reaches the host when it CHANGES, so the parse-time report fires one event and the
    load-time report, with the laid-out document's metrics, fires the second. `dpr` is the whole question — CEF raster
    pixels per CSS pixel — and `screen` is here so the panel's viewport can be compared with the display it sits on. */
-document.title = "2DPS-ERROR: cef boot " + innerWidth + "x" + innerHeight +
+document.title = "2DPS:NOTE cef boot " + innerWidth + "x" + innerHeight +
                  " dpr=" + devicePixelRatio + " screen=" + screen.width + "x" + screen.height;
 window.addEventListener("load", function () {
-  document.title = "2DPS-ERROR: cef load " + innerWidth + "x" + innerHeight +
+  document.title = "2DPS:NOTE cef load " + innerWidth + "x" + innerHeight +
                    " dpr=" + devicePixelRatio +
                    " client=" + document.documentElement.clientWidth + "x" + document.documentElement.clientHeight;
 });
@@ -862,7 +862,7 @@ window.addEventListener("load", function () {
   var idb = "no";
   try { idb = window.indexedDB ? "yes" : "no"; } catch (e) { idb = "threw"; }
   setTimeout(function () {
-    borrow("2DPS-ERROR: storage probe ls keys=" + keys + " boots=" + boots + " write=" + wrote + " idb=" + idb);
+    borrow("2DPS:NOTE storage probe ls keys=" + keys + " boots=" + boots + " write=" + wrote + " idb=" + idb);
   }, 1500);
   if (idb !== "yes") return;
   try {
@@ -870,7 +870,7 @@ window.addEventListener("load", function () {
     open.onupgradeneeded = function () {
       try { open.result.createObjectStore("kv"); } catch (e) { /* already there */ }
     };
-    open.onerror = function () { borrow("2DPS-ERROR: storage probe idb=open-failed"); };
+    open.onerror = function () { borrow("2DPS:NOTE storage probe idb=open-failed"); };
     open.onsuccess = function () {
       var db = open.result, seen = 0;
       try {
@@ -880,15 +880,15 @@ window.addEventListener("load", function () {
         get.onsuccess = function () {
           seen = Number(get.result) || 0;
           try { store.put(seen + 1, "boots"); } catch (e) { /* full */ }
-          borrow("2DPS-ERROR: storage probe idb boots=" + seen);
+          borrow("2DPS:NOTE storage probe idb boots=" + seen);
         };
         tx.oncomplete = function () { try { db.close(); } catch (e) {} };
       } catch (e) {
-        borrow("2DPS-ERROR: storage probe idb=tx-threw");
+        borrow("2DPS:NOTE storage probe idb=tx-threw");
       }
     };
   } catch (e) {
-    borrow("2DPS-ERROR: storage probe idb=threw");
+    borrow("2DPS:NOTE storage probe idb=threw");
   }
   /* And the shelf the page now caches matches on: how many documents it is actually holding. That number is the
      difference between "the cache works" and "the cache is empty but silent", and there are no devtools in a game
@@ -903,15 +903,15 @@ window.addEventListener("load", function () {
         var box = shelf.result;
         var held = box.transaction("kv", "readonly").objectStore("kv").get("ps2d:index");
         held.onsuccess = function () {
-          borrow("2DPS-ERROR: storage probe docs=" + (Array.isArray(held.result) ? held.result.length : 0));
+          borrow("2DPS:NOTE storage probe docs=" + (Array.isArray(held.result) ? held.result.length : 0));
           try { box.close(); } catch (e) { /* already closed */ }
         };
-      } catch (e) { borrow("2DPS-ERROR: storage probe docs=unreadable"); }
+      } catch (e) { borrow("2DPS:NOTE storage probe docs=unreadable"); }
     };
   } catch (e) { /* no second shelf in this panel */ }
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=226"></script>
+<script src="js/page.js?v=228"></script>
 </body>
 </html>
