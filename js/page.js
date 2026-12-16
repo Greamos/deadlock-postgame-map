@@ -824,13 +824,30 @@
   }
   // Ask the helper to start fetching the match we are about to draw. Fire and forget: if it already has it, the answer
   // is 204 and nothing happens; if it does not, the next open of this match is instant.
+  /* A REFUSAL NAMES ITS OWN WAIT, and this returns so one caller can honour it. The box answers a spent window with a
+     JSON body (`{"error":"budget","retry_after":7}`) and exposes only `x-poststats` cross-origin, so `Retry-After` is
+     invisible here and the body is the only carrier of the number. Measured 2026-12-16: the box refused at 23:05:39
+     asking for 7 s and had opened by 23:05:46; the wake loop below gave up at 6 s, so nothing tried again until a
+     human pressed two and a half minutes later. */
+  var WAKE_MAX_WAIT_S = 15;
   function pingLocal(){
     var id = String(HASH.m || "").trim();
-    if (!LOCAL.ok || !id) return;
-    fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" }).then(function(r){
+    if (!LOCAL.ok || !id) return Promise.resolve("");
+    LOCAL.wait = 0;
+    return fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" }).then(function(r){
       LOCAL.state = readHeader(r, "x-poststats");
       if (LOCAL.state === "fetching") watchPrepared(id);
-    }).catch(function(){});
+      if (r.status !== 429) return LOCAL.state;
+      /* CAPPED, because a spent provider window says 3599 s and a load must not sit on that: the plate prints the
+         countdown and `watchBox` takes over anything longer than one poll. */
+      return r.text().then(function(text){
+        var body = null;
+        try { body = JSON.parse(text); } catch (e) { body = null; }
+        LOCAL.wait = body && isFinite(+body.retry_after)
+          ? Math.max(1, Math.min(WAKE_MAX_WAIT_S, +body.retry_after)) : 0;
+        return "budget";
+      });
+    }).catch(function(){ return ""; });
   }
   /* A header a cross-origin answer may not expose: the helper sets `access-control-expose-headers` for this one, and
      a browser that still refuses it leaves the state empty instead of throwing in a promise chain. */
@@ -5743,7 +5760,8 @@
     PROBE_LEFT--;
     try { was = String(document.title || ""); } catch (e) { was = ""; }
     try { document.title = line; } catch (e) { /* the document is the casualty */ }
-    if (was.indexOf("2DPS:MATCH") === 0 || was.indexOf("2DPS:CLOSE") === 0){
+    if (was.indexOf("2DPS:MATCH") === 0 || was.indexOf("2DPS:CLOSE") === 0 ||
+        was.indexOf("2DPS:WANT:BAND") === 0){
       setTimeout(function(){ try { document.title = was; } catch (e) {} }, 100);
     }
   }, 5000);
@@ -6917,16 +6935,31 @@
     var raw = String(HASH.g || "");
     if (!raw) return null;
     var p = raw.split("~");
-    if (p.length < 8 || p[0] !== "1") return null;
+    var version = String(p[0] || "");
+    /* TWO SHAPES, ONE READER, AND THE OLD ONE STAYS. v1 is `1~id~dur~win~s0~s1~at~rows` with rows split on `;` and a
+       row's fields on `,` — the shape every pak up to 182 emits, and a page that could only read v2 would go blind on
+       every install that has not updated. v2 is the same eight fields and three more: `~band~sources~len`, fields
+       still on `~` but rows now split on `!` and a row's fields on `.`, because `,` and `;` are not unreserved in a
+       URI and `encodeURIComponent` spells each one as three characters — 286 of v1's 867 characters were punctuation.
+       A version this page does not know decodes nothing and falls through to the helper, which is the right failure
+       for a contract that changed under it. */
+    if (version !== "1" && version !== "2") return null;
+    if (version === "1" && p.length < 8) return null;
+    if (version === "2" && p.length < 11) return null;
+    /* THE PAYLOAD NAMES ITS OWN LENGTH, AND THAT IS THE POINT OF THE FIELD. The query is the pak's only channel into
+       this page and its ceiling has never been measured above 867 characters; a URL the channel cut short would
+       otherwise be indistinguishable from a shorter board and drawn as one. A mismatch is not a match: the record
+       arrived damaged, so it is refused whole and the helper is asked instead. */
+    if (version === "2" && Number(p[10]) !== raw.length) return null;
     var id = String(p[1] || "").replace(/[^0-9]/g, "");
     if (!id) return null;
     var win = parseInt(p[3], 10);
     var doc = { match_info: { match_id: Number(id), duration_s: Number(p[2]) || 0,
       winning_team: isFinite(win) && win >= 0 ? win : null, players: [] }, timeline: [] };
     if (p[4] !== "" && p[5] !== "") doc.match_info.team_score = [Number(p[4]) || 0, Number(p[5]) || 0];
-    String(p[7] || "").split(";").forEach(function(row){
+    String(p[7] || "").split(version === "2" ? "!" : ";").forEach(function(row){
       if (!row) return;
-      var f = row.split(",");
+      var f = row.split(version === "2" ? "." : ",");
       if (f.length < 11) return;
       var one = { player_slot: Number(f[0]), account_id: Number(f[1]) || 0, hero_id: Number(f[2]) || 0,
         team: Number(f[0]) < 6 ? 0 : 1, net_worth: Number(f[3]) || 0, kills: Number(f[4]) || 0,
@@ -6938,10 +6971,52 @@
       doc.match_info.players.push(one);
     });
     if (!doc.match_info.players.length) return null;
+    /* THE BAND AND THE SOULS BY SOURCE TRAVEL BESIDE THE DOCUMENT, NOT INSIDE IT. The band is the team-0 soul lead at
+       each stock graph column (signed; negative means team 1 leads) and the sources are each player's souls by bucket
+       in the panel's own order. Their count is the panel's business, not this format's: a recorded client gives 40
+       columns and 7–9 buckets per player, so nothing here assumes a number. `""` means "not read", which is not the
+       same as zero and is why both start empty rather than filled. */
+    var band = [], sources = [];
+    if (version === "2"){
+      if (p[8]){
+        String(p[8]).split(".").forEach(function(v){
+          var n = Number(v);
+          band.push(isFinite(n) ? Math.round(n) : NaN);
+        });
+        /* ONE UNREADABLE COLUMN VOIDS THE BAND. The page draws it in column order, so a gap would shift every column
+           after it and draw a lead that never happened — the pak refuses to emit such a band and this refuses to
+           draw one if it ever arrives. */
+        for (var bi = 0; bi < band.length; bi++){ if (!isFinite(band[bi])){ band = []; break; } }
+      }
+      if (p[9]){
+        String(p[9]).split("!").forEach(function(entry){
+          if (!entry) return;
+          var parts = entry.split("."), slot = Number(parts[0]), buckets = [], ok = isFinite(slot);
+          for (var k = 1; k < parts.length; k++){
+            var b = Number(parts[k]);
+            if (!isFinite(b)) { ok = false; break; }
+            buckets.push(Math.round(b));
+          }
+          if (ok && buckets.length) sources.push({ slot: Math.round(slot), buckets: buckets });
+        });
+      }
+    }
     doc._capture = { source: "2d_native.js", at: Number(p[6]) || 0, players: doc.match_info.players.length,
-      timeline_columns: 0, note: "Read from the game's own post-game scoreboard by the pak, and carried in this URL." };
-    return { id: id, at: Number(p[6]) || 0, doc: doc, spent: false };
+      timeline_columns: band.length, note: "Read from the game's own post-game scoreboard by the pak, and carried in this URL." };
+    return { id: id, at: Number(p[6]) || 0, doc: doc, spent: false, band: band, sources: sources, v: version };
   })();
+  /* A BAND THE FIRST URL COULD NOT CARRY. The pak reads the graphs after the board — a column's numbers exist only in
+     the tooltip its hover opens, so it is ~40 hovers and finishes later than the press that opened this page. When the
+     band did not make it, this says so once on the one channel the pak reads, its title, and the pak reopens the panel
+     once with the complete payload. Not for v1 (which has no band to send), not twice for the same match (a loop of
+     reloads is worse than a missing band), and not when a band is already here. */
+  var BAND_ASKED = {};
+  function askBandOnce(id){
+    id = String(id || "");
+    if (!GAME || GAME.v !== "2" || !id || (GAME.band && GAME.band.length) || BAND_ASKED[id]) return;
+    BAND_ASKED[id] = 1;
+    try { document.title = "2DPS:WANT:BAND " + id; } catch (e) { /* the document is the casualty */ }
+  }
   /* Has this page been handed the game's own board for this match, and has it not drawn it yet. */
   function gameHave(id){ return !!(GAME && GAME.id === String(id) && !GAME.spent); }
 
@@ -7809,7 +7884,17 @@
            - the DEMO (troopers, ziplines, fog, structure health): the page already has the record, so nothing is
              reloaded at all. `demoRefresh` reads the families again and the three painters do the rest. */
         var more = !!(st && st.cached) || state === "ready" || state === "demo" || state === "partial";
-        if (!more){ armBox(); return null; }
+        if (!more){
+          /* THE BOX FORGETS A WAIT BY DESIGN. `start_next()` has no timer — "the next attempt is the next `/seen`" —
+             so a match refused while the provider window was shut stays refused until somebody asks again, and the
+             somebody was always a human pressing. A reader already watching this match is the next attempt: once
+             the wait the box named has passed, ask once (ten seconds apart at most, so a poll is not a stampede). */
+          if (refusalElapsed(st) && (!BOXW.asked || Date.now() - BOXW.asked > 10000)){
+            BOXW.asked = Date.now();
+            pingLocal();
+          }
+          armBox(); return null;
+        }
         return recordAvailable(id).then(function(have){
           if (BOXW.id !== id) return;
           if (!have){ armBox(); return; }
@@ -7824,6 +7909,18 @@
         });
       }).catch(function(){ if (BOXW.id === id) armBox(); });
     }, wait);
+  }
+
+  /* WHAT A REFUSAL LEFT BEHIND, and nothing more. Two numbers can say when the box may start again: the provider
+     window's own end (`quota.until`, epoch seconds) and the box's countdown (`retry_after` / `next_request_in`,
+     seconds counted from when the document was written). Neither present means nothing is known, and guessing would
+     turn a countdown into a busy loop. */
+  function refusalElapsed(st){
+    if (!st) return false;
+    var q = st.quota;
+    if (q && isFinite(+q.until) && +q.until > 0) return (Date.now() / 1000) >= +q.until;
+    var left = +st.retry_after || +st.next_request_in || 0;
+    return left > 0 && (Date.now() - (BOXW.start || Date.now())) / 1000 >= left;
   }
 
   /* The countdown: the companion's own number, kept in step locally so it moves between polls instead of standing still
@@ -11911,14 +12008,21 @@
      Twelve polls at 500 ms is six seconds - the companion answers a salted match in about one to two, and a match it
      cannot find is not made worse by waiting six. */
   function wakeCompanion(id, mine, tries){
-    pingLocal();
-    return new Promise(function(resolve){ setTimeout(resolve, 500); }).then(function(){
+    var refused = false;
+    return pingLocal().then(function(state){
+      /* WAIT WHAT THE BOX ASKED FOR. 12 x 500 ms was a fixed 6 s, and the refusal that started this session asked
+         for 7 — the loop stopped one second before the window it was waiting on. A refusal now costs its own wait
+         and only three tries, so the longest this can spend is 3 x 15 s rather than a dozen of them. */
+      refused = state === "budget";
+      var wait = LOCAL.wait ? LOCAL.wait * 1000 : 500;
+      return new Promise(function(resolve){ setTimeout(resolve, wait); });
+    }).then(function(){
       if (mine !== LOAD_GEN) return;
       return statusOf(id).then(function(st){
         if (mine !== LOAD_GEN) return;
         var state = String((st && st.state) || "");
         if (state && state !== "absent"){ loadInto(id); return; }   // it has it: re-enter, now on the fast path
-        if (tries > 1){ return wakeCompanion(id, mine, tries - 1); }
+        if (tries > 1){ return wakeCompanion(id, mine, refused ? Math.min(tries - 1, 3) : tries - 1); }
         startLoad(id, mine);                                        // nothing came: the provider is the last resort
       });
     });
@@ -12307,6 +12411,12 @@
        sheet, and the owner read it as "the slot machine did not open". A press is a deliberate act and the wheel is
        what a press looks like now, so it goes up in the same frame. The record landing is what starts the wind-down,
        and `OPEN_MIN_MS` keeps that from being an instant cut. */
+    /* A REOPEN IS NOT A PRESS. `&r=1` is what the pak appends when it reopens this panel for something the page asked
+       for — a wrong-match repair, or the band its first URL could not carry. The person already saw this match's wheel
+       on the press that led here, so a second slot machine over a page that is about to be complete is the same match
+       twice. Marked skipped rather than merely not played, so the versus sheet behind it does not take the opening's
+       place either: the page simply appears. */
+    if (String(HASH.r || "") === "1"){ OPEN.skipped = true; return; }
     OPEN.skipped = false;
     OPEN.shownAt = Date.now();
     (function(){
@@ -12554,6 +12664,10 @@
          title saying what is still coming, and the ordinary load path re-entered the moment there is more. */
       if (MATCH_SOURCE === "the game's own scoreboard"){
         GAME.spent = true;
+        /* THE BOARD IS UP AND THE BAND IS THE ONE THING A SCOREBOARD CANNOT HAVE, so this is the moment to say whether
+           it is missing. It goes out after `2DPS:MATCH` has named the match, so the pak has already recorded what it
+           served and can tell an answer from a request. */
+        askBandOnce(id);
         watchBox(id);
         paintNote(id, null);          // "asked", until the first /status answer has numbers in it
       } else if (demoMissing()){
