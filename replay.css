@@ -1095,8 +1095,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .vsrow.nodata .bar{background:transparent}
 .vsrow.nodata .n{color:var(--ink20)}
 .vsrow .bar{height:7px;background:var(--ink03);display:flex;min-width:0;width:100%;align-self:center}
-.vsrow .bar i{display:block;height:7px;width:0;background:var(--amber);opacity:.6}
-.vsrow .bar.b i{background:var(--sapphire)}
+.vsrow .bar i{display:block;height:7px;width:0;background:inherit;opacity:.6}
+/* BY TEAM, NOT BY SIDE. The panel is mirrored around a centre caption, so side a is the left half and side b the right;
+   the colour used to follow that mirror, which painted an amber bar inside a sapphire card whenever the reader was on
+   the right-hand team. The fill follows the player's team now — the same two inks as everywhere else. */
+.vsrow .bar.t1 i{background:var(--amber)}
+.vsrow .bar.t2 i{background:var(--sapphire)}
+.vsrow .n.t1{color:var(--t1)}
+.vsrow .n.t2{color:var(--t2)}
 .vsrow .bar.win i{opacity:1}
 .vsrow .win{color:var(--ink)}
 .vsrow .n.win{color:var(--ink);font-size:11px}

@@ -10864,13 +10864,19 @@
       rows.innerHTML = '<div class="dempty">two players are needed for a comparison</div>';
       return;
     }
+    /* WHOSE COLOUR A BAR WEARS. The fills used to be keyed to the SIDE of the panel — a on the left, b on the right —
+       while `vsPair()` puts YOU on side a. So a player on The Archmother got a sapphire card on the left and an amber bar
+       inside it: the panel said one team and the ink said the other. Each bar now carries the TEAM of the player it is
+       drawing (`ta`/`tb`, derived here from the two players), and replay.css fills by that class instead of by side. */
+    var ta = a && Number(a.team) === 2 ? "t2" : "t1";
+    var tb = b && Number(b.team) === 2 ? "t2" : "t1";
     rows.innerHTML = '<div class="vsbody">' + VS_ROWS.map(function(r){
         /* NUMBER, BAR, LABEL, BAR, NUMBER. The two fills start at the label and run outward, so what the eye compares
            is a pair of bars sitting next to each other instead of two bars at opposite ends of the panel. */
         return '<div class="vsrow" data-k="' + r.k + '">' +
-          '<span class="n a"></span><span class="bar a"><i></i></span>' +
+          '<span class="n a ' + ta + '"></span><span class="bar a ' + ta + '"><i></i></span>' +
           '<span class="lbl">' + r.l + "</span>" +
-          '<span class="bar b"><i></i></span><span class="n b"></span></div>';
+          '<span class="bar b ' + tb + '"><i></i></span><span class="n b ' + tb + '"></span></div>';
       }).join("") +
       '<div class="vssum"><span class="a"><b class="na"></b></span>' +
       '<span class="lbl">rows led</span><span class="b"><b class="nb"></b></span></div></div>';

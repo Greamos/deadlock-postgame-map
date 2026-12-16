@@ -1,38 +1,38 @@
 {
-  "id": "2d-poststats",
-  "title": "2D-POSTSTATS — post-game map and career",
-  "availability": "available",
-  "isNsfw": false,
-  "description": "A 2D map, a scoreboard and a career view for Deadlock's post-game screen, drawn by a hosted HTML page.\n\nThis file is the pak that owns the post-game page and opens the map, and it is the whole install: there is nothing else to download and nothing to run. The page reads api.deadlock-api.com, and the layers only a replay can produce (trooper positions, fog, ziplines, per-hit damage) come from a box this project hosts, so a match fills in on its own.\n\nThe page: https://greamos.github.io/deadlock-postgame-map/replay.html",
-  "author": "Greamos",
-  "contentType": "hud",
-  "tags": [
-    "postgame",
-    "stats",
-    "map",
-    "career",
-    "html"
-  ],
-  "release": {
-    "id": "release-175",
-    "contentRevision": "928ca48fcf60b18c",
-    "version": "175",
-    "artifacts": [
-      {
-        "id": "2d-poststats-vpk",
-        "filename": "2dpoststats.vpk",
-        "format": "vpk",
-        "download": {
-          "url": "../files/2dpoststats.vpk"
-        },
-        "size": 94836,
-        "hashes": {
-          "sha256": "928ca48fcf60b18c8644878f51606e6959d2deec2579da92eaa2e2519a907059"
-        }
-      }
-    ],
-    "installation": {
-      "mode": "manual"
+ "id": "2d-poststats",
+ "title": "2D-POSTSTATS \u2014 post-game map and career",
+ "availability": "available",
+ "isNsfw": false,
+ "description": "A 2D map, a scoreboard and a career view for Deadlock's post-game screen, drawn by a hosted HTML page.\n\nThis file is the pak that owns the post-game page and opens the map, and it is the whole install: there is nothing else to download and nothing to run. The page reads api.deadlock-api.com, and the layers only a replay can produce (trooper positions, fog, ziplines, per-hit damage) come from a box this project hosts, so a match fills in on its own.\n\nThe page: https://greamos.github.io/deadlock-postgame-map/replay.html",
+ "author": "Greamos",
+ "contentType": "hud",
+ "tags": [
+  "postgame",
+  "stats",
+  "map",
+  "career",
+  "html"
+ ],
+ "release": {
+  "id": "release-181",
+  "contentRevision": "3bd75db36e7b3b8a",
+  "version": "181",
+  "artifacts": [
+   {
+    "id": "2d-poststats-vpk",
+    "filename": "2dpoststats.vpk",
+    "format": "vpk",
+    "download": {
+     "url": "../files/2dpoststats.vpk"
+    },
+    "size": 103722,
+    "hashes": {
+     "sha256": "3bd75db36e7b3b8abed26b355fbb9d05580f863423b41e491c71f55d401b510b"
     }
+   }
+  ],
+  "installation": {
+   "mode": "manual"
   }
+ }
 }
