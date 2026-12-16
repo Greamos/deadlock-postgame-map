@@ -2945,6 +2945,7 @@
     // and it is applied BEFORE the cache write below, so what is stored is world coordinates and a cache hit needs none
     rows = demoWorldRows(rows);
     DEMO = { ok: true, why: why, id: MATCH.id, q: q, rows: rows };
+    if (veilUp && rows){ veilWarm.demo = true; veilMaybeOpen(); }
     demoClusters = null; demoSig = "";
     panesDirty();               // the damage and trooper panes are built from this set
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
@@ -5498,8 +5499,12 @@
         veilRaf.frames.push(vms); veilRaf.sum += vms;
         if (veilRaf.frames.length > 60) veilRaf.sum -= veilRaf.frames.shift();
         var avg = veilRaf.sum / veilRaf.frames.length;
-        if (VEIL_EASE && veilRaf.run >= VEIL_SMOOTH_RUN && veilRaf.frames.length >= 60 &&
-            avg <= VEIL_SMOOTH_MS && (Date.now() - veilShownAt) >= VEIL_MIN_MS) veilOpen();
+        /* loaded AND smooth, or the ceiling. The page's own frames cannot see the engine's stutter — measured: the page
+           held 53-60 fps while the game sat at 12-16 — so "smooth" is the weaker of the two conditions and the floor is
+           what keeps the sheet up through the first seconds of it. */
+        if (VEIL_EASE && veilWarmDone() && veilRaf.run >= VEIL_SMOOTH_RUN &&
+            veilRaf.frames.length >= 60 && avg <= VEIL_SMOOTH_MS &&
+            (Date.now() - veilShownAt) >= VEIL_MIN_MS) veilOpen();
       }
     } else if (veilRaf.last || veilRaf.run || veilRaf.frames.length){
       veilRaf.last = 0; veilRaf.run = 0; veilRaf.frames.length = 0; veilRaf.sum = 0;
@@ -5523,8 +5528,14 @@
       if (DEMO_ON.fow) paintFow(true);
       if (Math.floor(clockT) % 2 === 0) paintAll();
     }
-    // a callback from an older generation, or one whose frame was cancelled, never re-arms the chain
-    if (mine === LOOP.gen) LOOP.raf = requestAnimationFrame(tick);
+    /* NOTHING MOVING MEANS NO FRAMES. A paused clock used to keep the chain alive at 60 Hz, which asks CEF to composite a
+       2560x1440 surface sixty times a second to show the same picture — work the game pays for. The chain is armed only
+       when it has something to animate: the clock playing, or a versus sheet that is sampling the page to decide when to
+       open (see veilShow). Everything a reader does to a paused page — seek, hover, a layer switch — paints directly in
+       its own handler, so no frame is needed for it. */
+    if (mine === LOOP.gen){
+      LOOP.raf = (playing || veilUp) ? requestAnimationFrame(tick) : 0;
+    }
   }
 
   /* ---------------- controls ---------------- */
@@ -5533,6 +5544,7 @@
     var b = document.getElementById("btnPlay");
     b.classList.toggle("on", playing);
     b.textContent = playing ? "Pause" : "Play";
+    if (playing) restartLoop();       // the chain is only armed when there is something to animate
   }
   document.getElementById("btnPlay").addEventListener("click", togglePlay);
   document.getElementById("btnPrev").addEventListener("click", function(){ seekTo(clockT - 30); });
@@ -10994,13 +11006,27 @@
      running smoothly again, and not one frame longer. "Smooth" is the page's own animation loop: 24 frames in a row at
      17.5 ms or less is ~57 fps, which is the refresh rate this panel runs at. A reader who would rather always see the
      full 3.4 s turns this off in the menu, and the fixed hold comes back. */
-  var VEIL_MIN_MS = 2200, VEIL_MAX_MS = 6000, VEIL_SMOOTH_MS = 17.5, VEIL_SMOOTH_RUN = 60;
+  var VEIL_MIN_MS = 3000, VEIL_MAX_MS = 11000, VEIL_SMOOTH_MS = 17.5, VEIL_SMOOTH_RUN = 60;
   var VEIL_EASE = true;                 // persisted in ps2d:ui as `ease`
   /* A RUN OF GOOD FRAMES IS NOT RECOVERY. Measured on the open at 01:30: the page averaged 38 fps over the first five
      seconds while the game was at 16, and a 24-frame run let the sheet go after 2.2 s — into the lag it was there to
      cover. Sixty frames in a row inside 17.5 ms is a full second of 57 fps with a hitch resetting it, and the average
      over the last sixty has to agree, so a burst between two slow frames cannot pass for smooth. */
   var veilRaf = { last: 0, run: 0, frames: [], sum: 0 }, veilShownAt = 0;
+  /* FULLY LOADED, SAID PRECISELY. The sheet is covering work, so the only honest reason to open it is that the work is
+     done: the match's own record drawn (that is why veilShow runs where it does), the demo families decoded, the item
+     table and the player names in hand, and all twelve portraits decoded rather than still arriving. Each of those is
+     counted here as it happens, from four different places, and `veilWarmDone()` is the one question the tick asks. */
+  var veilWarm = { demo: false, items: false, names: false, art: 0, artTotal: 0 };
+  function veilWarmDone(){
+    return veilWarm.demo && veilWarm.items && veilWarm.names &&
+           veilWarm.artTotal > 0 && veilWarm.art >= veilWarm.artTotal;
+  }
+  function veilMaybeOpen(){
+    if (!veilUp || !veilWarmDone()) return;
+    if ((Date.now() - veilShownAt) < VEIL_MIN_MS) return;   // the floor is held by the tick and the ceiling
+    veilOpen();
+  }
   /* WHO PAUSED THE CLOCK, ONCE. Two matches opened seconds apart used to leave the page paused for ever: the first
      sheet remembered "it was playing", the second sheet captured the false the first one had just written, and when
      both came down neither remembered to start again. Measured in game as `paintms=0 paints=0 frames=300` — a page
@@ -11050,14 +11076,35 @@
       document.body.classList.add("veiling");
       document.body.classList.remove("veil-open");
     } catch (e) { /* no body yet */ }
+    veilWarm.demo = !!(DEMO && DEMO.ok && DEMO.rows);
     veilShownAt = Date.now();
     veilRaf.last = 0; veilRaf.run = 0; veilRaf.frames.length = 0; veilRaf.sum = 0;
+    /* the portraits are decoded here, counted, and only then is the card allowed to be the reason the sheet waits */
+    veilWarm.art = 0; veilWarm.artTotal = 0;
+    (one.concat(two)).forEach(function(p){
+      var art = HERO_CARD[p.hero] || p.icon || "";
+      if (!art) return;
+      veilWarm.artTotal++;
+      var probe = new Image();
+      probe.onload = function(){ veilWarm.art++; veilMaybeOpen(); };
+      probe.onerror = function(){ veilWarm.art++; veilMaybeOpen(); };   // a missing portrait is loaded, in its way
+      probe.src = art;
+    });
     var swVeil = document.getElementById("swVeil");
     if (swVeil) swVeil.classList.toggle("on", VEIL_EASE);
     // the clock waits: the map is warm behind the sheet and nobody has looked at it yet
     if (!veilUp){ veilWasPlaying = playing; veilUp = true; }
     playing = false;
     syncPlayButton();
+    /* THE SHEET IS ALSO A WARMING ROOM. The map asks for the item table the first time a reader touches the build panel;
+       asking for it here means it is already in hand when the sheet parts, and the two are the only fetches a loaded
+       match still makes. Nothing here is drawn: it fills a table. */
+    try {
+      ensureItems().then(function(){ veilWarm.items = true; veilMaybeOpen(); },
+                         function(){ veilWarm.items = true; veilMaybeOpen(); });
+      fetchNames().then(function(){ veilWarm.names = true; veilMaybeOpen(); },
+                        function(){ veilWarm.names = true; veilMaybeOpen(); });
+    } catch (e) { veilWarm.items = true; veilWarm.names = true; }
     requestAnimationFrame(function(){ host.classList.add("in"); });
     // with easing on, the tick ends the hold the moment the page is smooth; this timer is the ceiling, not the plan
     veilTimer = setTimeout(veilOpen, VEIL_EASE ? VEIL_MAX_MS : VEIL_HOLD_MS);
@@ -11080,7 +11127,7 @@
       // the sheet is gone: whoever was playing when it went up plays again, and only then
       if (veilUp){
         veilUp = false;
-        if (veilWasPlaying){ playing = true; syncPlayButton(); }
+        if (veilWasPlaying){ playing = true; syncPlayButton(); restartLoop(); }
         veilWasPlaying = false;
         try { document.title = "2DPS-ERROR: veil gone playing=" + (playing ? 1 : 0); } catch (e) {}
       }

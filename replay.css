@@ -1327,7 +1327,8 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
    a raster of the wrong size in Chromium, and 280x380 art shown at 176x238 came out soft: the size was never the
    problem. The corner notch is a solid triangle of the sheet's own colour instead of a clipped corner. */
 #vsveil .vs-card{position:relative;margin:0;overflow:hidden;background-color:#0b0d08;
-  background-image:var(--art);background-size:cover;background-position:50% 20%;background-repeat:no-repeat;
+  background-image:var(--art);background-size:100% 100%;background-repeat:no-repeat;
+  image-rendering:-webkit-optimize-contrast;
   border:1px solid var(--ink27);
   opacity:0;
   transition:opacity .34s ease, transform .46s cubic-bezier(.18,.78,.12,1);
@@ -1359,12 +1360,15 @@ button.mini:hover{color:var(--ink);border-color:var(--ink27)}
   opacity:0;transition:opacity .5s ease .35s}
 #vsveil.in .seam{opacity:1}
 #vsveil.open .seam{opacity:0;transition-duration:.28s}
-#vsveil .seam .vs{font:400 clamp(28px,2.9vw,46px)/1 var(--f-display);letter-spacing:.06em;color:var(--ink);
-  text-shadow:0 0 34px rgba(255,239,215,.18)}
-#vsveil .seam .vs::before,#vsveil .seam .vs::after{content:"";position:absolute;top:50%;width:1px;height:64vh;
-  background:linear-gradient(to bottom,transparent,var(--ink27) 18%,var(--ink27) 82%,transparent)}
-#vsveil .seam .vs::before{left:-1.1vw}
-#vsveil .seam .vs::after{left:1.1vw}
+#vsveil .seam .vs{position:relative;font:400 clamp(28px,2.9vw,46px)/1 var(--f-display);letter-spacing:.06em;
+  color:var(--ink);text-shadow:0 0 34px rgba(255,239,215,.18)}
+/* the two seam rules hang from the VS and are CENTRED on it: anchored to the seam box they ran 64vh downward and left
+   two grey lines under the sheet, which is what a reader saw at the bottom of the screen */
+#vsveil .seam .vs::before,#vsveil .seam .vs::after{content:"";position:absolute;top:50%;width:1px;height:min(34vh,420px);
+  transform:translateY(-50%);
+  background:linear-gradient(to bottom,transparent,var(--ink20) 20%,var(--ink20) 80%,transparent)}
+#vsveil .seam .vs::before{left:-14px}
+#vsveil .seam .vs::after{right:-14px;left:auto}
 #vsveil .seam .mid{font:400 clamp(11px,.95vw,15px)/1.3 var(--f-block);color:var(--ink67);white-space:nowrap;letter-spacing:.04em;
   text-shadow:0 2px 10px rgba(0,0,0,.9)}
 #vsveil .seam .teams{display:flex;align-items:center;gap:8px;font:600 clamp(11px,1.08vw,17px)/1 var(--f-sans);white-space:nowrap;
