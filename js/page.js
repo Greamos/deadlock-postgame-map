@@ -699,7 +699,13 @@
   /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
      map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
      no quota — and they are the third step of: local files first, then the provider. */
-  var VENDORED = { map: "assets/map.json", heroes: "assets/heroes.json", items: "assets/items.json" };
+  // THE THREE TABLES CARRY THE SAME BUST AS THE SCRIPTS, because Pages serves every file with a ten-minute
+  // max-age: a table refreshed on the origin is invisible to a panel that fetched it a minute ago, which is how a
+  // published fix looked exactly like the bug it fixed. Moving this number with the scripts is what makes a
+  // release a release.
+  var ASSET_V = "192";
+  var VENDORED = { map: "assets/map.json?v=" + ASSET_V, heroes: "assets/heroes.json?v=" + ASSET_V,
+                   items: "assets/items.json?v=" + ASSET_V };
   function bundledPath(url){
     if (url.indexOf(API + "/assets/") !== 0) return "";
     return VENDORED[url.slice((API + "/assets/").length)] || "";
