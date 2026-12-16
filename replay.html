@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=191">
+<link rel="stylesheet" href="replay.css?v=192">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -118,6 +118,19 @@
           <input type="file" id="fileInput" class="filein" multiple accept=".json,.parquet">
           <input type="file" id="dirInput" class="filein" multiple webkitdirectory>
           <div class="mstat" data-set="map" id="fileNote"></div>
+          <!-- THE PUBLIC ARCHIVE, and the one control it needs: an id and a press. It exists because the page can now
+               be useful to someone with neither the companion nor a folder of artifacts — a GitHub-hosted store of
+               parsed matches answers over https with no key — and because a reader who has an id should not have to
+               build a URL to use it. The note under it is the store's own count, read from its index.json.
+               IT LIVES IN THIS MENU, NOT IN THE HEADER. The header carries what the page IS and what you switch
+               between, and the post-game panel has no third line to spare; the control is two presses deep and the
+               menu already holds the file row it sits beside. -->
+          <div class="mrow" data-set="map" id="storeRow" title="The public archive is a read-only store of parsed matches at raw.githubusercontent.com/Greamos/2d-poststats-archive: an index of what it holds, and for each match the same demo.json and parquet artifacts the companion writes. Paste a numeric match id and press open: when the archive holds it, it is drawn from there with nothing installed, and when it does not, the note says so plainly and the companion and provider are asked instead. It is tried only after the local companion has failed to answer for a match, and before the provider is asked.">
+            <span class="lb">Public archive</span>
+            <input class="storein" id="storeInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="match id">
+            <button class="mini" id="storeOpen" disabled>open</button>
+          </div>
+          <div class="mstat" data-set="map" id="storeNote"></div>
           <div class="mrow" data-set="map" id="demoFetchRow" style="display:none"><span class="lb">Fetch from provider</span>
             <button class="mini" id="btnDemoFetch">fetch demo</button></div>
           <div class="mrow" data-set="map" id="demoCancelRow" style="display:none"><span class="lb">Provider job</span>
@@ -848,6 +861,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=192"></script>
+<script src="js/page.js?v=193"></script>
 </body>
 </html>

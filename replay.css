@@ -120,10 +120,10 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .mrow.locked .lb{color:var(--ink44)}
 .mrow.locked{background:var(--ink03)}
 /* calibration rows: two step controls and a readout in one line, and a row you can select with the mouse */
-.mrow .keyin{width:88px;font-family:var(--f-sans);font-size:11px;color:var(--ink);background:var(--ink03);
+.mrow .keyin, .mrow .storein{width:88px;font-family:var(--f-sans);font-size:11px;color:var(--ink);background:var(--ink03);
   border:1px solid var(--ink11);padding:3px 5px;outline:none;min-width:0}
-.mrow .keyin:focus{border-color:var(--ink27)}
-.mrow .keyin::placeholder{color:var(--ink20)}
+.mrow .keyin:focus, .mrow .storein:focus{border-color:var(--ink27)}
+.mrow .keyin::placeholder, .mrow .storein::placeholder{color:var(--ink20)}
 /* a small action inside a menu row: the fetch button and its cancel, no new colour, same hairline grammar */
 .mrow .mini{font-family:var(--f-block);font-size:8px;letter-spacing:1.1px;text-transform:uppercase;
   padding:3px 7px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer;white-space:nowrap}

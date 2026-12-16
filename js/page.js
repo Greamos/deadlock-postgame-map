@@ -695,7 +695,7 @@
       note("items: after absorb table=" + Object.keys(ITEM_BY_ID).length + " masks/placeholders=" + slots());
     }).catch(function(e){ note("items: fetch threw " + e); });
   }, 8000);
-  var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0 };
+  var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0, store: 0 };
   /* The three documents this page can read without asking anybody, written beside it by tools/vendor-assets.mjs: the
      map whole, heroes and items as projections of the fields the page reads. Same origin, so no CORS, no preflight and
      no quota — and they are the third step of: local files first, then the provider. */
@@ -1611,8 +1611,16 @@
       return beyondShelves(key, url, ttlMs);
     });
   }
-  /* Everything a cache miss does, in the order it has always done it: the copy beside the page, the companion, then
-     the provider. Kept as its own function so the two shelves above are the only new thing in this path. */
+  /* Everything a cache miss does, in the order the owner fixed: the copy beside the page, the companion, then the
+     public archive, then the provider. Kept as its own function so the two shelves above are the only new thing in
+     this path.
+
+     THE ARCHIVE HAS NO STEP IN THIS FUNCTION, and that is not an omission. beyondShelves answers the provider's own
+     URLs — a match's metadata document and the three asset tables — and the public archive publishes neither: it holds
+     demo indexes and their parquet artifacts, which this page reads through demoIndex() below, where the store sits
+     exactly here in the order: after the companion has failed, before the provider is asked. A step here that could
+     only ever answer "" would be a step a reader has to prove is dead; the order lives in the one place that has the
+     documents to honour it. */
   function beyondShelves(key, url, ttlMs){
     /* THE COPY BESIDE THE PAGE COMES FIRST for the three asset tables: same origin, no preflight, 377 KB pruned
        instead of the companion's 7.8 MB verbatim (tools/vendor-assets.mjs exists for exactly this). The companion is
@@ -1633,14 +1641,16 @@
     return probeLocal().then(function(){
       var local = localUrl(url);
       if (!local) return null;
-      // A miss here is normal (a half-filled cache, or a match the helper has not finished): the provider answers next.
+      // A miss here is normal (a half-filled cache, or a match the helper has not finished): the archive or the
+      // provider answers next.
       return fetchIn(local, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "the local companion").then(function(r){
         return r.ok ? r.json() : null;
       }).catch(function(){ return null; });
     }).then(function(fromLocal){
       if (fromLocal) { SOURCE.local++; if (ttlMs) cacheRemember(key, fromLocal); return fromLocal; }
-      // THIRD: the copy that ships with the page. Deliberately not cached — it is same-origin and free, so keeping a
-      // second copy in localStorage would only blur which one answered.
+      // Third: the copy that ships with the page (the asset tables only — a match document is never bundled).
+      // Deliberately not cached — it is same-origin and free, so keeping a second copy in localStorage would only
+      // blur which one answered.
       var shipped = bundledPath(url);
       if (shipped){
         return fetchIn(shipped, {}, LOCAL_TIMEOUT_MS, "this page's own assets").then(function(r){
@@ -2180,17 +2190,16 @@
     return bySlot;
   }
 
-  /* The record from the replay, when the document is not there. Cheap to ask and cheap to refuse: a companion that has
-     no board family, or a match it has not parsed, rejects here and the document's own failure is what gets reported.
-     The same two paths are answered by a picked file set, which is why this asks the seam and not the network. */
+  /* The record from the replay, when the document is not there. Cheap to ask and cheap to refuse: a source that has no
+     board family, or a match it has not parsed, rejects here and the document's own failure is what gets reported.
+     The same two paths are answered by a picked file set and by the public archive, which is why this asks the seam
+     (and the archive) rather than the network directly. */
   function boardDocument(id){
-    if (!LOCAL.ok && !filesHave(id))
-      return Promise.reject(new Error("no companion and no files, so no replay to read a board from"));
-    return localAnswer(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS,
-      "the local companion").then(function(r){
-      if (!r.ok) throw new Error("demo.json HTTP " + r.status);
-      return r.json();
-    }).then(function(man){
+    /* THREE SOURCES HOLD A REPLAY — the companion, a picked file set, and the public archive — so whether there is a
+       board to read is no longer a question about the companion's health. demoIndex() asks them in that order and its
+       miss names the ones that did not answer, which is a better sentence than this guard ever had. */
+    return demoIndex(id).then(function(src){
+      var man = src.man;
       // the replay names this document carries, before its rows: the roster is drawn from them below
       if (namesFromReplay(man)) namesArrived();
       var fams = demoManifestFams(man), board = null, items = null, deaths = null, result = null, damage = null;
@@ -2201,11 +2210,16 @@
         if (fams[i].id === "result") result = fams[i];
         if (fams[i].id === "heroDamage") damage = fams[i];
       }
-      if (!board) throw new Error("the companion lists no board family for this match");
+      if (!board) throw new Error("the replay's index lists no board family for this match");
+      var store = src.mode === "store";
       var take = function(f, optional){
         if (!f) return Promise.resolve(null);
-        return localAnswer(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS,
-          "the " + f.id + " artifact").then(function(r){
+        // the base that answered owns these bytes; a path of the other source's shape is a miss, not a fetch
+        var url = demoArtifactUrl(src, src.id, f.artifact);
+        if (!url) return Promise.reject(new Error(f.id + " names a path the source that answered cannot serve"));
+        var ask = store ? fetchIn(url, { mode: "cors" }, STORE_DOC_MS, "the " + f.id + " artifact")
+                        : localAnswer(url, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "the " + f.id + " artifact");
+        return ask.then(function(r){
           if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
           return r.arrayBuffer();
         }).then(function(buf){ return { id: f.id, buf: buf, optional: optional !== false }; });
@@ -2311,11 +2325,14 @@
         (autoWord(id) ? " \u00b7 " + autoWord(id) : "");
       var src = document.getElementById("srcLine");
       if (src){
-        var reads = SOURCE.local + SOURCE.api + SOURCE.browser + SOURCE.bundled;
-        // Every source that answered, named: the copy bundled with the page is not "api" and not this browser's cache.
-        src.textContent = SOURCE.local ? "local" : SOURCE.bundled ? "bundled" : SOURCE.api ? "api" : reads ? "browser cache" : "api";
+        var reads = SOURCE.local + SOURCE.api + SOURCE.browser + SOURCE.bundled + SOURCE.store;
+        // Every source that answered, named, in the order the sources are tried: the copy bundled with the page is not
+        // "api", this browser's cache is not "api", and the public archive is neither of them.
+        src.textContent = SOURCE.local ? "local" : SOURCE.store ? "archive" : SOURCE.bundled ? "bundled"
+          : SOURCE.api ? "api" : reads ? "browser cache" : "api";
         var parts = [];
         if (SOURCE.local) parts.push(SOURCE.local + " from " + (LOCAL.home ? "the local companion" : "the public companion") + " at " + LOCAL_BASE);
+        if (SOURCE.store) parts.push(SOURCE.store + " from the public archive at " + STORE_BASE);
         if (SOURCE.bundled) parts.push(SOURCE.bundled + " from the copy shipped beside this page (assets/)");
         if (SOURCE.browser) parts.push(SOURCE.browser + " from this browser's cache");
         if (SOURCE.api) parts.push(SOURCE.api + " from api.deadlock-api.com");
@@ -2343,12 +2360,18 @@
             "not have them. " + killFeedNote() + nameSourceNote() + " Reloading forgets the files; the folder is " +
             "still on disk.";
         } else if (MATCH_SOURCE === "the replay's own board"){
-          src.textContent = "local \u00b7 replay";
+          /* A REPLAY CAN NOW COME FROM THREE PLACES, and "local · replay" used to mean the companion. The archive is
+             named as the archive: a reader with nothing installed who opens a stored match would otherwise be told the
+             local companion had answered, which is not merely vague but false. */
+          var boardStore = DEMO_SRC.mode === "store" && DEMO_SRC.id === String(id);
+          src.textContent = boardStore ? "archive \u00b7 replay" : "local \u00b7 replay";
           src.title = "No metadata document for this match: the roster, the scoreboard, the band and the map are read " +
             "from the replay's own board family — one row per player per second, taken from the game's " +
-            "CCitadelPlayerController — so nothing here was asked of api.deadlock-api.com. A replay's scoreboard " +
-            "carries no winner, no team score, no damage matrix, no objectives and no accolades: those are absent " +
-            "because the record does not have them. " + killFeedNote() + nameSourceNote();
+            "CCitadelPlayerController — " +
+            (boardStore ? "served by the public archive at " + STORE_BASE + ", which holds " + STORE.count + " match" +
+              (STORE.count === 1 ? "" : "es") : "so nothing here was asked of api.deadlock-api.com") +
+            ". A replay's scoreboard carries no winner, no team score, no damage matrix, no objectives and no accolades: " +
+            "those are absent because the record does not have them. " + killFeedNote() + nameSourceNote();
         }
       }
       var tot = document.getElementById("clockTot");
@@ -2521,27 +2544,24 @@
         SERIES.k1.push(k1); SERIES.k2.push(k2); SERIES.d1.push(d1); SERIES.d2.push(d2);
       }
 
-      // The demo layers are a separate, optional read: the provider's answer is already drawn without them, and a
-      // machine with no companion and no files never asks for a byte of this. Whichever way it lands, the menu and the
-      // Creeps pane are told, because a group that is disabled for a reason has to be able to say the reason.
-      if (LOCAL.ok || filesHave(id)){
-        demoLoad(id).then(function(){
-          demoClusters = null; demoSig = "";
-          renderDemoMenu(); paintDemo(); paintCreeps();
-          /* THE OBJECTIVE FALLS, from the family, when the record had none. Only on this path: a document carries
-             `objectives[]` and its own rows are exact to the second, so a match with a document keeps them and this
-             never runs (`objectiveFallsFromDemo` also refuses to add a second set). The two readers that show them are
-             the objectives pane and the band's markers, and neither is repainted by `paintDemo`. */
-          if (!(info.objectives && info.objectives.length) && objectiveFallsFromDemo()){
-            buildBandMarks(); paintObjectives();
-          }
-        });
-      } else {
-        DEMO = { ok: false, why: filesHave(id) ? "no families in the files you picked" : "no companion",
-          id: String(id), rows: null };
-        demoSig = "";
+      /* THE DEMO LAYERS ARE ASKED FOR ON EVERY MATCH NOW, and the guard that used to decide is gone with the reason it
+         existed. It skipped this read when no companion answered and no files were picked, which was right when the
+         companion was the only source that could serve a demo and wrong the moment the archive existed: it would have
+         made the archive unreachable on exactly the machine it was added for. The cost of asking unconditionally is one
+         refused loopback request (no bytes, no quota) and the archive's one index read per page, which the menu's own
+         count asks for anyway. Whichever source answers, the menu and the Creeps pane are told, because a group that is
+         disabled for a reason has to be able to say the reason. */
+      demoLoad(id).then(function(){
+        demoClusters = null; demoSig = "";
         renderDemoMenu(); paintDemo(); paintCreeps();
-      }
+        /* THE OBJECTIVE FALLS, from the family, when the record had none. Only on this path: a document carries
+           `objectives[]` and its own rows are exact to the second, so a match with a document keeps them and this
+           never runs (`objectiveFallsFromDemo` also refuses to add a second set). The two readers that show them are
+           the objectives pane and the band's markers, and neither is repainted by `paintDemo`. */
+        if (!(info.objectives && info.objectives.length) && objectiveFallsFromDemo()){
+          buildBandMarks(); paintObjectives();
+        }
+      });
       return MATCH;
     });
   }
@@ -2571,12 +2591,154 @@
     return "";
   }
 
+  /* ---------------- the public archive: a store of parsed matches with no key ----------------
+     A second helper exists that nobody has to run: a GitHub-hosted mirror of what the companion writes, served by
+     raw.githubusercontent.com with `access-control-allow-origin: *` and a five-minute max-age. No key, no quota, no
+     CORS preflight, nothing to install — so a reader with no companion and no files is not a reader without a replay.
+
+     THREE DOCUMENTS, ONE LAYOUT:
+
+       <store>/index.json                    {matches: [{id, stamp, families, bytes}], failed: [...]}
+       <store>/matches/<id>/demo.json        the same manifest the companion serves: families, players, q, shift
+       <store>/matches/<id>/demo/N.parquet   one family's rows
+
+     THE ONE THING THAT IS NOT THE SAME AS THE COMPANION, and the reason demoIndex() returns a base and not a URL: the
+     companion (and a picked file set) names each family's bytes with an ABSOLUTE path on itself —
+     "/match/<id>/demo/5.parquet", which is joined to whichever base answered. The archive names them RELATIVE to the
+     match's own folder — "demo/5.parquet" — because that is what a folder of files can say. Joining a relative path to
+     a helper, or an absolute one to the store, does not fail loudly: it lands on some other host's 404 at best, and at
+     worst on a document that is not this match's. So the join refuses the other source's shape and answers "" (a
+     miss), and the source object — mode plus base — is carried from the index that answered to every artifact read.
+
+     WHERE IT SITS IN THE ORDER, which is the owner's call and not this page's: this browser's shelves first, then the
+     companion, then the archive, then the provider. The archive is asked for a match's demo index ONLY when the
+     companion did not answer (see demoIndex), and the provider is only ever asked on a press (btnDemoFetch). */
+  var STORE_BASE = "https://raw.githubusercontent.com/Greamos/2d-poststats-archive/main";
+  // raw.githubusercontent is not loopback: a cold first byte takes a second or two, and an artifact is ~1 MB
+  var STORE_INDEX_MS = 12000, STORE_DOC_MS = 20000;
+  /* `ids` is the index as a lookup, `count` is what the control reports, and `pending` is the one in-flight read — the
+     index is fetched once per page, for the count as much as for the lookups, so no second question is ever asked. */
+  var STORE = { asked: false, ok: false, why: "not asked", count: 0, bytes: 0, ids: null, index: null, pending: null };
+  // which base answered the last demo index: the header and the menu say it in words, and the report says it for real
+  var DEMO_SRC = { mode: "", id: "", why: "not asked" };
+
+  function storeIndex(){
+    if (STORE.pending) return STORE.pending;
+    if (STORE.asked) return Promise.resolve(STORE.index);
+    STORE.asked = true;
+    STORE.pending = fetchIn(STORE_BASE + "/index.json", { mode: "cors" }, STORE_INDEX_MS, "the public archive")
+      .then(function(r){ if (!r.ok) throw new Error("index.json HTTP " + r.status); return r.json(); })
+      .then(function(doc){
+        var list = (doc && doc.matches) || [], ids = {}, bytes = 0;
+        for (var i = 0; i < list.length; i++){
+          var one = list[i];
+          if (!one || matchId(one.id) === "") continue;
+          ids[matchId(one.id)] = one;
+          bytes += Number(one.bytes) || 0;
+        }
+        STORE.ok = true; STORE.why = "running"; STORE.index = doc; STORE.ids = ids;
+        STORE.count = list.length; STORE.bytes = bytes;
+        storeSay();
+        return doc;
+      })
+      .catch(function(e){
+        // a store that cannot be read is a source that is not there, said once, and never retried in a loop
+        STORE.ok = false; STORE.why = String((e && e.message) || e); STORE.ids = null; STORE.index = null;
+        STORE.count = 0;
+        storeSay();
+        return null;
+      })
+      .then(function(doc){ STORE.pending = null; return doc; });
+    return STORE.pending;
+  }
+  function storeHas(id){
+    return !!(STORE.ids && STORE.ids[matchId(id)]);
+  }
+  /* THE INDEX URL FOR EACH SOURCE, and the artifact URL beside it, are the two joins this page is allowed to make.
+     Both are pure — mode, base and the path a manifest wrote — which is what lets tools/store-join.mjs lift them out of
+     this file and prove the pair on both sides without a browser. `src` is {mode, base}: mode "helper" for the
+     companion and for a picked file set (whose manifests carry absolute helper paths), "store" for the archive.
+     NOTHING HERE CONCATENATES AND HOPES: the other source's shape is a miss, never a URL. */
+  function demoIndexUrl(src, id){
+    if (!src || !src.base || !id) return "";
+    if (src.mode === "store") return src.base + "/matches/" + id + "/demo.json";
+    return src.base + "/match/" + id + "/demo.json";
+  }
+  function demoArtifactUrl(src, id, art){
+    var p = String(art === undefined || art === null ? "" : art);
+    if (!src || !src.base || !p) return "";
+    if (src.mode === "store") return p.charAt(0) === "/" ? "" : src.base + "/matches/" + id + "/" + p;
+    return p.charAt(0) === "/" ? src.base + p : "";
+  }
+  /* THE COMPANION FIRST, THE ARCHIVE ONLY IF IT DID NOT ANSWER. This is the whole of the source order for a demo, in
+     one function, because three readers want it (demoLoad, boardDocument, and the id the header names): the companion
+     is this machine's own parse and it also carries the trigger, the status and the quota; the archive is the public
+     fallback and is asked only after a companion miss. A miss on both is one sentence naming both, because a reader who
+     is told only "the companion had nothing" will go looking for the wrong fault — and a store that does not hold a
+     match is the ordinary case, not an error. */
+  function demoIndex(id){
+    var helper = { mode: "helper", base: LOCAL_BASE };
+    /* THROUGH THE SEAM, not straight at the network: a picked file set answers this path out of this tab's memory, and
+       that has to keep working when no companion is running at all — which is exactly the machine the files exist for. */
+    return localAnswer(demoIndexUrl(helper, id), { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS, "the local companion")
+      .then(function(r){ if (!r.ok) throw new Error("demo.json HTTP " + r.status); return r.json(); })
+      .then(function(man){
+        DEMO_SRC = { mode: "helper", id: String(id), why: filesHave(id) ? "files" : "companion" };
+        return { mode: "helper", base: LOCAL_BASE, id: String(id), man: man };
+      })
+      .catch(function(localErr){
+        var localWhy = String((localErr && localErr.message) || localErr);
+        /* ONE SENTENCE NAMING BOTH SOURCES. "demo.json HTTP 404" is the shape of a fault; what a reader needs to know
+           is which of the two did not have the match, and a store that does not hold it is the ordinary case, not an
+           error. */
+        function miss(extra){
+          return new Error("the companion did not answer (" + localWhy + ") and " +
+            (STORE.ok ? "the public archive does not hold this match (" + STORE.count + " there)" : "no archive answered (" + STORE.why + ")") +
+            (extra ? " " + extra : ""));
+        }
+        return storeIndex().then(function(){
+          // NO SECOND QUESTION when the index says no: the index is the store's own answer to "do you hold this one"
+          if (!storeHas(id)) throw miss("");
+          var src = { mode: "store", base: STORE_BASE };
+          return fetchIn(demoIndexUrl(src, id), { mode: "cors" }, STORE_DOC_MS, "the public archive")
+            .then(function(res){
+              if (!res.ok) throw miss("Its index lists it, but demo.json answered HTTP " + res.status + ".");
+              return res.json();
+            })
+            .then(function(man){
+              /* THE DOCUMENT SAYS WHICH MATCH IT IS, so a folder served under the wrong id is refused rather than drawn:
+                 a manifest whose `mid` is another match is a miss, and the layers stay off. */
+              if (man && man.mid !== undefined && String(man.mid) !== String(id))
+                throw miss("The archive's index for " + id + " names match " + man.mid + ".");
+              SOURCE.store++;
+              DEMO_SRC = { mode: "store", id: String(id), why: "archive" };
+              return { mode: "store", base: STORE_BASE, id: String(id), man: man };
+            }, function(e){ throw miss("The archive's demo.json could not be fetched: " + ((e && e.message) || e)); });
+        });
+      });
+  }
+  /* The archive's own count, for the menu: "the public archive holds 18 matches (39 MB of parquet)" once the index is in
+     hand, and the reason it could not be read when it could not. Nothing here is a guess and nothing is fetched twice. */
+  function storeSay(extra){
+    var note = document.getElementById("storeNote");
+    if (!note) return;
+    var text = extra || "";
+    if (!text){
+      if (STORE.pending) text = "Reading the public archive's index\u2026";
+      else if (STORE.ok) text = "The public archive holds " + STORE.count + " match" + (STORE.count === 1 ? "" : "es") +
+        (STORE.bytes ? " (" + Math.round(STORE.bytes / 1048576) + " MB of parquet)" : "") +
+        ": paste an id and press open, and this page draws it with nothing installed.";
+      else text = "No public archive answered (" + STORE.why + "), so only the companion, files and the provider remain.";
+    }
+    menuStat(note, text);
+  }
+
   /* ---------------- the demo layers: what the provider cannot answer ----------------
      Trooper positions, lane-boss squads, neutral camps, structure health, individual minions and zipline ownership exist
-     in the match's own demo file and nowhere else — api.deadlock-api.com has no route for any of them. The local
-     companion archives those artifacts for a match it has seen; this page reads them only when it answers. If it does
-     not, DEMO stays {ok:false} and every painter below returns immediately, so a machine without a companion draws
-     exactly what it drew before. */
+     in the match's own demo file and nowhere else — api.deadlock-api.com has no route for any of them. Three things
+     hold that file: the local companion (for a match it has seen), a picked file set, and the public archive above.
+     With none of them the rows are not there — DEMO stays {ok:false} and every painter below returns immediately, so a
+     machine with no source draws exactly what it drew before. */
   var DEMO = { ok: false, why: "not asked", id: "", q: "", rows: null };
   var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: false, fow: false };
   // the bucket width each family is written with (`minions` is a 1 Hz sample, not a bucket), and the families this
@@ -2753,13 +2915,20 @@
     });
   }
 
-  function demoArtifacts(fams){
+  function demoArtifacts(fams, src){
     // The bytes come first, in parallel, because that is I/O; the decode follows one artifact per turn (decodeEach),
     // because that is the quarter second which used to block the first paint.
+    // `src` is the index that named these families: its own join decides where their bytes live, and a family whose
+    // path is the other source's shape answers "" and is simply absent rather than fetched from the wrong host.
+    var store = src && src.mode === "store";
     var jobs = fams.map(function(f){
-      // the seam, not the network: a picked file set answers these two paths out of memory
-      var read = localAnswer(LOCAL_BASE + f.artifact, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS,
-        "the " + f.id + " artifact").then(function(r){
+      var url = demoArtifactUrl(src, src && src.id, f.artifact);
+      if (!url) return Promise.resolve({ id: f.id, buf: null, optional: true });
+      // the seam, not the network: a picked file set answers these two paths out of memory, and the archive is its own
+      // origin so it is asked directly rather than through a join meant for loopback
+      var ask = store ? fetchIn(url, { mode: "cors" }, STORE_DOC_MS, "the " + f.id + " artifact")
+                      : localAnswer(url, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "the " + f.id + " artifact");
+      var read = ask.then(function(r){
         if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
         return r.arrayBuffer();
       }).then(function(buf){
@@ -2792,19 +2961,16 @@
   }
 
   function demoLoad(id){
-    // A PICKED FILE SET IS A SOURCE OF ITS OWN: it answers the index and the artifacts for its own match with no
-    // companion running, and it needs no probe — that it parsed is its "health".
-    if (!LOCAL.ok && !filesHave(id)){
-      DEMO = { ok: false, why: "no companion", id: id, rows: null };
-      return Promise.resolve(DEMO);
-    }
-    return localAnswer(LOCAL_BASE + "/match/" + id + "/demo.json", { mode: "cors", cache: "no-store" },
-      LOCAL_TIMEOUT_MS, "the local companion")
-      .then(function(r){ if (!r.ok) throw new Error("demo.json HTTP " + r.status); return r.json(); })
-      .then(function(man){
+    /* WHICH SOURCE ANSWERS IS NO LONGER A QUESTION THIS FUNCTION ASKS: demoIndex() tries the companion (a picked file
+       set answers through that same request) and then the public archive, in that order, and hands back the index
+       together with the base it came from. The guard that used to stop here with "no companion" is gone with it —
+       the archive is a source that needs no probe, so a page with no helper is not a page with no replay. */
+    return demoIndex(id)
+      .then(function(src){
+        var man = src.man;
         /* THE NAMES COME WITH THE INDEX, and this is the one fetch that happens on every load of a match that has a
-           replay behind it — a companion record or a picked file set, whichever answered. Idempotent, so the second
-           reader of the same document below costs nothing. */
+           replay behind it — a companion record, a picked file set or an archive entry, whichever answered. Idempotent,
+           so the second reader of the same document below costs nothing. */
         if (namesFromReplay(man)){
           namesArrived();
           paintNameSource();
@@ -2828,14 +2994,17 @@
           };
           // a local family that the index lists but does not serve is absent, never fatal: what is already decoded in
           // this browser is not thrown away because one optional artifact 404s
-          return demoArtifacts(late).then(function(extra){
+          return demoArtifacts(late, src).then(function(extra){
             Object.keys(extra).forEach(function(k){ cached[k] = extra[k]; });
             return keepCached();
           }, keepCached);
         }
         if (!fams.length) throw new Error("no drawable family in " + q);
-        return demoArtifacts(fams).then(function(rows){
-          DEMO = { ok: true, why: filesHave(id) ? "files" : "companion", id: id, q: q, rows: rows };
+        return demoArtifacts(fams, src).then(function(rows){
+          /* WHICH SOURCE, IN ONE WORD, because the menu says it and a reader who is told "the companion" while the
+             archive answered cannot tell a missing feed from a missing install. */
+          DEMO = { ok: true, why: src.mode === "store" ? "archive" : filesHave(id) ? "files" : "companion",
+                   id: id, q: q, rows: rows };
           cachePut(CACHE_PREFIX + "demo:" + q + ":" + id + ":" + demoGrammar(), demoCacheRows(rows));
           // the pre-stamp key this page used before; dropping it keeps an old shape from ever being read again
           try { localStorage.removeItem(CACHE_PREFIX + "demo:" + id); } catch (e) { /* no cache */ }
@@ -5961,11 +6130,16 @@
     // "needs the local companion" over decoded data would be a lie about a working page — and a set picked for a
     // DIFFERENT match is worth naming, because that is the one confusion this source can cause.
     var fromFiles = !!DEMO.id && (filesHave(DEMO.id) || DEMO.why === "files");
+    // the archive is a source in its own right, and the group's sentence has to name it: "needs the local companion"
+    // over rows the archive served would tell a reader to install something they do not need
+    var fromStore = DEMO.why === "archive";
     var other = (FILES.ok && !fromFiles) ? FILES.mid : "";
     var head = fromFiles
       ? "Read from the files you picked: demo.json and its parquet artifacts, in this tab's memory only."
-      : "Needs the local companion: api.deadlock-api.com has no route for these \u2014 the artifacts come from " +
-        "the match's demo file, archived locally.";
+      : fromStore
+      ? "Read from the public archive: demo.json and its parquet artifacts over https, with no key and no install."
+      : "Needs a source that holds this match's replay: the local companion, a picked file set, or the public archive " +
+        "\u2014 api.deadlock-api.com has no route for these families.";
     if (!DEMO.ok){
       // A MATCH THAT IS BEING PREPARED IS NOT A MATCH WITHOUT A REPLAY. The companion said `fetching` on the trigger,
       // so these four layers are late rather than absent, and a reader told the difference waits instead of concluding
@@ -5977,10 +6151,14 @@
           "by itself in 45 seconds. " + (gateNote ? gateNote + " " : ""));
         return;
       }
+      /* AND WHICH OF THE THREE DID NOT HAVE IT. A store that holds no such match is the ordinary case for a match just
+         played, and saying so is the difference between "this page has nothing" and "this page asked and was told no". */
+      var storeWord = !STORE.ok ? "no public archive answered (" + STORE.why + ")"
+        : "the public archive does not hold it (" + STORE.count + " matches there)";
       menuStat(note, ((other ? "The files you picked are for match " + other + ", not this one (" + DEMO.why + ")"
         : !LOCAL.ok ? "No companion answered on " + LOCAL_BASE
-        : "The companion had no demo for this match (" + DEMO.why + ")") + ", so the four layers stay off. " +
-        head + " " +
+        : "The companion had no demo for this match (" + DEMO.why + ")") + ", and " + storeWord +
+        ", so the four layers stay off. " + head + " " +
         // the map is not waiting on this: say what is drawn and what is merely late
         (MATCH.loaded ? "The map, the board and the events are drawn from the match record already on disk; these four " +
           "layers need the match's replay and will appear when the companion has it and you switch one on. " : "") +
@@ -5996,7 +6174,8 @@
     });
     menuStat(note, "Decoded " + bits.join(", ") + " rows" +
       (DEMO.why === "browser cache" ? " from this browser's cache" : "") +
-      (fromFiles ? " from the files you picked" : "") + ". " + head + (gateNote ? " " + gateNote : ""));
+      (fromFiles ? " from the files you picked" : "") +
+      (fromStore ? " from the public archive" : "") + ". " + head + (gateNote ? " " + gateNote : ""));
   }
   /* ---------------- Refresh assets: the deliberate escape hatch ----------------
      Everything above is local-first. This is the one action that asks the provider for the three asset documents again,
@@ -6226,6 +6405,55 @@
     fileNote("files cleared: what is drawn stays until the next load.");
     renderDemoMenu();
   });
+
+  /* ---------------- the archive's one control: an id, and a press ----------------
+     Two presses deep in this menu rather than in the header, because the header carries what the page IS and what you
+     switch between, and the post-game panel has no third line to spare. Enter acts, like the picker's own id field, and
+     the button carries the same rule as the field so the two cannot disagree about what a match id is.
+     IT SAYS WHAT THE STORE SAID, in both directions: which matches it holds (from its own index.json), and — the case
+     that matters — "this one is not there", rather than opening nothing and leaving the reader to guess. A miss still
+     opens the id, because the companion and the provider are the other two sources and this control is not the page. */
+  var storeInput = document.getElementById("storeInput"), btnStoreOpen = document.getElementById("storeOpen");
+  function storeSync(){
+    if (btnStoreOpen) btnStoreOpen.disabled = !matchId(storeInput && storeInput.value);
+  }
+  function storeFind(raw){
+    var id = matchId(raw);
+    if (!id){ storeSay("That is not a match id: six to twenty digits, or the #m=<id>:<t> form this page reads."); return; }
+    storeSay("Looking for match " + id + " in the public archive\u2026");
+    storeIndex().then(function(){
+      if (!STORE.ok){ storeSay("The public archive could not be read (" + STORE.why + "), so this id goes to the companion and the provider as usual."); openMatch(id, true); return; }
+      if (!storeHas(id)){
+        storeSay("The public archive does not hold match " + id + " \u2014 it holds " + STORE.count + " match" +
+          (STORE.count === 1 ? "" : "es") + ". Opening it anyway, which asks the companion and then the provider.");
+        openMatch(id, true);
+        return;
+      }
+      storeSay("Match " + id + " is in the public archive: drawing it from there, with nothing installed.");
+      openMatch(id, true);
+    });
+  }
+  if (storeInput){
+    storeInput.addEventListener("input", storeSync);
+    storeInput.addEventListener("keydown", function(ev){
+      if (ev.key === "Enter"){
+        ev.preventDefault();
+        // unlike the button, Enter answers bad input in words: a disabled button says nothing about why
+        storeFind(storeInput.value);
+        return;
+      }
+      if (ev.key === "Escape") ev.stopPropagation();     // nothing to close here
+    });
+  }
+  if (btnStoreOpen) btnStoreOpen.addEventListener("click", function(){ storeFind(storeInput && storeInput.value); });
+  storeSync();
+  /* THE COUNT IS THE INDEX'S OWN ANSWER, asked once per page after the match on screen has had its documents: the
+     index is ~2 KB and it is the same read every store lookup reuses, so this costs one request and no quota. It is
+     late by a second on purpose — a page opening a match should not have a menu's read ahead of the map's. */
+  setTimeout(function(){
+    storeSay("Reading the public archive's index\u2026");
+    storeIndex();
+  }, 1200);
   var dropDepth = 0;
   function dropShow(on){
     var el = document.getElementById("dropHint");
@@ -10861,6 +11089,7 @@
     MATCH = { id: "", loaded: false, why: "" };
     MATCH_SOURCE = ""; BOARD_PATHS = null;
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
+    DEMO_SRC = { mode: "", id: "", why: "not asked" };
     demoClusters = null; demoClustersId = "";
     minionTracksCache = null; minionTracksId = ""; minionSig = "";
     zipSortedCache = null; zipSortedRows = null; zipSig = "";

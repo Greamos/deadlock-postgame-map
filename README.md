@@ -108,6 +108,7 @@ not one.
 | `replay.css` | the stylesheet; four base64 fonts dominate it |
 | `assets/` | the map, hero and item tables, pruned to the fields the page reads, so it draws with no network |
 | `CONTRACT.md` | the five calls and thirteen families a page must answer to be a design here — how the second board joined, and how a third would |
+| `tools/store-join.mjs` | the two URL joinings a match's demo has (companion absolute, public archive relative), proven by `node tools/store-join.mjs`; `--live` runs the real archive branch against the real store |
 | `SECOND-DESIGN.md` | what another front-end needs to start from, written for the author of the other board |
 | `dmm/` | the download itself: descriptor, catalog, listing, the pak, and `links.json` |
 

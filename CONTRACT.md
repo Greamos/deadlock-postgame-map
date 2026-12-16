@@ -35,6 +35,28 @@ access-control-expose-headers: x-poststats
 `/health` on the public box says **`"root":"this box"`** — its store path is nobody's business. `stamp` is the contract
 version (see §5).
 
+### The public archive — a third source, no key, nothing to install
+
+A read-only mirror of what a companion parses, published as plain files and read straight from the browser:
+
+```
+base  https://raw.githubusercontent.com/Greamos/2d-poststats-archive/main
+      <base>/index.json                    {"matches":[{"id","stamp","families","bytes"}],"failed":[…]}   1.8 KB
+      <base>/matches/<id>/demo.json        the manifest §3 describes, with one difference (below)
+      <base>/matches/<id>/demo/<n>.parquet one family's rows
+```
+
+Two things a reader must not guess:
+
+- **`artifact` is RELATIVE here** — `"demo/5.parquet"`, resolved against `<base>/matches/<id>/`. The companion writes the
+  same key as an ABSOLUTE path on itself — `"/match/<id>/demo/5.parquet"`. Joining one shape to the other base is a
+  miss, never a picture, which is why a page should refuse the other source's shape rather than concatenate.
+- **It is asked only after the companion did not answer**, and before the provider. The order to keep is: this browser's
+  shelves → the companion → the archive → api.deadlock-api.com.
+
+`raw.githubusercontent.com` answers `access-control-allow-origin: *` and `cache-control: max-age=300`, so there is no
+key, no CORS preflight and no proxy. Measured 2026-12-16: 18 matches, 39 MB of parquet.
+
 ## 2. The waiting rule, which a page must implement
 
 `/seen` is the only thing that starts work, and its answers mean different things:
