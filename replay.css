@@ -611,6 +611,10 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .legend i{display:inline-block;width:calc(8px*var(--grow));height:calc(8px*var(--grow));margin-right:4px;vertical-align:middle}
 .legend .ramp{display:inline-flex}
 .legend .ramp b{width:calc(9px*var(--grow));height:calc(8px*var(--grow))}
+/* THE IDOL'S OWN MARK, the same shape the map draws: a cream ring with the carrier's colour inside, so it reads as a
+   marker rather than as one more dot, and it cannot be mistaken for the gold diamonds (those are structures that fall). */
+.legend .idolMark{border-radius:50%;background:transparent;
+  box-shadow:inset 0 0 0 2px rgba(255,239,215,.92),0 0 0 1px rgba(232,146,12,.7)}
 
 /* ---------------- the board ----------------
    The native post-game screen our pak replaced, drawn from the payload already loaded: no request is made for any of it,

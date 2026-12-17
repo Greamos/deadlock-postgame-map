@@ -5871,8 +5871,15 @@
         host.appendChild(svgEl("path", { d: d, fill: "none", stroke: zipColour(Number(head.team), (0.55 * age).toFixed(3)),
           "stroke-width": "2.4", "stroke-linejoin": "round", "stroke-linecap": "round" }));
       }
-      stageDot(host, { cx: plotX(Number(head.x)).toFixed(1), cy: plotY(Number(head.y)).toFixed(1), r: live ? 5 : 3.4,
-        fill: zipColour(Number(head.team), age.toFixed(3)), stroke: "rgba(6,8,5,.85)", "stroke-width": "1.2" },
+      /* THE IDOL HAS A SHAPE OF ITS OWN. It was a 5 px filled circle — the same mark as a camp and a trooper speck —
+         which is why "which of these is the idol" was a fair question, and why the gold diamonds (structures that fall)
+         got blamed for it. A cream ring with the carrier's colour inside reads as a marker and still says whose it is. */
+      var icx = plotX(Number(head.x)).toFixed(1), icy = plotY(Number(head.y)).toFixed(1);
+      host.appendChild(svgEl("circle", { cx: icx, cy: icy, r: live ? 7.5 : 6, fill: "none",
+        stroke: "rgba(255,239,215," + (0.85 * age).toFixed(3) + ")", "stroke-width": "1.6" }));
+      host.appendChild(svgEl("circle", { cx: icx, cy: icy, r: live ? 3.4 : 2.6,
+        fill: zipColour(Number(head.team), age.toFixed(3)) }));
+      stageDot(host, { cx: icx, cy: icy, r: 0.1, fill: "none", stroke: "none" },
         "Golden Idol " + (live ? "carried" : "last carried") + " by slot " + esc(String(head.slot)) + " · held " +
         Number(head.held_s || 0).toFixed(1) + " s · " + (live ? "now" : "ended " + fmtClock(head.t)));
     }
@@ -7472,6 +7479,12 @@
       if (k === "ziplines"){
         var zkey = document.getElementById("legendZips");
         if (zkey) zkey.classList.toggle("off", !DEMO_ON.ziplines);
+      }
+      /* THE IDOL'S KEY APPEARS WITH ITS LAYER, like the two above it: a legend entry for a mark nothing is drawing is a
+         legend for a layer that is off, and this one is off by default. */
+      if (k === "stages"){
+        var iKey = document.getElementById("legendIdol");
+        if (iKey) iKey.classList.toggle("off", !DEMO_ON.stages);
       }
       demoSig = "";
       minionSig = "";
