@@ -11969,6 +11969,23 @@
     // later click on another one, because the pak cannot navigate a throttled page to it.
     watchClaims();
   }
+  /* A PAK THAT HAS NOT READ THE GAME YET GETS THE FIRST SAY — BEFORE THE BOX, BEFORE THE SALT. The pak opens this
+     panel at the press and reads the game's own post-game scoreboard a moment later, so the first load usually has no
+     board; until now this page fired the box's trigger anyway, spending a start and a parse on a match whose twelve
+     rows and totals were sitting in the game a second away. `&k=1` means a pak opened this panel, and with no board
+     here it means "give the game a moment first".
+     The delivery is a second document, so a pak that answers replaces this page and this timer never fires; a pak that
+     cannot answer costs GAME_FIRST_MS of a wheel that is already spinning, and then the ordinary load runs exactly as
+     before. No `&k=1` — a browser, or a pak older than this one — waits not at all. */
+  var GAME_FIRST_MS = 6000;
+  function gameFirst(mine){
+    if (String(HASH.k || "") !== "1") return probeLocal();
+    return new Promise(function(resolve){
+      setTimeout(function(){
+        if (mine === LOAD_GEN) resolve(probeLocal()); else resolve(null);
+      }, GAME_FIRST_MS);
+    });
+  }
   function loadInto(id){
     var mine = ++LOAD_GEN;
     stopWaiting(true);                 // a wait from the previous match belongs to the previous match
@@ -11989,7 +12006,7 @@
     if (gameHave(id)){ startLoad(id, mine); return; }
     // The companion is the only one asked whether this match is ready: if it is still working, the waiting card takes
     // over and polls it every 2 s; anything else falls through to the ordinary load, which knows what to say.
-    probeLocal().then(function(up){
+    gameFirst(mine).then(function(up){
       if (mine !== LOAD_GEN) return;
       if (!up){ startLoad(id, mine); return; }
       return statusOf(id).then(function(st){
