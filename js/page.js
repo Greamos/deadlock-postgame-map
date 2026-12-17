@@ -14443,6 +14443,7 @@
     if (!host) { OPEN.on = false; return; }
     var wasUp = !host.hidden;
     OPEN.on = false;
+    try { document.body.classList.remove("opening-up"); } catch (e) { /* nothing to remove */ }
     /* IT OPENS UP, SLOWLY — AND IN TWO MOVES, NOT ONE. The two strips part along the seam and the sheet fades over PART_MS
        with the page held at zero the whole time; only once the sheet is hidden does `out` let the page rise. The page's own
        rise was folded into the same stretch before, which is what let the board show through the fading sheet (see
@@ -14460,6 +14461,13 @@
   }
   function openingStart(id){
     if (!id) return;
+    /* THE PAGE STANDS ASIDE, AND NOT BY Z-INDEX. The opening is `position:fixed;inset:0` at z-index 8990 with an
+       opaque background, and a score box still showed through it at the bottom right of a live screenshot (owner,
+       2026-12-17). Whatever that element is, the reliable fix is not to out-rank it but to take the page out of
+       the picture while the sheet is up: `body.opening-up` hides the content layer outright, so no stacking
+       context and no future panel can leak. It is removed by openingHide(), which is the one place the sheet
+       comes down, and it costs nothing when the opening never runs. */
+    try { document.body.classList.add("opening-up"); } catch (e) { /* no body yet */ }
     OPEN.wanted = String(id);
     if (MATCH.loaded && String(MATCH.id) === String(id)) return;   // already drawn: nothing to open
     openingHide();

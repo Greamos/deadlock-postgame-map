@@ -1578,6 +1578,10 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
    — were painted OVER the slot machine, at full opacity, while the sheet itself was still fading in. That is the "text
    leaks through" the owner reported: it was never the sheet being see-through, it was the page's own text standing on
    top of it. Both sheets now live in one band above all of them: the opening at 8990, the versus veil at 9000. */
+/* THE PAGE IS OUT OF THE PICTURE WHILE THE SHEET IS UP. A live screenshot showed a score box at the bottom right
+   standing on top of the opening, which is a stacking argument no one wins twice: the content layer is hidden
+   outright instead, and `openingHide()` is the only place that puts it back. */
+body.opening-up .wrap,body.opening-up #vsveil{visibility:hidden}
 #opening{position:fixed;inset:0;z-index:8990;display:flex;align-items:center;justify-content:center;
   background:#050604;opacity:0;transition:opacity .3s ease;overflow:hidden}
 #opening.on{opacity:1}
