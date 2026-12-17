@@ -24,7 +24,10 @@
  *   4. the strip is a window of ONE width, pinned to the seam by `justify-content:flex-start` on the line, and its six
  *      chips and their gutters add up to exactly that width (so the ceiling can never clip a chip in one half only);
  *   5. nothing on the row is aligned with a physical `left`/`right` or spaced with a physical `margin-left`/`-right`,
- *      because a physical value does not turn round with the direction and is exactly how the halves drifted before.
+ *      because a physical value does not turn round with the direction and is exactly how the halves drifted before;
+ *   6. the row's own stack of three tracks is intact — the name block owns two of them and the strip the third — so no
+ *      line can be printed through another. That one is not about the mirror, it is about the same bug class: a row
+ *      that is only as tall as one of its two lines has to put the other one somewhere, and it chose the account name.
  *
  * WHAT THIS FILE DOES NOT DO: it does not lay anything out. It reads replay.css as text. A rule can satisfy every
  * assertion here and still be ugly; what it cannot do any more is be true of one half and false of the other.
@@ -211,4 +214,70 @@ test("the row aligns and spaces with logical sides only, so every value turns ro
   assert.equal(value(".bteam .pc .kda", "text-align"), "start", "and K/D/A");
   assert.equal(value(".bteam .rows .pc.it .marks", "margin-inline-start"), "0",
     "the awards are spaced by the line's `gap`, not by a side-specific margin");
+});
+
+/* ── 6. The row's stack: three tracks, and no line may print through another ───────────────────────────────────── */
+
+test("the name block owns the first two rows and the strip owns the third", () => {
+  /* THIS TEST IS HERE BECAUSE THE ROW GAINED A TRACK, and it asserts the new shape rather than the old one: the owner's
+     screenshot showed item chips painted across the account line under each hero name, which is what a two-line name
+     block does when it is given one row and the strip is given the next. Both halves share this stack — it is declared
+     once — so it belongs in this file, next to the mirror it has to stay true for. */
+  assert.equal(value(".bteam .rows .pc", "grid-template-rows"), "auto auto auto",
+    "three tracks: the name block's two and the strip's one");
+  assert.equal(value(".bteam .pc .who", "grid-row"), "1 / span 2",
+    "the name over the account is two lines, so it owns two rows — the strip can then only start below it");
+  assert.equal(value(".bteam .pc .net", "grid-row"), "1 / span 2",
+    "the souls figure is centred against the whole name block, not against its first line");
+  assert.equal(value(".bteam .pc .kda", "grid-row"), "1 / span 2", "and K/D/A beside it on the same line");
+  assert.equal(value(".bteam .pc .line2", "grid-row"), "3", "the strip's line is the third row");
+  assert.equal(value(".bteam .pc .kit", "grid-row"), "3", "the row's other build line, in the views that draw it");
+  assert.equal(value(".bteam .pc .face", "grid-row"), "1 / span 3", "the portrait spans the whole stack");
+
+  assert.equal(value(".bteam .rows .pc", "row-gap"), "2px", "the gap between the name block and the strip");
+
+  /* AND THE ROW IS NEVER SHORTER THAN THAT STACK. `minmax(0,1fr)` let the panel squeeze a row to ~40px, and 40px of
+     box for 56px of stack is the bug itself. The floor is the sum, written out, so shrinking any part of the stack
+     without the floor fails here. */
+  /* the name block is 13px of hero name + 3px of air + 14px of account, and the air is part of the floor: the two
+     lines used to sit 1px apart, which is the owner's "the username is too close to the text underneath" */
+  const NAME_BLOCK = 13 + 3 + 14;
+  /* the three numbers the block is made of, asserted so the floor above cannot quietly become arithmetic about a block
+     that no longer exists: the hero name's line box, the air under it, and the account line's fixed height */
+  assert.equal(value(".pc .who b", "line-height"), "13px", "the hero name's line box");
+  assert.equal(value(".pc .who", "gap"), "3px", "the air between the two lines of the name block");
+  assert.equal(value(".pc .who .acct", "height"), "14px", "the account line's fixed height");
+  const floor = parseFloat(value(".bteam", "--row-min"));
+  assert.equal(floor, NAME_BLOCK + 2 + 22 + 4,
+    "a row's floor is its own stack: " + NAME_BLOCK + "px of name block, the 2px gap, the 22px strip line, 2+2 of padding");
+  assert.equal(value(".bteam .rows", "grid-auto-rows"), "minmax(var(--row-min),1fr)",
+    "the floor, and `1fr` above it so six rows still open up and fill a taller panel");
+  assert.equal(value(".bteam .rows", "scrollbar-gutter"), "stable",
+    "and the gutter is reserved in BOTH halves, so a scrollbar can never make one half narrower than the other");
+});
+
+/* ── 7. The mirror mirrors BOXES, never digits ────────────────────────────────────────────────────────────────── */
+
+test("every text-bearing cell in the left half is isolated LTR, so its digits read", () => {
+  /* `direction:rtl` on the left half is what makes the halves mirror, and it is also what makes the bidi algorithm
+     reorder the thousands groups inside an LTR run: `2 142` paints as `214 2`, `2 061` as `061 2` — the owner's "the
+     left money is backwards? last number is the first". The fix is per cell: `unicode-bidi:isolate` marks the run as a
+     self-contained unit and `direction:ltr` lays it out the way numbers read everywhere. The box still mirrors, because
+     it is the parent's direction that places it.
+     THIS IS THE ASSERTION THAT KEEPS IT. The first round of the fix covered six cells and missed the ones that carry
+     figures inside the trio and the award chips, so the list below is exhaustive on purpose: a new text cell in the row
+     that is not isolated here fails this test, and it should. */
+  const LEAVES = [".kda", ".net", ".nums", ".tk b", ".mk", ".mtx", ".mnum", ".who b", ".who i", ".acct"];
+  for (const leaf of LEAVES) {
+    const sel = ".bteam.t1 .pc " + leaf;
+    assert.equal(value(sel, "unicode-bidi"), "isolate", `${sel} must isolate its own run`);
+    assert.equal(value(sel, "direction"), "ltr", `${sel} must read left to right`);
+  }
+  /* and the mirror itself is untouched by any of it: the ROW is still the thing that turns round */
+  assert.equal(value(".bteam.t1 .pc", "direction"), "rtl", "the box still mirrors");
+  /* the two figure cells are placed by `justify-self:start` rather than by `text-align`, so being `direction:ltr`
+     cannot drag them off the seam in the mirrored half */
+  for (const cell of [".bteam .pc .kda", ".bteam .pc .net"]) {
+    assert.equal(value(cell, "justify-self"), "start", `${cell} hugs the inline start as a box, not as text`);
+  }
 });

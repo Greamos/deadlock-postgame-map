@@ -633,10 +633,35 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 
 .board{display:none;flex:1 1 auto;min-width:0;min-height:0;flex-direction:column;gap:8px}
 
+/* ---------------- BOARD CHROME: WHAT THE BOARD PAYS FOR ITS SIXTH ROW ----------------
+   The board is the one view that has to hold SIX of everything — six players a side, two lines each — and at 1518x875
+   the sheet is 684 logical px tall. Measured down the column, the furniture around the rows was taking 297px of it:
+   a 34px title bar, a 60px result band, a 28px "rows / items" bar, a 22px sub-header each side and a 56px mockup
+   footer, plus 27px of gaps. The rows themselves got the rest — five of them, with the sixth behind a scroll. So the
+   board gives up the furniture that is not the board:
+     · the page title and the match/source line. On the board the match is the thing on screen twelve times; naming it
+       in a bar above it is chrome, and removing it is what lets the tab row move left.
+     · the mockup footer, which is navigation for a design document, not for a match.
+     · the sentence after the ITEMS menu, which is a caption explaining a control that explains itself.
+   The result band and the sub-headers are kept and made one line / 18px instead: they carry facts.
+   THIS IS SCOPED TO THE BOARD because the other four views do not have six rows to pay for and are not short of room. */
+.wrap[data-view="board"] .top{height:24px}
+/* the title, the match and its source — but NOT `#mapNote`, which is the one line in this bar that can say something is
+   missing from the record the board is drawing */
+.wrap[data-view="board"] .top .brand,
+.wrap[data-view="board"] .top #matchLine,
+.wrap[data-view="board"] .top #srcLine{display:none}
+/* the spacer stops pushing: with the title gone the view buttons belong at the left, where the eye starts */
+.wrap[data-view="board"] .top .sp{flex:0 1 auto}
+.wrap[data-view="board"] footer{display:none}
+.wrap[data-view="board"] #bviewNote{display:none}
+
 /* The board's own bar: one grouped control for what a player row shows, and one line saying where those numbers come
    from. Grouped buttons — a single hairline round the set, the lit one filled — because seven separately bordered
    buttons in a row is the grammar this page used before the mockup's strip. */
-.bview{display:flex;align-items:center;gap:14px;flex:0 0 auto;height:28px;padding:0 1px}
+/* 22px, not 28: the tallest thing on this row is an 18px menu button, and the row is on the sheet six times over in
+   spirit — every px here comes straight out of a player row (see the BOARD CHROME block above). */
+.bview{display:flex;align-items:center;gap:14px;flex:0 0 auto;height:22px;padding:0 1px}
 .bview .cap{font-family:var(--f-block);font-size:8px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
 .bview .seg{display:flex;border:1px solid var(--ink11)}
 .bview .seg button{font-family:var(--f-block);font-size:9px;letter-spacing:1.5px;text-transform:uppercase;
@@ -704,8 +729,13 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .blegend .tail{margin-left:auto;color:var(--ink20);letter-spacing:1.2px}
 
 .rb{display:flex;align-items:stretch;border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a07)}
-.rb .side{flex:1 1 0;min-width:0;padding:7px 12px;display:flex;flex-direction:column;gap:2px}
-.rb .side.r{align-items:flex-end;text-align:right}
+/* THE RESULT BAND IS ONE LINE, NOT THREE. It was a column of nm / score / WINNER either side of a column of
+   clock / won-by / kills, which is 60px of the sheet for four words and a number: at 1518x875 that is 8% of the
+   panel spent on a band the timeline repeats. Laid out as a row it is 27px and reads the same, outward from the
+   seam like everything else on the board (the right-hand side keeps its mirror by reversing its own row). */
+.rb .side{flex:1 1 0;min-width:0;padding:3px 10px;display:flex;flex-direction:row;align-items:baseline;gap:9px;
+  white-space:nowrap;overflow:hidden}
+.rb .side.r{align-items:baseline;text-align:right;flex-direction:row-reverse}
 .rb .nm{display:flex;align-items:center;gap:6px;font-family:var(--f-block);font-size:8.5px;letter-spacing:1.8px;
   text-transform:uppercase;color:var(--ink44)}
 .rb .side.r .nm{flex-direction:row-reverse}
@@ -717,8 +747,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .rb .win{font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase}
 .rb .side.t1 .win{color:var(--amber)}
 .rb .side.t2 .win{color:var(--sapphire)}
-.rb .mid{flex:0 0 auto;padding:7px 16px;border-left:1px solid var(--ink06);border-right:1px solid var(--ink06);
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+.rb .mid{flex:0 0 auto;padding:3px 14px;border-left:1px solid var(--ink06);border-right:1px solid var(--ink06);
+  display:flex;flex-direction:row;align-items:baseline;justify-content:center;gap:10px}
 .rb .mid b{font-family:var(--f-display);font-size:15px;font-weight:400;letter-spacing:.5px}
 .rb .mid span{font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;text-transform:uppercase;color:var(--ink27);
   white-space:nowrap}
@@ -748,7 +778,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 /* and the focused row is the same wash, stronger */
 .bteam.t1 .pc.foc{background:rgba(232,146,12,.10)}
 .bteam.t2 .pc.foc{background:rgba(77,127,224,.12)}
-.bteam .hd{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid var(--ink06);
+.bteam .hd{display:flex;align-items:center;gap:8px;padding:3px 10px;border-bottom:1px solid var(--ink06);
   font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink27)}
 .bteam .hd i{width:7px;height:7px;flex:0 0 7px}
 .bteam.t1 .hd i{background:var(--amber)}
@@ -780,7 +810,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   /* what one row's stack needs: the two-line name block, the 2px gap, the strip's line, and 2+2 of padding. A row is
      never allowed to be shorter than this — a row nearer 40px is a row that has to print its strip through its own
      account line, which is exactly what the owner photographed. */
-  --row-min:56px}
+  --row-min:58px}
 .bteam .pc{grid-template-columns:var(--kda) var(--net) minmax(var(--who),1fr) var(--pcol);text-align:start}
 /* THREE ROWS, BECAUSE THE NAME IS TWO LINES. `.who` holds the hero's name over the account, ~28px together, and it
    used to sit in row 1 while the strip took row 2 — so the strip's line was drawn across the account line and the item
@@ -790,8 +820,11 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    `.kda` and `.net` span the same two rows, which is what centres the figures against the whole name block instead of
    against its first line — the souls figure used to sit hard against the row's top border because its cell was one
    line tall while its neighbour was two. */
-.bteam .pc .kda{grid-column:1;grid-row:1 / span 2;text-align:start}
-.bteam .pc .net{grid-column:2;grid-row:1 / span 2;text-align:start}
+/* `justify-self:start` places the two figure cells as BOXES at the inline start, which is the seam in both halves. It
+   is what lets the cells below be `direction:ltr` (so their digits read) without `text-align:start` flipping to the
+   physical left in the mirrored half and dragging the numbers away from the seam. */
+.bteam .pc .kda{grid-column:1;grid-row:1 / span 2;justify-self:start;text-align:start}
+.bteam .pc .net{grid-column:2;grid-row:1 / span 2;justify-self:start;text-align:start}
 .bteam .pc .who{grid-column:3;grid-row:1 / span 2}
 .bteam .pc .face{grid-column:4;grid-row:1 / span 3}
 /* THE THIRD LINE IS THE SAME THREE TEXT TRACKS, so the strip's box and the figures begin on the column's one vertical
@@ -809,7 +842,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    left money is backwards? last number is the first". Every cell that carries figures is isolated as LTR again, so the
    box still mirrors while its contents read the way numbers read everywhere. */
 .bteam.t1 .pc .net,.bteam.t1 .pc .kda,.bteam.t1 .pc .nums,.bteam.t1 .pc .marks,
-.bteam.t1 .pc .who b,.bteam.t1 .pc .acct{unicode-bidi:isolate;direction:ltr}
+.bteam.t1 .pc .who b,.bteam.t1 .pc .who i,.bteam.t1 .pc .acct,
+.bteam.t1 .pc .tk b,.bteam.t1 .pc .mk,.bteam.t1 .pc .mtx,.bteam.t1 .pc .mnum{unicode-bidi:isolate;direction:ltr}
 
 /* one line per cell, always: an award line or a damage line that wraps is what made two cards of the same team
    different heights */
@@ -910,7 +944,10 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   box-shadow:0 0 0 1px var(--ring, rgba(232,146,12,.55))}
 .pc .face.ph{background:var(--ink11)}
 .bteam.t2 .pc .face{box-shadow:0 0 0 1px var(--ring, rgba(77,127,224,.55))}
-.pc .who{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0;overflow:hidden}
+/* THE TWO LINES OF THE NAME BLOCK HAVE AIR BETWEEN THEM. At a 1px gap the account sat on the hero name's descenders
+   ("the username is too close to the text underneath"). 3px is enough to separate them and small enough that the row
+   floor (`--row-min`) only moves 2px: 13 + 3 + 14 = 30 of name block. */
+.pc .who{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;overflow:hidden}
 .pc .who .top{display:flex;align-items:baseline;gap:6px;min-width:0;max-width:100%}
 /* the player's own name, when the companion has resolved it: a second line, quieter than the hero's. It has a FIXED
    height whether or not there is a name and whether or not it carries a Steam chip - that box is the only part of a card
@@ -1027,7 +1064,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .wrap[data-view="table"] #pvTable,
 .wrap[data-view="vs"] #pvVS,
 .wrap[data-view="season"] #pvSeason{display:flex}
-.wrap:not([data-view="map"]) .viewwrap > .stage{flex:0 0 306px;display:flex;flex-direction:column;gap:8px}
+.wrap:not([data-view="map"]) .viewwrap > .stage{flex:0 0 306px;display:flex;flex-direction:column;gap:8px;
+  overflow-y:auto}
 /* NO POSITIONS, NO MAP. The plot, its key and the dock's caption go; the cards that live on the map box (reason,
    waiter, picker) stay, because those are what a reader needs when nothing can be drawn. */
 .wrap.no-map .plotWrap,.wrap.no-map .legend,.wrap.no-map .dockcap{display:none}
@@ -1049,7 +1087,15 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
    right, underneath. Nothing is moved out of the document and nothing is a second copy - the events feed, the
    objectives, the creeps, the damage, the kills, the stats and the net graph are the ones the map already draws, so
    they keep reading the same playhead on every tab. */
-.wrap:not([data-view="map"]) .side{display:flex;flex:1 1 auto;min-height:0;border-top:0}
+/* THE EVENTS LIST HAS A FLOOR, AND THE MINIMAP IS WHAT GIVES WAY.
+   The docked column is the minimap (a picture, and `fitPlot` squares it) over the tab row over the list. `.side` was
+   `flex:1 1 auto;min-height:0`, so the list got whatever was left after a 226px map and a 20px tab row — ~95px of a
+   684px sheet, which is two rows of clipped text: the owner's "events tab is also super small now".
+   The list now has a floor of three of its own rows (3 x 27px of `.ev` plus the pane's 9+9 of padding = 99px) and
+   `.side` may no longer shrink below its own content, so the mini map is the thing that loses height. The tab row is
+   untouched. If even that does not fit a very short panel the whole column scrolls, which beats six-pixel text. */
+.wrap:not([data-view="map"]) .side{display:flex;flex:1 1 auto;min-height:auto;border-top:0}
+.wrap:not([data-view="map"]) .side .pane.on{min-height:calc(3*27px + 18px)}
 .wrap:not([data-view="map"]) .mapbox{flex:0 0 auto;justify-content:flex-start}
 .wrap:not([data-view="map"]) .plotWrap{flex:0 0 auto}
 /* the docked map says what it is and stays out of the way: one hairline, no plate */

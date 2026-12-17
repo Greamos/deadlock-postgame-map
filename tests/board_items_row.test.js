@@ -206,10 +206,13 @@ test("the other two modes and the Player tab are exactly as they were", () => {
 });
 
 test("the stylesheet still states the two-line contract, and nothing may wrap", () => {
-  /* TWO LINES, AND A 2px GAP BETWEEN THEM. The gap arrived with the owner's "the user name is too close to the images"
-     — it is spacing, not a third line, so the contract this pins is unchanged and only its text moved. */
-  assert.match(CSS, /\.bteam \.rows \.pc\{grid-template-rows:auto auto;overflow:hidden;row-gap:2px\}/,
-    "a row is two lines, by construction");
+  /* THREE TRACKS, TWO OF THEM THE NAME BLOCK. The row still draws two LINES of information — but the name block is
+     itself two lines (hero name, account), so it owns two tracks and the strip sits on the third: that is what stopped
+     the item chips painting over the account name ("the images of the items do cut out the names"). The gap between the
+     two lines is the 2px row gap; the contract this test exists for (nothing wraps, nothing pushes the next player
+     down) is unchanged. */
+  assert.match(CSS, /\.bteam \.rows \.pc\{grid-template-rows:auto auto auto;overflow:hidden;row-gap:2px;padding-block:2px\}/,
+    "the name block owns two tracks and the strip the third");
   assert.match(CSS, /\.bteam \.rows \.pc \.kit,\.bteam \.rows \.pc \.mode\{display:none\}/,
     "the labelled rows stay hidden in every OTHER mode");
   const items = CSS.slice(CSS.indexOf(".bteam .rows .pc.it .line2"), CSS.indexOf(".bteam .rows .pc.it .marks"));
