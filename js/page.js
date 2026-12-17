@@ -9539,7 +9539,7 @@
       bits.push(companionTitle() + " cannot see this match yet" +
         (st && st.detail ? " — " + st.detail : "") + ".");
       bits.push("Valve publishes a replay 2.5 to 5 minutes after the bell and keeps it for about a month, so a match " +
-        "this fresh will appear by itself. One older than that, or one the book has already dropped, will not appear " +
+        "this fresh will appear by itself. One older than that, or one Valve has already dropped, will not appear " +
         "however long this waits.");
       if (wait > 0) bits.push("The next try is in about " + waitWord(wait) + ".");
       var tried = Number(st.pulls);
