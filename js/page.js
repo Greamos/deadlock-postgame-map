@@ -7053,6 +7053,87 @@
     if (!GAME || GAME.v !== "2" || !id || (GAME.band && GAME.band.length)) return;
     askPak("BAND", id);
   }
+
+  /* ---------------- the reveal: two waves, shaped by the mark ----------------
+     A data swap should read as one deliberate transition, not a page restart. The Deadlock mark is loaded ONCE and
+     NEVER DRAWN: it is sampled into a coarse lattice and used only to decide which of two waves each piece of text
+     belongs to — the text over the green mass goes first, everything else follows when the first wave has faded back
+     in. Each wave fades out and back in over REVEAL.FADE_MS, so the whole thing settles at twice that.
+     It is keyed on GREENNESS, not luminance: the art is a flat green mark on white, and luma would smear the wheel's
+     spokes into the background and lose the shape the waves are supposed to follow.
+     It plays whether or not the values changed: the reveal is a transition, not a diff. If the mark cannot be read
+     (a missing file, a refused canvas), the split degrades to left/right of centre rather than doing nothing. */
+  var REVEAL = { on: true, FADE_MS: 1250, GW: 24, GH: 24, img: "img/brand/deadlock-logo.png", grid: null };
+  function revealMask(){
+    if (REVEAL.grid) return REVEAL.grid;
+    REVEAL.grid = { on: [] };
+    try {
+      var img = new Image();
+      img.onload = function(){
+        try {
+          var c = document.createElement("canvas"); c.width = REVEAL.GW; c.height = REVEAL.GH;
+          var cx = c.getContext("2d"); cx.drawImage(img, 0, 0, REVEAL.GW, REVEAL.GH);
+          var d = cx.getImageData(0, 0, REVEAL.GW, REVEAL.GH).data, on = [];
+          for (var i = 0; i < d.length; i += 4){
+            on.push(d[i + 3] > 40 && d[i + 1] > d[i] + 20 && d[i + 1] > d[i + 2] + 20 ? 1 : 0);
+          }
+          REVEAL.grid.on = on;
+        } catch (e) { /* the mask is a nicety: left/right still reads */ }
+      };
+      img.onerror = function(){ /* no mark: the fallback split stands */ };
+      img.src = REVEAL.img;
+    } catch (e) { /* no canvas: same */ }
+    return REVEAL.grid;
+  }
+  function revealWaves(nodes){
+    var grid = revealMask(), a = [], b = [];
+    var W = Math.max(1, document.documentElement.clientWidth), H = Math.max(1, document.documentElement.clientHeight);
+    var n = REVEAL.GW * REVEAL.GH, ready = grid.on && grid.on.length === n;
+    for (var i = 0; i < nodes.length; i++){
+      var el = nodes[i], r = null;
+      try { r = el.getBoundingClientRect(); } catch (e) { r = null; }
+      var first;
+      if (!r || !r.width){ first = false; }
+      else {
+        var gx = Math.min(REVEAL.GW - 1, Math.max(0, Math.floor(((r.left + r.width / 2) / W) * REVEAL.GW)));
+        var gy = Math.min(REVEAL.GH - 1, Math.max(0, Math.floor(((r.top + r.height / 2) / H) * REVEAL.GH)));
+        first = ready ? !!grid.on[gy * REVEAL.GW + gx] : (gx < REVEAL.GW / 2);
+      }
+      (first ? a : b).push(el);
+    }
+    return [a, b];
+  }
+  function revealFade(list, at){
+    var half = Math.max(120, REVEAL.FADE_MS / 2);
+    for (var i = 0; i < list.length; i++){
+      (function(el, i){
+        try {
+          el.style.transition = "opacity " + half + "ms ease";
+          setTimeout(function(){ try { el.style.opacity = "0"; } catch (e) {} }, at + (i % 6) * 10);
+          setTimeout(function(){ try { el.style.opacity = "1"; } catch (e) {} }, at + half);
+        } catch (e) { /* an element that will not animate simply does not */ }
+      })(list[i], i);
+    }
+  }
+  /* THE TEXT THE WAVES CARVE UP: the numbers and names the boards and the timeline draw, never the opening or the
+     cards — those are already animated, and two animations on one element look like a fault. */
+  function revealNodes(){
+    var sel = "#board .ns, #board .nm, #board .num, .pnl .num, .pnl .nm, #tl .cap, #tl .num, #clock, .tlNum";
+    try { return document.querySelectorAll(sel); } catch (e) { return []; }
+  }
+  function revealPlay(){
+    if (!REVEAL.on) return 0;
+    try {
+      var nodes = revealNodes();
+      if (!nodes || !nodes.length) return 0;
+      var w = revealWaves(nodes);
+      revealFade(w[0], 0);
+      revealFade(w[1], REVEAL.FADE_MS);
+      try { note("reveal: " + w[0].length + " first, " + w[1].length + " after " + REVEAL.FADE_MS + "ms"); } catch (e) {}
+      return nodes.length;
+    } catch (e) { return 0; }
+  }
+  try { window.PS2DReveal = revealPlay; } catch (e) { /* no window */ }
   /* Has this page been handed the game's own board for this match, and has it not drawn it yet. */
   function gameHave(id){ return !!(GAME && GAME.id === String(id) && !GAME.spent); }
 
@@ -12742,6 +12823,9 @@
       paintAll();
       paintStats();
       if (VIEW === "board") renderBoard();
+      /* THE SWAP READS AS ONE TRANSITION. Two waves, shaped by the mark, after the numbers are on screen — never
+         before, or the mask would be animating text that is about to be replaced. */
+      revealPlay();
       /* THE CARDS ARE THE REVEAL, when they were seen. If the opening was on screen it has already shown the twelve
          heroes landing one at a time; playing the versus sheet over it would be the same roster twice in a row, so the
          sheet is skipped and the page simply appears. A load fast enough to arrive before the opening (220 ms) keeps
