@@ -776,51 +776,68 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    short name does not use collects in front of the portrait rather than in the middle of the row.
    `text-align:start` is the whole alignment rule: it is left on the right half and right on the left half, which is
    what "each line reads outward from the middle" means. Nothing in this block is left- or right-aligned by hand. */
-.bteam{--who:calc(132px*var(--grow));--net:calc(60px*var(--grow));--kda:calc(66px*var(--grow));--strip:130px}
+.bteam{--who:calc(132px*var(--grow));--net:calc(60px*var(--grow));--kda:calc(66px*var(--grow));--strip:130px;
+  /* what one row's stack needs: the two-line name block, the 2px gap, the strip's line, and 2+2 of padding. A row is
+     never allowed to be shorter than this — a row nearer 40px is a row that has to print its strip through its own
+     account line, which is exactly what the owner photographed. */
+  --row-min:56px}
 .bteam .pc{grid-template-columns:var(--kda) var(--net) minmax(var(--who),1fr) var(--pcol);text-align:start}
-.bteam .pc .kda{grid-column:1;grid-row:1;text-align:start}
-.bteam .pc .net{grid-column:2;grid-row:1;text-align:start}
-.bteam .pc .who{grid-column:3;grid-row:1}
+/* THREE ROWS, BECAUSE THE NAME IS TWO LINES. `.who` holds the hero's name over the account, ~28px together, and it
+   used to sit in row 1 while the strip took row 2 — so the strip's line was drawn across the account line and the item
+   chips printed over the username (the owner's "the images of the items do cut out the names" and "names of username
+   is under the images aswell"). The name block now OWNS rows 1 and 2 together, and the strip owns row 3, so the strip
+   starts below the account line by construction and no box can overlap another however short the row gets.
+   `.kda` and `.net` span the same two rows, which is what centres the figures against the whole name block instead of
+   against its first line — the souls figure used to sit hard against the row's top border because its cell was one
+   line tall while its neighbour was two. */
+.bteam .pc .kda{grid-column:1;grid-row:1 / span 2;text-align:start}
+.bteam .pc .net{grid-column:2;grid-row:1 / span 2;text-align:start}
+.bteam .pc .who{grid-column:3;grid-row:1 / span 2}
 .bteam .pc .face{grid-column:4;grid-row:1 / span 3}
-/* THE SECOND LINE IS THE SAME THREE TEXT TRACKS, so the strip's box and the figures begin on the column's one vertical
+/* THE THIRD LINE IS THE SAME THREE TEXT TRACKS, so the strip's box and the figures begin on the column's one vertical
    line, and the portrait's track is the only cell the line may not cross. `1 / 4` is the first three tracks in the
    inline direction — in the left half those are the three tracks on the seam side, unchanged. */
-.bteam .pc .line2{grid-column:1 / 4;grid-row:2}
+.bteam .pc .line2{grid-column:1 / 4;grid-row:3}
 .bteam .pc .kit{grid-column:1 / 4;grid-row:3}
 .bteam .pc .mode{grid-column:1 / 4;grid-row:3}
 /* THE MIRROR. One line, and it is the only difference between the two halves anywhere in this file: the grid's tracks,
    the row's cell order, the strip's packing side and the figures' alignment all turn round together. A rule that needs
    to be written for `.bteam.t1` as well as for the base is a rule that can drift, so there are none. */
 .bteam.t1 .pc{direction:rtl}
+/* BUT A NUMBER IS NOT MIRRORED — ITS DIGITS ARE NOT LAYOUT. `direction:rtl` on the left half makes the bidi algorithm
+   reorder the thousands groups of an LTR run, so `2 142` paints as `214 2` and `061 2` for `2 061`: the owner's "the
+   left money is backwards? last number is the first". Every cell that carries figures is isolated as LTR again, so the
+   box still mirrors while its contents read the way numbers read everywhere. */
+.bteam.t1 .pc .net,.bteam.t1 .pc .kda,.bteam.t1 .pc .nums,.bteam.t1 .pc .marks,
+.bteam.t1 .pc .who b,.bteam.t1 .pc .acct{unicode-bidi:isolate;direction:ltr}
+
 /* one line per cell, always: an award line or a damage line that wraps is what made two cards of the same team
    different heights */
 .pc .line2{white-space:nowrap;overflow:hidden}
 .pc .mode .mtx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc .mode .mnum{flex:0 0 auto}
 .pc .kda{flex:0 0 auto}
-/* SIX ROWS, SIX SHARES OF THE PANEL — no scrollbar, and the two halves on the same lines.
+/* SIX ROWS, SIX SHARES OF THE PANEL — and the two halves always on the same lines.
    The list used to be a flex column whose rows were `flex:0 0 auto` with a 52px floor, so a row carrying an award line
-   and a build line was taller than the floor, six of them outgrew the panel, and the last one was cut off behind a
-   scrollbar — the "not all six fit" the owner saw at 2560x1440, with the left and right columns drifting apart because
-   each sized its own rows. A grid with `1fr` rows makes every row the same height in both halves BY CONSTRUCTION.
-   `minmax(min-content,1fr)` — not `minmax(0,…)`: the floor is what keeps a row's two lines from being cut in half by
-   a panel that is shorter than six of them, and the `1fr` is what lets six rows open up and fill a panel that is
-   taller. A short column therefore clips at the BOTTOM of the last row instead of shaving every row. */
-.bteam .rows{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden;
-  /* SIX ROWS SHARE THE COLUMN — NO FLOOR. The floor was `min-content` so a row could never be shaved; the cost was that
-     a panel shorter than six of them overflowed, and with a visible timeline the panel is shorter, so only three rows
-     and a scrollbar were on screen. Six rows in the space above the strip beats six readable rows behind a scroll: the
-     row's own two lines (a 14px name block and a 28px strip line) still fit at ~70px, and `overflow:hidden` stays as
-     the bound for a panel that is genuinely too short. */
-  display:grid;grid-auto-rows:minmax(0,1fr);align-content:stretch;grid-auto-flow:row}
-/* A ROW IS TWO LINES, NOT FOUR. It carried a build line and an ability line as well, and with six rows sharing the panel
-   those two overflowed their row and printed over the next player — the "not all six fit, and the heights are off" the
-   owner saw. The board is a scoreboard: face, name, souls, K/D/A, awards, and the damage line when the view is farm or
-   damage. The build and the abilities are one press away in the Player tab, which shows them at a size that can be read.
-   `.kit` and `.mode` are still rendered (the Player tab and the legend use them); they are simply not drawn in these
-   rows. */
-.bteam .rows .pc{grid-template-rows:auto auto;overflow:hidden;row-gap:2px}
-.bteam .rows .pc .line2{margin-top:2px}
+   and a build line was taller than the floor and the last row was cut off behind a scrollbar. A grid with `1fr` rows
+   makes every row the same height in both halves BY CONSTRUCTION.
+   THE FLOOR IS `--row-min` AND IT IS NOT NEGOTIABLE ANY MORE. `minmax(0,1fr)` alone let the panel squeeze a row to
+   ~40px at 1518x875, and a row of 40px is a row whose 56px stack — a two-line name block over a 22px strip — has to go
+   somewhere: it printed the chips through the account line, which is the owner's screenshot. A row now gets its own
+   height back, and the column scrolls when the panel cannot hold six of them (see `.rows` below). */
+.bteam .rows{flex:1 1 auto;min-height:0;min-width:0;overflow-y:auto;scrollbar-gutter:stable;
+  /* SIX ROWS SHARE THE COLUMN, AND NONE OF THEM IS SHORTER THAN ITS OWN STACK. `scrollbar-gutter:stable` reserves the
+     same width in BOTH halves whether or not one of them is scrolling, so a scrollbar can never make one half 8px
+     narrower than the other — the mirror outranks the pixels. The bar itself is the pane's own 6px hairline, not the
+     platform's: this is a game panel. */
+  display:grid;grid-auto-rows:minmax(var(--row-min),1fr);align-content:start;grid-auto-flow:row}
+.bteam .rows::-webkit-scrollbar{width:6px}
+.bteam .rows::-webkit-scrollbar-thumb{background:var(--ink11)}
+/* A ROW IS THREE TRACKS, NOT FOUR LINES. It used to carry a build line and an ability line as well, and with six rows
+   sharing the panel those two overflowed their row and printed over the next player. The board is a scoreboard: face,
+   name, souls, K/D/A, awards, and the strip. `.kit` and `.mode` are still rendered (the Player tab and the legend use
+   them); they are simply not drawn in these rows. */
+.bteam .rows .pc{grid-template-rows:auto auto auto;overflow:hidden;row-gap:2px;padding-block:2px}
 .bteam .rows .pc .kit,.bteam .rows .pc .mode{display:none}
 /* ---------------- THE ITEMS VIEW DRAWS ON THE SECOND LINE ----------------
    The owner asked for the build in the scoreboard and for "dmg heal taken" as "a small 3 column section … with a logo
@@ -905,7 +922,9 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .who .acct{display:block;height:14px;line-height:14px;font-family:var(--f-sans);font-size:11px;color:var(--ink27);
   max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc .who .acct .schip{width:11px;height:11px;flex:0 0 11px;vertical-align:0}
-.pc .who b{font-family:var(--f-sans);font-size:12.5px;font-weight:400;color:var(--ink);
+/* the name's own line box is pinned, because the row's floor (`--row-min`) is the sum of this block and the strip:
+   13 + 1 + 14 = 28px, every row, whatever the type metrics of the day are */
+.pc .who b{font-family:var(--f-sans);font-size:12.5px;font-weight:400;color:var(--ink);line-height:13px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc .who i{font-family:var(--f-block);font-size:8.5px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
   font-style:normal;white-space:nowrap}
