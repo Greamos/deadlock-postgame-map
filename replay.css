@@ -1571,7 +1571,14 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
    The surface is split down the middle the way the versus sheet is: amber above the seam, sapphire below it, a hard ink
    line between them, halftone dots over both halves and a VS badge on the seam — comic-book, which is the register the
    design is already written in. */
-#opening{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;
+/* THE LOADER IS ABOVE EVERY TRANSIENT LAYER, NOT ABOVE "THE PAGE". It shipped at z-index 40, which is level with this
+   stylesheet's menus and BELOW five things that float over the page: the reveal's ghost layer (80, clones of the last
+   match's own text pinned over the shell), the tooltip (99), the career window (120), the drawer (60) and the art report
+   (8995). Measured on the opening: 45 frames in which six ghost text nodes — "Match … · loading", "no source", "Timeline"
+   — were painted OVER the slot machine, at full opacity, while the sheet itself was still fading in. That is the "text
+   leaks through" the owner reported: it was never the sheet being see-through, it was the page's own text standing on
+   top of it. Both sheets now live in one band above all of them: the opening at 8990, the versus veil at 9000. */
+#opening{position:fixed;inset:0;z-index:8990;display:flex;align-items:center;justify-content:center;
   background:#050604;opacity:0;transition:opacity .3s ease;overflow:hidden}
 #opening.on{opacity:1}
 #opening[hidden]{display:none}
@@ -1666,10 +1673,14 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
 #opening.part{opacity:0;transition:opacity .82s ease}
 #opening.part .orow.t1{transform:translateY(-72px);transition:transform .82s cubic-bezier(.22,.72,.16,1)}
 #opening.part .orow.t2{transform:translateY(72px);transition:transform .82s cubic-bezier(.22,.72,.16,1)}
-/* THE PAGE RISES, IT DOES NOT APPEAR. `opening-reveal` holds it at zero while the sheet still covers it, `out` fades it
-   up over the same 620 ms the sheet takes to part — so the reveal is one movement in two layers instead of a cut. */
+/* THE PAGE RISES ONLY ONCE THE SHEET IS GONE. This used to be a crossfade: the sheet faded out over 820 ms while the page
+   faded up over the same 820 ms, so for most of a second the reader was looking at the page's own text THROUGH a
+   half-transparent loading screen — measured on the opening, 50 consecutive frames in which the sheet was at 4-99 %
+   opacity while the page behind it was at 1-99 %. A crossfade is right between two versions of the same content and wrong
+   between a cover and what it covers. `opening-reveal` now holds the page at zero for the whole fade-out — js/page.js adds
+   `out` only after the sheet is hidden, never while it is still on screen — and the rise is a short beat of its own. */
 body.opening-reveal .wrap{opacity:0}
-body.opening-reveal.out .wrap{opacity:1;transition:opacity .82s ease}
+body.opening-reveal.out .wrap{opacity:1;transition:opacity .34s ease}
 /* the spare slot: a plate in the faction's ink, never an empty frame */
 #opening .ocard.blank{background:linear-gradient(180deg,#0c0f0a,#080a07)}
 #opening .ocard.blank i{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;

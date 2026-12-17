@@ -713,7 +713,7 @@
       if (!box){
         box = document.createElement("pre");
         box.id = "artLog";
-        box.style.cssText = "position:fixed;right:8px;top:44px;z-index:99999;max-width:640px;margin:0;padding:8px 10px;" +
+        box.style.cssText = "position:fixed;right:8px;top:44px;z-index:8995;max-width:640px;margin:0;padding:8px 10px;" +
           "background:rgba(6,8,5,.94);color:#E8920C;font:10px/1.45 monospace;white-space:pre-wrap;border:1px solid #2a2f24";
         document.body.appendChild(box);
       }
@@ -1875,10 +1875,14 @@
   }
   var TTL_ASSET = 24 * 3600 * 1000;   // the map art and the hero table: once a day is enough
   var TTL_MATCH = 6 * 3600 * 1000;    // a played match's metadata never changes
+  /* WHETHER THIS RECORD OWNS A MAP IMAGE AT ALL. The loading sheet is not allowed to lift over an empty map plate, and it
+     is not allowed to wait for one that is never coming either: `setArt` flips this the first time a record actually
+     hands over a url, so a match whose map asset has no image behind it never holds the sheet. */
+  var ART_SET = false;
   function setArt(id, url, opacity){
     var el = document.getElementById(id);
     if (!el) return;
-    if (url) el.setAttribute("href", url);
+    if (url){ el.setAttribute("href", url); ART_SET = true; }
     el.setAttribute("opacity", String(opacity));
   }
   /* ---------------- net worth: the only per-time economy in the record ----------------
@@ -6568,6 +6572,10 @@
     if (veilUp){
       var vms = veilRaf.last ? (ts - veilRaf.last) : 0;
       veilRaf.last = ts;
+      /* HAS THE PAGE BEHIND THE SHEET ANYTHING TO SHOW YET? Counted on consecutive frames, because the sheet may only be
+         lifted one frame after the last empty container filled — that frame is what painted it. */
+      if (!contentMissing().length) CONTENT_PAINT.frames++;
+      else CONTENT_PAINT.frames = 0;
       if (vms > 0){
         veilRaf.run = vms <= VEIL_SMOOTH_MS ? veilRaf.run + 1 : 0;
         // a rolling second of frame times, so "smooth" is an average and not one lucky burst
@@ -6577,7 +6585,7 @@
         /* loaded AND smooth, or the ceiling. The page's own frames cannot see the engine's stutter — measured: the page
            held 53-60 fps while the game sat at 12-16 — so "smooth" is the weaker of the two conditions and the floor is
            what keeps the sheet up through the first seconds of it. */
-        if (VEIL_EASE && veilWarmDone() && veilRaf.run >= VEIL_SMOOTH_RUN &&
+        if (VEIL_EASE && veilWarmDone() && CONTENT_PAINT.frames >= 1 && veilRaf.run >= VEIL_SMOOTH_RUN &&
             veilRaf.frames.length >= 60 && avg <= VEIL_SMOOTH_MS &&
             (Date.now() - veilShownAt) >= VEIL_MIN_MS) veilOpen();
       }
@@ -13993,6 +14001,18 @@
      from there the strip travels ONE MORE WHOLE LOOP over 2.4 s on a quartic ease-out. So the agents come round once,
      then the wheel winds down and settles — never a cut. */
   var SPIN_PX_S = 560, WIND_MS = 2400;
+  /* THE WIND-DOWN LEAVES AT THE SPEED THE ROLL WAS DOING, OR IT IS AN ACCELERATION.
+     This used to be a quartic ease-out over one whole loop in a fixed 2.4 s. A quartic covers distance d in T with an
+     initial speed of 4d/T, so on a 1600x900 panel (six cards, 122 px pitch, d = 732 px) the strip left the join at
+     4 * 732 / 2.4 = 1220 px/s against a spin of 560 px/s: measured across a whole roll, 554-570 px/s in the spin and
+     1193 px/s on the first frame after the real cards went in — 9.78 cards/s against 4.59, the "speeds up in the middle"
+     the owner saw, and it was the wind-down doing it, not the spin.
+     The fix is to DERIVE the duration from the distance instead of fixing it: a CUBIC ease-out starts at 3d/T, so
+     T = 3d / SPIN_PX_S makes the join continuous (560 px/s on both sides) and still ends at zero velocity and zero
+     acceleration, so the strip settles rather than stops dead. WIND_MS survives as the floor, for a strip too narrow to
+     earn a longer wind-down. The 1000 is the seconds-to-milliseconds step and it is the whole difference between a
+     continuous join and a 6 ms wind-down clamped back up to the 2.4 s floor. */
+  function windMsFor(w){ return Math.max(WIND_MS, Math.round(3000 * Math.abs(w || 0) / SPIN_PX_S)); }
   function stripWidth(track, slots){
     var card = track.querySelector(".ocard");
     if (!card) return 0;
@@ -14014,7 +14034,9 @@
         if (wrapped && st.pending && !st.swapped) swapToReal(st);
       } else if (st.phase === "wind"){
         var k = Math.min(1, (ts - st.t0) / st.dur);
-        var e = 1 - Math.pow(1 - k, 4);                  // quartic ease-out: fast, then a long settle
+        /* CUBIC, to match the duration windMsFor() picked: its derivative at k = 0 is exactly 3d/T, which is the spin's
+           own px/s, so there is no jump at the join. A quartic here would need 4d/T and the strip would lurch. */
+        var e = 1 - Math.pow(1 - k, 3);                  // cubic ease-out: starts at the roll's speed, settles at zero
         st.x = st.from + (st.to - st.from) * e;
         if (k >= 1){ st.phase = "done"; }
       }
@@ -14059,7 +14081,9 @@
     st.from = st.x;
     st.to = st.v < 0 ? -st.w : 0;
     st.t0 = performance.now();
-    st.dur = WIND_MS;
+    /* THE DISTANCE DECIDES THE DURATION, not a constant: the wind covers one whole loop and must leave at the exact
+       speed the roll was doing (see windMsFor). */
+    st.dur = windMsFor(st.w);
     st.phase = "wind";
     /* THE BORDERS GO ON THE CARDS THAT ARE IN THE WINDOW. Every copy carries the class — only one is visible — and the
        spare slots are skipped, because a plate is not a player. This is the second time this bug bit: the first run put
@@ -14071,7 +14095,7 @@
     shown.forEach(function(card, i){
       setTimeout(function(){
         if (OPEN.on) card.classList.add("win", st.team === 2 ? "t2" : "t1");
-      }, WIND_MS - 520 + (i % OROW) * STEP_MS);
+      }, st.dur - 520 + (i % OROW) * STEP_MS);
     });
     /* THEN THE SPARE SLOTS LEAVE. They fade where they sit, and only once they are gone does the window narrow to the
        side's real width — so the change from six boxes to four happens off-screen instead of in the reader's face. */
@@ -14079,11 +14103,11 @@
       setTimeout(function(){
         if (!OPEN.on) return;
         Array.prototype.forEach.call(st.track.querySelectorAll(".ocard.extra"), function(c){ c.classList.add("gone"); });
-      }, WIND_MS - 200);
+      }, st.dur - 200);
       setTimeout(function(){
         if (!OPEN.on) return;
         if (st.rowEl) st.rowEl.style.setProperty("--slots", st.slots);
-      }, WIND_MS + 320);
+      }, st.dur + 320);
     }
   }
   function openingRoll(offset){
@@ -14098,7 +14122,7 @@
       var st = {
         track: track, rowEl: rowEl, team: row + 1, slots: OROW, slots0: OROW, w: 0,
         x: row === 0 ? 0 : 0, v: row === 0 ? -SPIN_PX_S : SPIN_PX_S,
-        phase: "spin", pending: null, swapped: false, from: 0, to: 0, t0: 0, dur: WIND_MS
+        phase: "spin", pending: null, swapped: false, from: 0, to: 0, t0: 0, dur: windMsFor(0)
       };
       st.w = stripWidth(track, OROW);
       if (row === 1) st.x = -st.w;          // start a copy in, so the rightwards roll has room
@@ -14164,7 +14188,10 @@
       st.pending = real;
       st.slots = n;
       st.strangers = strangers;
-      worst = Math.max(worst, WIND_MS);
+      /* the reveal line and the parting are scheduled on the wind the strip is about to do, which is derived from its
+         width — a fixed 2.4 s here would put the team line up before the cards had settled */
+      st.dur = windMsFor(st.w);
+      worst = Math.max(worst, st.dur);
     });
     /* the reveal line and the parting wait on the wind-down, then on the same hold as before */
     setTimeout(function(){
@@ -14180,6 +14207,119 @@
       setTimeout(resolve, worst + REVEAL_MS + HOLD_MS);
     });
   }
+  /* ---------------- the page waits behind the sheet ----------------
+     A LOADING SCREEN IS A COVER, NOT A CROSSFADE. The sheet is opaque; the page under it is not allowed to be visible while
+     the sheet is at anything less than full opacity, because a page at 60 % behind a sheet at 40 % is a page you can read.
+     Measured on the shipped code, the opening over a fully drawn board: 50 frames in which `#opening` was between 4 % and
+     99 % and `.wrap` between 1 % and 99 % — most of a second of legible header and timeline through the loading screen —
+     and the same overlap on the way IN, because the wheel fades up over a page that the previous hide had just released.
+     So one hold covers the whole life of the sheet: it goes on before the sheet becomes visible and comes off only after
+     the sheet is hidden. `out` is what lets the page rise, and nothing else adds it. */
+  var PAGE_HOLD = { gen: 0 }, OPEN_RISE_MS = 340;
+  function holdPage(){
+    PAGE_HOLD.gen++;
+    try {
+      document.body.classList.add("opening-reveal");
+      document.body.classList.remove("out");
+    } catch (e) { /* no body: nothing to hold */ }
+  }
+  function releasePage(){
+    var gen = ++PAGE_HOLD.gen;
+    try {
+      if (!document.body.classList.contains("opening-reveal")) return;
+      document.body.classList.add("out");
+      setTimeout(function(){
+        if (gen !== PAGE_HOLD.gen) return;          // a sheet came up again in the meantime: the hold still stands
+        try { document.body.classList.remove("opening-reveal", "out"); } catch (e) { /* gone */ }
+      }, OPEN_RISE_MS + 60);
+    } catch (e) { /* no body: nothing to release */ }
+  }
+
+  /* ---------------- the sheet lifts on the page, not on a counter ----------------
+     `veilWarmDone()` and the fixed holds answered "have the fetches I know about finished". They do not answer "is there
+     anything behind the sheet", and the owner's report is the difference: "sometimes the containers with the board etc is
+     empty" — the sheet lifting on a page whose board, scoreline, map markers or map plate had not been drawn yet, because
+     the thing that had just finished was a fetch and not a paint.
+     So the lift now reads the DOM it is covering. A container that is present but empty holds the sheet, and the holder
+     needs exactly one more frame after the last one fills, so what is uncovered has been painted at least once. Every wait
+     has a ceiling (`CONTENT_WAIT_MS` here, `VEIL_MAX_MS` for the versus sheet): a match with no positions, or a provider
+     that never answers, must not leave a cover on the screen for ever. */
+  var CONTENT_WAIT_MS = 1500;
+  var CONTENT_PAINT = { frames: 0 };
+  /* ONE LINE, THROUGH THE PANEL'S OWN LOG, WHEN THE SHEET WAITED OR GAVE UP. The host logs every title this page sets and
+     there are no devtools in a game panel, so "the sheet held 900 ms for the board" and "the sheet lifted at the ceiling
+     with #artBase still empty" are the only way to tell a working gate from a stuck one. The panel's own title goes back
+     exactly as it was, the way the frame probe already does it. */
+  function noteLine(text){
+    var was = "";
+    try { was = String(document.title || ""); document.title = "2DPS:NOTE " + text; } catch (e) { return; }
+    if (was.indexOf("2DPS:MATCH") === 0 || was.indexOf("2DPS:CLOSE") === 0 || was.indexOf("2DPS:WANT:") === 0){
+      setTimeout(function(){ try { document.title = was; } catch (e) { /* the document is the casualty */ } }, 100);
+    }
+  }
+  function cardUp(id){
+    try {
+      var el = document.getElementById(id);
+      return !!(el && el.classList.contains("on"));
+    } catch (e) { return false; }
+  }
+  /* WHAT THE SHEET IS COVERING, NAMED. Each entry is a container the reader is about to see, and the condition is
+     "drawn", not "full": the scoreline says a match is loading in words, and that is drawn. */
+  function contentMissing(){
+    var miss = [], el;
+    /* A CARD IS AN ANSWER. The picker, the waiting card and the failure card are the page saying what it is doing, so a
+       sheet over one of them is covering a sentence and not a blank pane. `recordPending()` is the same statement in the
+       board's own words ("reading this match's record"). */
+    if (cardUp("reason") || cardUp("waitcard") || cardUp("picker") || recordPending()) return miss;
+    if (!MATCH.loaded){ miss.push("record"); return miss; }
+    el = document.getElementById("matchLine");
+    if (!el || !/\S/.test(el.textContent || "")) miss.push("#matchLine");
+    /* ONLY WHAT IS ON SCREEN. The board's rows are built when the Board is shown and the map's markers when the map is, so
+       asking for the board's rows while the map is up would hold every sheet for a container the reader cannot see — and
+       asking for the map's markers while the Board is up is the same mistake the other way round. */
+    if (VIEW === "board"){
+      el = document.getElementById("rb");
+      if (el && !el.children.length) miss.push("#rb");
+      el = document.getElementById("bcols");
+      if (el && players.length && el.querySelectorAll(".pc").length < players.length) miss.push("#bcols");
+    } else if (VIEW === "map"){
+      el = document.getElementById("markers");
+      if (el && players.length && el.children.length < players.length) miss.push("#markers");
+      if (DURATION > 1){
+        el = document.getElementById("strips");
+        if (el && !el.children.length) miss.push("#strips");
+      }
+      if (ART_SET){
+        el = document.getElementById("artBase");
+        if (el && !el.getAttribute("href")) miss.push("#artBase");
+      }
+    }
+    return miss;
+  }
+  /* ONE FRAME OF PAINT, THEN THE CALLBACK — or the ceiling, with whatever is still missing in hand. The timer beside the
+     rAF is not belt and braces: a document CEF has stopped compositing gets no frames at all, and a cover that waits on a
+     frame that never comes is a cover that never lifts. */
+  function contentReadyFrame(done){
+    var t0 = Date.now(), settled = false, seen = false;
+    function finish(){
+      if (settled) return;
+      settled = true;
+      var miss = contentMissing(), waited = Date.now() - t0;
+      if (miss.length) noteLine("sheet lifted at the ceiling, still empty: " + miss.join(","));
+      else if (waited > 60) noteLine("sheet held " + waited + "ms for the page");
+      done(miss);
+    }
+    setTimeout(finish, CONTENT_WAIT_MS + 40);
+    (function step(){
+      if (settled) return;
+      if (contentMissing().length){ seen = false; }
+      else if (seen){ finish(); return; }             // it was already non-empty on the frame that just painted
+      else { seen = true; }
+      if (Date.now() - t0 >= CONTENT_WAIT_MS){ finish(); return; }
+      requestAnimationFrame(step);
+    })();
+  }
+
   function openingHide(){
     var host = document.getElementById("opening");
     if (OPEN.raf){ cancelAnimationFrame(OPEN.raf); OPEN.raf = 0; }
@@ -14188,25 +14328,22 @@
     OPEN.lock.forEach(function(t){ clearTimeout(t); });
     OPEN.lock = [];
     if (OPEN.show){ clearTimeout(OPEN.show); OPEN.show = 0; }
+    if (!host) { OPEN.on = false; return; }
+    var wasUp = !host.hidden;
     OPEN.on = false;
-    if (!host) return;
-    /* IT OPENS UP, SLOWLY. The two strips part along the seam and the sheet fades over 620 ms; the page underneath comes
-       up from nothing over the same stretch rather than being revealed as a rectangle that was there all along. Two
-       classes on <body> do it: `opening-reveal` holds the page at zero while the sheet is still covering it, `out` lets
-       it rise. Nothing here waits on a paint, so a slow frame costs fade time and not correctness. */
+    /* IT OPENS UP, SLOWLY — AND IN TWO MOVES, NOT ONE. The two strips part along the seam and the sheet fades over PART_MS
+       with the page held at zero the whole time; only once the sheet is hidden does `out` let the page rise. The page's own
+       rise was folded into the same stretch before, which is what let the board show through the fading sheet (see
+       holdPage). A hide with nothing to hide any more does not touch the page at all, so a skip or a failure cannot blank a
+       page that was never covered. */
     host.classList.add("part");
     host.classList.remove("on");
-    try {
-      document.body.classList.add("opening-reveal");
-      requestAnimationFrame(function(){
-        document.body.classList.add("out");
-      });
-      setTimeout(function(){ document.body.classList.remove("opening-reveal", "out"); }, PART_MS + 140);
-    } catch (e) { /* no body: nothing to fade */ }
+    if (wasUp) holdPage();
     setTimeout(function(){
       if (OPEN.on) return;
       host.hidden = true;
       host.classList.remove("part");
+      if (wasUp) releasePage();          // the sheet is gone: now the page may come up
     }, PART_MS);
   }
   function openingStart(id){
@@ -14241,6 +14378,9 @@
       var rev = document.getElementById("oReveal");
       if (rev){ rev.classList.remove("on"); rev.innerHTML = ""; }
       host.classList.remove("part");
+      /* BEFORE IT IS SHOWN, NOT AFTER: the wheel fades in over 300 ms and a page at 60 % behind a sheet at 40 % is a page
+         you can read. The hold covers the fade-in as well as the fade-out. */
+      holdPage();
       host.hidden = false;
       void host.offsetWidth;
       host.classList.add("on");
@@ -14306,6 +14446,10 @@
   function veilMaybeOpen(){
     if (!veilUp || !veilWarmDone()) return;
     if ((Date.now() - veilShownAt) < VEIL_MIN_MS) return;   // the floor is held by the tick and the ceiling
+    /* WARM IS NOT DRAWN. An image that finished decoding says nothing about whether the board behind it has a row yet, so
+       the lift also asks the DOM (see contentMissing) and waits for the tick to have painted it once. The tick owns the
+       lifting case because it is the only thing running every frame; VEIL_MAX_MS still bounds the whole wait. */
+    if (contentMissing().length || CONTENT_PAINT.frames < 1) return;
     veilOpen();
   }
   /* WHO PAUSED THE CLOCK, ONCE. Two matches opened seconds apart used to leave the page paused for ever: the first
@@ -14360,6 +14504,7 @@
     veilWarm.demo = !!(DEMO && DEMO.ok && DEMO.rows);
     veilShownAt = Date.now();
     veilRaf.last = 0; veilRaf.run = 0; veilRaf.frames.length = 0; veilRaf.sum = 0;
+    CONTENT_PAINT.frames = 0;
     /* the portraits are decoded here, counted, and only then is the card allowed to be the reason the sheet waits */
     veilWarm.art = 0; veilWarm.artTotal = 0;
     (one.concat(two)).forEach(function(p){
@@ -14514,8 +14659,14 @@
          the sheet — that is the case the sheet was designed for. */
       var sawOpening = OPEN.on || OPEN.skipped || UPGRADE;
       openingLand().then(function(){
-        openingHide();
-        if (!sawOpening) veilShow();   // the versus sheet, over a map that is already drawn behind it
+        /* THE WHEEL LIFTS ON THE PAGE, NOT ON THE RECORD. `openingLand` resolves when the line-up has settled, which is a
+           fact about the clock and not about the board, the scoreline, the twelve markers or the map plate. Those are read
+           now, with a ceiling, so a sheet never uncovers a pane that has not been drawn and never waits for one that is
+           not coming. */
+        contentReadyFrame(function(){
+          openingHide();
+          if (!sawOpening) veilShow();   // the versus sheet, over a map that is already drawn behind it
+        });
       });
       fetchNames();                  // never awaited: a name arrives when it arrives, and its absence changes nothing
       restartLoop();                 // one chain, restarted: never a second one beside it
