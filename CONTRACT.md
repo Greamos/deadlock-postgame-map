@@ -13,11 +13,34 @@ uses only these five can draw anything the replay holds, and will keep working w
 ```
 GET  /health                        what is up: ok, version, stamp, quota, cache
 GET  /seen?m=<id>                   the trigger. 204 cached | 204 fetching | 429 + retry_after
+POST /salt                          a salt the reader fetched, handed to the helper. 204 stored | kept | 400
 GET  /match/<id>/status             state, waits, pulls — for a waiting card
 GET  /match/<id>/metadata.json      the provider document (1.0-1.8 MB)
 GET  /match/<id>/demo.json          the replay's manifest: families + players (~2 KB)
 GET  /match/<id>/demo/<n>.parquet   one family's rows (~2.2 MB for all thirteen)
 ```
+
+### `POST /salt` — why a page owes the helper this one call
+
+`GET /v1/matches/{id}/salts` at the provider is free out of their database (100 req/s) and costs **2 an hour per
+address** when they have to ask Steam for a match they do not hold (20 with a key, 300 globally; measured against
+`openapi.json` 2026-12-17). A helper is one address for every reader, so a freshly-played match there spends the whole
+population's window; the page runs on each reader's own machine, so the same request costs only them.
+
+```
+POST /salt   {"match_id": 155644601, "cluster_id": 431,
+              "metadata_salt": 186877390, "replay_salt": 595226836}
+  ->  204  x-poststats: stored      the store now holds it; the helper needs no provider request for this match
+  ->  204  x-poststats: kept        we already hold a salt with a replay, and this one has none
+  ->  400                            cluster_id, match_id or both salts missing
+```
+
+Both `cluster_id` and a salt are required, because a salt that cannot form a URL is a 404 the helper would go and ask
+for. The route writes the salt store and nothing else — no store path, no queue, no parse — which is what lets it be
+mounted on the public router. Call it **before** `/seen`: `/seen` is what decides whether the helper can fetch, and
+with the salt already in place it takes the free path. Measured 2026-12-17 on a public-router box: the handover
+answers `204 stored`, the log reads `salt handed over by the page (cluster 431, replay yes)`, and the document then
+arrives `1120036 B from local-cache` with no provider request.
 
 Measured from the outside, 2026-12-16:
 

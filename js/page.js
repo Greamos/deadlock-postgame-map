@@ -830,11 +830,37 @@
      asking for 7 s and had opened by 23:05:46; the wake loop below gave up at 6 s, so nothing tried again until a
      human pressed two and a half minutes later. */
   var WAKE_MAX_WAIT_S = 15;
+  /* THE SALT IS THE READER'S TO SPEND, AND THIS IS WHERE IT GOES.
+     `GET /v1/matches/{id}/salts` is free out of the provider's database (100 req/s) and costs **2 an hour per
+     address** when they have to ask Steam for a match they do not hold (20 with a key). The helper is one address for
+     every reader, so a freshly-played match there spends the window for everybody; this page runs on the reader's own
+     machine, so the same request costs only them. The answer goes to the helper, which writes it to its salt store —
+     `POST /salt` does nothing else, no queue and no store path — and then fetches the replay with no provider request.
+     A refusal here changes nothing: `/seen` still asks the provider exactly as it did before. */
+  function saltHandover(id){
+    var url = API + "/matches/" + id + "/salts";
+    return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url))
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(s){
+        if (!s || !s.match_id || !s.cluster_id) return false;
+        return fetch(LOCAL_BASE + "/salt", {
+          method: "POST", mode: "cors", cache: "no-store",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ match_id: s.match_id, cluster_id: s.cluster_id,
+                                 metadata_salt: s.metadata_salt, replay_salt: s.replay_salt })
+        }).then(function(){ return true; }).catch(function(){ return false; });
+      })
+      .catch(function(){ return false; });
+  }
   function pingLocal(){
     var id = String(HASH.m || "").trim();
     if (!LOCAL.ok || !id) return Promise.resolve("");
     LOCAL.wait = 0;
-    return fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" }).then(function(r){
+    // The salt first: `/seen` is what decides whether the helper can fetch, and with a salt already in place it takes
+    // the free path instead of spending the shared window on a match the provider would have to ask Steam for.
+    return saltHandover(id).then(function(){
+      return fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" });
+    }).then(function(r){
       LOCAL.state = readHeader(r, "x-poststats");
       if (LOCAL.state === "fetching") watchPrepared(id);
       if (r.status !== 429) return LOCAL.state;
