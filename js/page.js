@@ -7062,7 +7062,14 @@
      It is keyed on GREENNESS, not luminance: the art is a flat green mark on white, and luma would smear the wheel's
      spokes into the background and lose the shape the waves are supposed to follow.
      It plays whether or not the values changed: the reveal is a transition, not a diff. If the mark cannot be read
-     (a missing file, a refused canvas), the split degrades to left/right of centre rather than doing nothing. */
+     (a missing file, a refused canvas), the split degrades to left/right of centre rather than doing nothing.
+     THE SWAP IS A CROSSFADE NOW, not a fade on the new answer. The waves used to run on the new text, because by the
+     time they ran the paint had already replaced the values — so the page faded its own answer out and back in, and
+     the number that was there a moment ago was simply gone, with nothing for the eye to follow. So the old values are
+     COPIED OUT FIRST (`revealSnapshot`, taken before the paint writes anything): one layer of clones, each pinned to
+     the box it occupied and showing the text it held. Then the paint replaces the real text underneath, the same two
+     waves dissolve the GHOSTS in mark order, and the matching new text comes up in their place over the same window —
+     old out, new in, offset by the same wave delay. */
   var REVEAL = { on: true, FADE_MS: 1250, GW: 24, GH: 24, img: "img/brand/deadlock-logo.png", grid: null };
   function revealMask(){
     if (REVEAL.grid) return REVEAL.grid;
@@ -7116,20 +7123,226 @@
     }
   }
   /* THE TEXT THE WAVES CARVE UP: the numbers and names the boards and the timeline draw, never the opening or the
-     cards — those are already animated, and two animations on one element look like a fault. */
+     cards — those are already animated, and two animations on one element look like a fault. The ghosts are skipped
+     by hand: `.tlNum` is an unqualified selector, so a ghost clone would come back as one of its own subjects and be
+     faded out and back in at the same time. */
   function revealNodes(){
     var sel = "#board .ns, #board .nm, #board .num, .pnl .num, .pnl .nm, #tl .cap, #tl .num, #clock, .tlNum";
-    try { return document.querySelectorAll(sel); } catch (e) { return []; }
+    var all = null, out = [];
+    try { all = document.querySelectorAll(sel); } catch (e) { return []; }
+    if (!all) return out;
+    for (var i = 0; i < all.length; i++){
+      if (GHOST && GHOST.layer){ try { if (GHOST.layer.contains(all[i])) continue; } catch (e) { /* held by nothing */ } }
+      out.push(all[i]);
+    }
+    return out;
   }
+
+  /* ---------------- the ghost layer: the old values, held still ----------------
+     ONE LAYER, CREATED ONCE AND REUSED, pinned to the viewport because `getBoundingClientRect` answers in viewport
+     coordinates and the document itself never scrolls (`html,body{overflow:hidden}`). It sits above the panels and
+     below the tip, the modals and the versus veil, and it takes no pointer events, so it is a picture of the last
+     match and not a thing anyone can click.
+     A CLONE IS NOT A COPY OF THE LOOK. The clone keeps its class names, which is what keeps its text — same words,
+     same ellipsis — but it lands outside `#board` and the panels, so every rule that shaped it as a descendant
+     (`#board .num`, `.nw .nm`, `.tb .nm i`) stops applying. So the computed style is read off each original and each
+     of its children, longhand by longhand, and the box is then set explicitly from the rectangle it was measured at.
+     The ids are stripped: `#clock` cloned with its id is a second `#clock` on the page. */
+  var GHOST = { layer: null, gen: 0, live: false, wave: [[], []], done: [] };
+  var REVEAL_LOOK = ["font-family", "font-size", "font-weight", "font-style", "font-variant", "font-stretch",
+    "font-feature-settings", "letter-spacing", "word-spacing", "line-height", "text-transform", "text-align",
+    "text-indent", "text-shadow", "text-decoration-line", "text-decoration-color", "text-decoration-style",
+    "white-space", "overflow-wrap", "word-break", "color", "display", "align-items", "justify-content",
+    "flex-direction", "flex-wrap", "gap", "column-gap", "row-gap", "overflow", "text-overflow", "box-sizing",
+    "vertical-align", "opacity", "visibility", "background-color", "background-image", "background-size",
+    "background-position", "background-repeat", "border-radius", "transform", "filter", "mix-blend-mode",
+    "width", "height", "min-width", "min-height", "max-width", "max-height",
+    "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "-webkit-text-stroke-width", "-webkit-text-stroke-color", "-webkit-font-smoothing"];
+  function revealLayer(){
+    try {
+      if (GHOST.layer && GHOST.layer.parentNode) return GHOST.layer;
+      var d = document.createElement("div");
+      d.id = "revealGhost";
+      d.setAttribute("aria-hidden", "true");
+      d.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;margin:0;padding:0;border:0;overflow:visible;" +
+        "pointer-events:none;z-index:80;contain:layout style";
+      document.body.appendChild(d);
+      GHOST.layer = d;
+      return d;
+    } catch (e) { return null; }
+  }
+  function revealLook(src, dst){
+    var cs = null;
+    try { cs = getComputedStyle(src); } catch (e) { cs = null; }
+    if (!cs || !dst || !dst.style) return;
+    for (var i = 0; i < REVEAL_LOOK.length; i++){
+      var v = "";
+      try { v = cs.getPropertyValue(REVEAL_LOOK[i]); } catch (e) { v = ""; }
+      if (!v) continue;
+      try { dst.style.setProperty(REVEAL_LOOK[i], v); } catch (e) { /* a property this renderer will not take */ }
+    }
+  }
+  /* ONE GHOST: the element it stands for, cloned, given that element's look, and pinned to the box it was measured in.
+     Answers null when it cannot be built, which the caller reads as "do not animate this one". */
+  function revealGhost(el, r){
+    var g = null;
+    try { g = el.cloneNode(true); } catch (e) { return null; }
+    if (!g) return null;
+    try {
+      var dup = g.querySelectorAll("[id]");
+      for (var k = 0; k < dup.length; k++){ try { dup[k].removeAttribute("id"); } catch (e) {} }
+      try { g.removeAttribute("id"); } catch (e) {}
+    } catch (e) { /* no ids to strip */ }
+    revealLook(el, g);
+    try {
+      var sc = el.querySelectorAll("*"), dc = g.querySelectorAll("*");
+      for (var i = 0; i < sc.length && i < dc.length; i++) revealLook(sc[i], dc[i]);
+    } catch (e) { /* the children keep their inherited look, which is most of it */ }
+    try {
+      var s = g.style, w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+      s.setProperty("position", "absolute");
+      s.setProperty("left", Math.round(r.left) + "px");
+      s.setProperty("top", Math.round(r.top) + "px");
+      s.setProperty("width", w + "px");
+      s.setProperty("height", h + "px");
+      s.setProperty("min-width", "0");
+      s.setProperty("min-height", "0");
+      s.setProperty("max-width", "none");
+      s.setProperty("max-height", "none");
+      s.setProperty("margin", "0");
+      s.setProperty("box-sizing", "border-box");
+      s.setProperty("opacity", "1");
+      s.setProperty("visibility", "visible");
+      s.setProperty("transition", "none");
+      s.setProperty("pointer-events", "none");
+      s.setProperty("user-select", "none");
+      s.setProperty("-webkit-user-select", "none");
+    } catch (e) { return null; }
+    return g;
+  }
+  /* THE SNAPSHOT, TAKEN BEFORE THE PAINT REPLACES ANYTHING. Every node the reveal would animate is measured where it
+     stands and cloned into the ghost layer, and the two waves are decided HERE, on the old boxes — so the split is the
+     same rule as it always was, answered by the values that are about to disappear. Answers what it managed to hold
+     still, so the caller can log it; an empty answer means the paint is free to do what it did before. */
+  function revealSnapshot(){
+    var out = { ghosts: 0, wave: [0, 0] };
+    if (!REVEAL.on) return out;
+    revealGhostClear();                       // an earlier reveal still in flight belongs to an older paint
+    try {
+      if (!document.body) return out;
+      var nodes = revealNodes(), list = [], box = [];
+      if (!nodes || !nodes.length) return out;
+      for (var i = 0; i < nodes.length; i++){
+        var r = null;
+        try { r = nodes[i].getBoundingClientRect(); } catch (e) { r = null; }
+        if (!r || !(r.width > 0) || !(r.height > 0)) continue;     // no box on screen: nothing to hold still
+        if (!String(nodes[i].textContent || "").replace(/\s+/g, "")) continue;   // nothing to dissolve either
+        list.push(nodes[i]); box.push(r);
+      }
+      if (!list.length) return out;
+      var layer = revealLayer();
+      if (!layer) return out;
+      var split = revealWaves(list), made = 0;
+      for (var wv = 0; wv < 2; wv++){
+        for (var k = 0; k < split[wv].length; k++){
+          var el = split[wv][k], at = -1;
+          for (var j = 0; j < list.length; j++){ if (list[j] === el){ at = j; break; } }
+          if (at < 0) continue;
+          var g = revealGhost(el, box[at]);
+          if (!g) continue;
+          try { layer.appendChild(g); } catch (e) { continue; }
+          GHOST.wave[wv].push(g);
+          made++;
+        }
+      }
+      if (!made){ revealGhostClear(); return out; }
+      GHOST.gen++;
+      GHOST.live = true;
+      out.ghosts = made;
+      out.wave = [GHOST.wave[0].length, GHOST.wave[1].length];
+      return out;
+    } catch (e) { revealGhostClear(); return out; }
+  }
+  /* THE OLD VALUES LEAVE, IN WAVE ORDER. */
+  function revealGhostOut(list, at, half){
+    for (var i = 0; i < list.length; i++){
+      (function(el, i){
+        try {
+          el.style.transition = "opacity " + half + "ms ease";
+          setTimeout(function(){ try { el.style.opacity = "0"; } catch (e) {} }, at + (i % 6) * 10);
+        } catch (e) { /* a ghost that will not animate simply does not */ }
+      })(list[i], i);
+    }
+  }
+  /* AND THE NEW VALUES ARRIVE UNDER THEM: hidden at the paint, then up over the same window the ghost is leaving in,
+     at the same wave delay — so the number is replaced in its place rather than vanishing and turning up later. */
+  function revealIn(list, at, half){
+    for (var i = 0; i < list.length; i++){
+      (function(el, i){
+        try {
+          el.style.transition = "opacity " + half + "ms ease";
+          el.style.opacity = "0";
+          GHOST.done.push(el);
+          setTimeout(function(){ try { el.style.opacity = "1"; } catch (e) {} }, at + (i % 6) * 10);
+        } catch (e) { /* an element that will not animate is simply left as it was painted */ }
+      })(list[i], i);
+    }
+  }
+  /* THE LAYER GOES, AND NOTHING IS LEFT WITH A STALE STYLE: every real node the reveal touched gets its inline opacity
+     and transition back to the stylesheet. Safe to call twice, safe to call when there was never a reveal. */
+  function revealGhostClear(){
+    var l = GHOST.layer;
+    try { if (l && l.parentNode) l.parentNode.removeChild(l); } catch (e) { /* already gone */ }
+    GHOST.layer = null;
+    for (var i = 0; i < GHOST.done.length; i++){
+      try { GHOST.done[i].style.opacity = ""; } catch (e) {}
+      try { GHOST.done[i].style.transition = ""; } catch (e) {}
+      try { if (!GHOST.done[i].getAttribute("style")) GHOST.done[i].removeAttribute("style"); } catch (e) {}
+    }
+    GHOST.done = [];
+    GHOST.wave = [[], []];
+    GHOST.live = false;
+  }
+  /* ONE LINE, IN THE CHANNEL THE PAGE ALREADY REPORTS THROUGH, so the effect can be read in the console instead of
+     photographed. (The call that stood here said `note(...)`, which is not defined in this scope — the ReferenceError
+     was eaten by the very try/catch around it, so the line the reveal was supposed to leave never appeared.) */
+  function revealNote(text){
+    try { if (typeof console !== "undefined" && console && console.log) console.log(text); } catch (e) {}
+    try { artLog(text); } catch (e) { /* no reporter */ }
+  }
+  /* THE REVEAL, AFTER THE PAINT. With ghosts it is a crossfade in two waves; without them — a page so new that there was
+     nothing to snapshot, a mark that is still loading, a pane that was closed — it is exactly what it was before: the
+     new text fades out and back in. */
   function revealPlay(){
     if (!REVEAL.on) return 0;
+    var half = Math.max(120, REVEAL.FADE_MS / 2), gen = GHOST.gen;
+    if (GHOST.live && (GHOST.wave[0].length || GHOST.wave[1].length)){
+      try {
+        var now = revealNodes(), nw = (now && now.length) ? revealWaves(now) : [[], []];
+        for (var wv = 0; wv < 2; wv++){
+          var at = wv * REVEAL.FADE_MS;
+          revealGhostOut(GHOST.wave[wv], at, half);
+          revealIn(nw[wv] || [], at, half);
+        }
+        /* the last wave plus one fade is the moment the oldest ghost is gone; the clean-up waits a frame past it */
+        setTimeout(function(){ if (GHOST.gen === gen) revealGhostClear(); }, REVEAL.FADE_MS + half + 80);
+        revealNote("reveal: " + (GHOST.wave[0].length + GHOST.wave[1].length) + " ghosts, " +
+          GHOST.wave[0].length + " first, " + GHOST.wave[1].length + " after " + REVEAL.FADE_MS + "ms, " +
+          nw[0].length + "/" + nw[1].length + " new in their place");
+        return GHOST.wave[0].length + GHOST.wave[1].length;
+      } catch (e) { revealGhostClear(); }
+    }
     try {
       var nodes = revealNodes();
       if (!nodes || !nodes.length) return 0;
       var w = revealWaves(nodes);
       revealFade(w[0], 0);
       revealFade(w[1], REVEAL.FADE_MS);
-      try { note("reveal: " + w[0].length + " first, " + w[1].length + " after " + REVEAL.FADE_MS + "ms"); } catch (e) {}
+      for (var i = 0; i < nodes.length; i++) GHOST.done.push(nodes[i]);
+      setTimeout(function(){ if (GHOST.gen === gen) revealGhostClear(); }, REVEAL.FADE_MS * 2 + 80);
+      revealNote("reveal: 0 ghosts, " + w[0].length + " first, " + w[1].length + " after " + REVEAL.FADE_MS +
+        "ms (nothing to dissolve: the new text fades out and back)");
       return nodes.length;
     } catch (e) { return 0; }
   }
@@ -12780,6 +12993,12 @@
       hidePicker();
       var tl = document.getElementById("tl");
       if (tl) tl.classList.remove("nomatch");
+      /* THE OLD VALUES ARE COPIED OUT FIRST, and this is the seam: everything above only removes a card and a class,
+         everything below writes numbers — the clock, the season record, the timeline labels, then paintAll,
+         paintStats and renderBoard. Snapshot here and the ghosts hold the match that is being replaced; snapshot one
+         call later and they would hold the new one. It answers nothing fatal: no DOM, no boxes, no text, and the paint
+         simply goes on to draw what it drew before. */
+      revealSnapshot();
       setMapReady(mapReady());
       seasonRecord();
       seekFromHash();
@@ -12823,8 +13042,9 @@
       paintAll();
       paintStats();
       if (VIEW === "board") renderBoard();
-      /* THE SWAP READS AS ONE TRANSITION. Two waves, shaped by the mark, after the numbers are on screen — never
-         before, or the mask would be animating text that is about to be replaced. */
+      /* THE SWAP READS AS ONE TRANSITION, and it is a crossfade: the ghosts taken above are the values that were here
+         before this paint, so the two waves now run on those while the new text comes up in their place. Both halves
+         are needed — a snapshot with no play is a layer of last match's numbers left lying over this one. */
       revealPlay();
       /* THE CARDS ARE THE REVEAL, when they were seen. If the opening was on screen it has already shown the twelve
          heroes landing one at a time; playing the versus sheet over it would be the same roster twice in a row, so the
