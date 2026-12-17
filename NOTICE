@@ -1,0 +1,54 @@
+# Notices
+
+2D-POSTSTATS — a 2D map, a rebuilt scoreboard and a career view for Deadlock's post-game
+screen, drawn by a hosted web page.
+
+Original work in this repository — the page's markup, styles, scripts, tests, tools, the
+pruned data tables under `assets/`, the DMM descriptor under `dmm/`, and this document — is
+Copyright (c) 2026 Greamos and licensed under the [PolyForm Strict License 1.0.0](LICENSE).
+You may read, run and learn from it. Distributing it, publishing a copy or a modified
+version of it, or building a new work from it — commercially or not — needs written
+permission from the copyright holder.
+
+That license covers our own work only. Everything below belongs to somebody else.
+
+## Valve game resources
+
+Cut from the Deadlock game install, or reconstructed from its compiled resources:
+
+- The four fonts embedded as base64 in `replay.css` — **Pulp**, **Radiance** and **Reaver**
+  (three OTF, one TTF) are Valve's typefaces, shipped inside the game.
+- `img/heroes/*.webp` — hero portraits, and `img/brand/deadlock-logo.png` — the Deadlock
+  logo. Both are Valve's art.
+- `img/hero.png`, `img/map.png`, `img/board.png`, `img/table.png` — screenshots of this page
+  running inside the game, so they show the game's own UI and art alongside ours.
+- `dmm/files/` — the compiled mod pak, built by this project's toolchain from our own source
+  plus **overrides of Valve's Panorama pages**. The original markup in those overrides is
+  Valve's.
+
+The map the page draws is not committed here: `assets/map.json` points at the community asset
+bucket (`assets-bucket.deadlock-api.com`) for the map images and masses.
+
+Deadlock, Source 2, Valve, Panorama, and related names, paths, formats and art belong to
+Valve Corporation. This is an unofficial fan project, not affiliated with, endorsed by,
+sponsored by or approved by Valve. **Nothing in this repository's license grants any right to
+Valve's assets, game files or trademarks.**
+
+## Third-party code and data
+
+- `assets/heroes.json`, `assets/items.json`, `assets/npc_units.json`, `assets/ranks.json` and
+  `assets/map.json` are pruned from the tables published by
+  [deadlock-api.com](https://deadlock-api.com), a community project that ingests matches from
+  Valve. Its software is MIT-licensed; the game data it carries is Valve's, and it is not
+  affiliated with Valve either.
+- The page also reads `api.deadlock-api.com` at runtime for everything a static table cannot
+  answer. Their terms, quotas and data-privacy policy apply to those requests, not ours.
+- A match names the twelve players in it, exactly as the post-game screen does. That data
+  belongs to those players and to Valve; the public archive that mirrors it keeps a removal
+  policy for anyone who asks.
+- No third-party source code is vendored in this repository.
+
+## Fonts referenced by name
+
+`replay.css` also names fonts by family for the in-game context, where the game supplies them.
+Naming a font is not a claim to it.

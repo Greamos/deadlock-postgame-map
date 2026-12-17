@@ -35,14 +35,6 @@
 
 ![The table: every number, ordered how you like, at any moment of the match](img/table.png)
 
-## Two boards, one panel
-
-The post-game screen carries two buttons. **2D POSTSTATS** (bottom right) opens the page above; **SAGE'S TRACKER**
-(bottom left) opens a second, independently built board for the same match, published by its own author. They are
-swappable designs written against the same contract (`CONTRACT.md`), so one match can be read two ways without
-installing anything twice. One panel, one document at a time: pressing the other button while a board is up replaces
-it, and the close button on either returns the native page.
-
 ## Install
 
 ### Download
@@ -107,10 +99,10 @@ not one.
 | `js/page.js` | the page (one IIFE); loaded behind `?v` so a re-open costs the 64 KB document, not this |
 | `replay.css` | the stylesheet; four base64 fonts dominate it |
 | `assets/` | the map, hero and item tables, pruned to the fields the page reads, so it draws with no network — and `item_icons/`, one coloured icon per item id cut from the game install (`assets/item_icons.json` is the manifest and says where from) |
-| `CONTRACT.md` | the five calls and thirteen families a page must answer to be a design here — how the second board joined, and how a third would |
+| `CONTRACT.md` | the five calls and thirteen families a page must answer to be a design here, and how another view joins |
 | `tools/store-join.mjs` | the two URL joinings a match's demo has (companion absolute, public archive relative), proven by `node tools/store-join.mjs`; `--live` runs the real archive branch against the real store |
 | `tools/tile-match.mjs` | the tile text a press leaves behind (`&t=hero\|duration\|souls\|date\|result`) turned into an id — parsing, gates, scoring and ties, proven by `node tools/tile-match.mjs`; `--live <account>` runs the whole path against that account's real history (one provider request) |
-| `SECOND-DESIGN.md` | what another front-end needs to start from, written for the author of the other board |
+| `SECOND-DESIGN.md` | what another front-end needs to start from |
 | `dmm/` | the download itself: descriptor, catalog, listing, the pak, and `links.json` |
 
 The page's own source, and the pak's, live in the mod repositories; this repo is the deployed copy and the download.
@@ -120,7 +112,18 @@ The page's own source, and the pak's, live in the mod repositories; this repo is
 | | |
 |---|---|
 | match data | [deadlock-api.com](https://deadlock-api.com) — community, not affiliated with Valve |
-| the second board | [Sage's tracker](https://absolutesage.github.io/deadlock-postgame-map/design/tracker/), by its author |
 | map, hero and item art | the game's own assets |
 
 Deadlock is a trademark of Valve Corporation. This is an unofficial fan project, not affiliated with Valve.
+
+## License
+
+Original work in this repository — the page's markup, styles, scripts, tests, tools, the pruned tables under
+`assets/`, and the DMM descriptor — is Copyright (c) 2026 Greamos, licensed under the
+[PolyForm Strict License 1.0.0](LICENSE). Read it, run it, learn from it. Publishing a copy, shipping a modified
+version, or using it commercially needs written permission from the copyright holder: this page is not a template to
+re-serve, and a fork of it is not a licence to run your own.
+
+That license stops at our own work. The four fonts embedded in `replay.css` are Valve's, the hero portraits and the
+logo are Valve's art, the screenshots show the game's own UI, and the pak in `dmm/files/` carries overrides of Valve's
+Panorama pages. [NOTICE](NOTICE) draws each boundary.
