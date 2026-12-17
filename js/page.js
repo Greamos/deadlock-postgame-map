@@ -843,7 +843,7 @@
   // max-age: a table refreshed on the origin is invisible to a panel that fetched it a minute ago, which is how a
   // published fix looked exactly like the bug it fixed. Moving this number with the scripts is what makes a
   // release a release.
-  var ASSET_V = "195";   // 195: the camp prices and the rank tiers join the tables beside the page
+  var ASSET_V = "196";   // 196: the item icon table went from 141 to 287 — the game's own masks, filled in
   var VENDORED = { map: "assets/map.json?v=" + ASSET_V, heroes: "assets/heroes.json?v=" + ASSET_V,
                    items: "assets/items.json?v=" + ASSET_V, icons: "assets/item_icons.json?v=" + ASSET_V,
                    npc: "assets/npc_units.json?v=" + ASSET_V,
@@ -13885,6 +13885,13 @@
             showWaiting(id, st); pollWaiting(id, mine);
           });
         }
+        /* A SPENT WINDOW IS NOT A REASON TO SHOW A PLATE OVER NOTHING. `rate-limited` says the BOX cannot ask the
+           provider for this match right now; it says nothing about whether a board can be drawn, and the reader's own
+           provider window is a different window from the box's shared one. So the load goes on: the ordinary path reads
+           the provider's metadata document on the reader's own address and draws the board without positions. The plate
+           stays for the states where nothing can be drawn at all — `demo`/`partial` with no record on disk — which is
+           what it was written for. The owner's words, 2026-12-17: that window "i dont expect to see at all". */
+        if (state === "rate-limited"){ startLoad(id, mine); return; }
         if (PENDING_STEP[state]){ showWaiting(id, st); pollWaiting(id, mine); return; }
         /* A MATCH THE COMPANION HAS A SALT FOR COSTS NOTHING. The page used to fall straight through to the provider
            here, so opening the panel right after a match spent one of three hourly requests on a document the
