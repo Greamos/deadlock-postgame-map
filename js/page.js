@@ -13553,7 +13553,7 @@
     return '<button class="pc' + (items ? " it" : "") + '" data-i="' + p.i + '" title="' +
       esc(cardTitle(p, t)) + ' \u00b7 opens this player on the map">' +
       face +
-      '<span class="who"><span class="top"><b>' + esc(p.name) + "</b><i>" + (lvl ? "LV " + esc(lvl) : "") + "</i></span>" +
+      '<span class="who"><span class="top"><b>' + esc(p.name) + "</b>" + youBadge(p.account) + "<i>" + (lvl ? "LV " + esc(lvl) : "") + "</i></span>" +
       // the account line is ALWAYS drawn, even when the name never resolved: a card with one line fewer is a card that
       // is shorter than its neighbours, and six of those per panel is exactly what "the rows are not on the same line"
       // looks like. An unresolved name reserves the space and says nothing.

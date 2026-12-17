@@ -812,7 +812,12 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    a panel that is shorter than six of them, and the `1fr` is what lets six rows open up and fill a panel that is
    taller. A short column therefore clips at the BOTTOM of the last row instead of shaving every row. */
 .bteam .rows{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden;
-  display:grid;grid-auto-rows:minmax(min-content,1fr);align-content:stretch;grid-auto-flow:row}
+  /* SIX ROWS SHARE THE COLUMN — NO FLOOR. The floor was `min-content` so a row could never be shaved; the cost was that
+     a panel shorter than six of them overflowed, and with a visible timeline the panel is shorter, so only three rows
+     and a scrollbar were on screen. Six rows in the space above the strip beats six readable rows behind a scroll: the
+     row's own two lines (a 14px name block and a 28px strip line) still fit at ~70px, and `overflow:hidden` stays as
+     the bound for a panel that is genuinely too short. */
+  display:grid;grid-auto-rows:minmax(0,1fr);align-content:stretch;grid-auto-flow:row}
 /* A ROW IS TWO LINES, NOT FOUR. It carried a build line and an ability line as well, and with six rows sharing the panel
    those two overflowed their row and printed over the next player — the "not all six fit, and the heights are off" the
    owner saw. The board is a scoreboard: face, name, souls, K/D/A, awards, and the damage line when the view is farm or
