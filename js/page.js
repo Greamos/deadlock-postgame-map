@@ -6943,23 +6943,24 @@
        URI and `encodeURIComponent` spells each one as three characters — 286 of v1's 867 characters were punctuation.
        A version this page does not know decodes nothing and falls through to the helper, which is the right failure
        for a contract that changed under it. */
-    if (version !== "1" && version !== "2") return null;
+    if (version !== "1" && version !== "2" && version !== "3") return null;
     if (version === "1" && p.length < 8) return null;
     if (version === "2" && p.length < 11) return null;
+    if (version === "3" && p.length < 12) return null;
     /* THE PAYLOAD NAMES ITS OWN LENGTH, AND THAT IS THE POINT OF THE FIELD. The query is the pak's only channel into
        this page and its ceiling has never been measured above 867 characters; a URL the channel cut short would
        otherwise be indistinguishable from a shorter board and drawn as one. A mismatch is not a match: the record
        arrived damaged, so it is refused whole and the helper is asked instead. */
-    if (version === "2" && Number(p[10]) !== raw.length) return null;
+    if (version !== "1" && Number(p[version === "3" ? 11 : 10]) !== raw.length) return null;
     var id = String(p[1] || "").replace(/[^0-9]/g, "");
     if (!id) return null;
     var win = parseInt(p[3], 10);
     var doc = { match_info: { match_id: Number(id), duration_s: Number(p[2]) || 0,
       winning_team: isFinite(win) && win >= 0 ? win : null, players: [] }, timeline: [] };
     if (p[4] !== "" && p[5] !== "") doc.match_info.team_score = [Number(p[4]) || 0, Number(p[5]) || 0];
-    String(p[7] || "").split(version === "2" ? "!" : ";").forEach(function(row){
+    String(p[7] || "").split(version === "1" ? ";" : "!").forEach(function(row){
       if (!row) return;
-      var f = row.split(version === "2" ? "." : ",");
+      var f = row.split(version === "1" ? "," : ".");
       if (f.length < 11) return;
       var one = { player_slot: Number(f[0]), account_id: Number(f[1]) || 0, hero_id: Number(f[2]) || 0,
         team: Number(f[0]) < 6 ? 0 : 1, net_worth: Number(f[3]) || 0, kills: Number(f[4]) || 0,
@@ -6977,7 +6978,11 @@
        columns and 7–9 buckets per player, so nothing here assumes a number. `""` means "not read", which is not the
        same as zero and is why both start empty rather than filled. */
     var band = [], sources = [];
-    if (version === "2"){
+    /* v3 ADDS THE BUCKET NAMES, so the numbers can be labelled instead of positionally guessed. The names vary
+       between players in one match (Urn and Trophy Collector appear only for the hero who has them), so they travel
+       once as a header and every player aligns to it — and a bucket a player does not have is an empty element,
+       never a zero, because zero souls is a number the game never said. */
+    if (version !== "1"){
       if (p[8]){
         String(p[8]).split(".").forEach(function(v){
           var n = Number(v);
@@ -6988,16 +6993,32 @@
            draw one if it ever arrives. */
         for (var bi = 0; bi < band.length; bi++){ if (!isFinite(band[bi])){ band = []; break; } }
       }
+      var head = [];
+      if (version === "3" && p[10]){
+        String(p[10]).split(".").forEach(function(nm){
+          var t = nm;
+          try { t = decodeURIComponent(nm); } catch (e) { t = nm; }
+          head.push(t);
+        });
+      }
       if (p[9]){
         String(p[9]).split("!").forEach(function(entry){
           if (!entry) return;
-          var parts = entry.split("."), slot = Number(parts[0]), buckets = [], ok = isFinite(slot);
-          for (var k = 1; k < parts.length; k++){
-            var b = Number(parts[k]);
-            if (!isFinite(b)) { ok = false; break; }
-            buckets.push(Math.round(b));
+          var parts = entry.split("."), slot = Number(parts[0]), buckets = [], bad = !isFinite(slot);
+          for (var k = 1; k < parts.length && !bad; k++){
+            var cell = parts[k], name = head[k - 1] || "";
+            if (version === "3"){
+              if (cell === ""){ buckets.push({ name: name, value: null }); continue; }
+              var v3n = Number(cell);
+              if (!isFinite(v3n)) { bad = true; break; }
+              buckets.push({ name: name, value: Math.round(v3n) });
+            } else {
+              var b = Number(cell);
+              if (!isFinite(b)) { bad = true; break; }
+              buckets.push(Math.round(b));
+            }
           }
-          if (ok && buckets.length) sources.push({ slot: Math.round(slot), buckets: buckets });
+          if (!bad && buckets.length) sources.push({ slot: Math.round(slot), buckets: buckets, head: head });
         });
       }
     }
