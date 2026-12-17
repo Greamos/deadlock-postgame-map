@@ -1921,14 +1921,19 @@
      respawn teleport marked so nothing interpolates across it. A death→respawn jump is a straight line over
      the whole map at 1 Hz: CUT_UNITS_S is the speed above which a step is a teleport, not movement. */
   var CUT_UNITS_S = 1500;
-  function samplesOf(p){
+  function samplesOf(p, res){
     var xs = p.x_pos || [], ys = p.y_pos || [], hp = p.health || [];
     var x0 = p.x_min, x1 = p.x_max, y0 = p.y_min, y1 = p.y_max;
+    /* THE DIVISOR IS THE DOCUMENT'S OWN. Every one of the 34 documents the box holds publishes 16 383 on both axes, so
+       this is the same number the page used to hardcode — but a match that published another resolution would have been
+       drawn wrong by exactly (16383/res), with nothing on screen to say so. `match_paths.x_resolution` is the contract;
+       the fallback is the only number ever observed. */
+    var rx = Number(res && res.x_resolution) || 16383, ry = Number(res && res.y_resolution) || 16383;
     var pts = [], hpOut = [], jump = [], k, last = null, prevWorld = null;
     for (k = 0; k < xs.length; k++){
       var live = hp.length ? (hp[k] || 0) > 0 : true;
-      var wx = x0 + (xs[k] / 16383) * (x1 - x0);
-      var wy = y0 + (ys[k] / 16383) * (y1 - y0);
+      var wx = x0 + (xs[k] / rx) * (x1 - x0);
+      var wy = y0 + (ys[k] / ry) * (y1 - y0);
       var px = plotX(wx), py = plotY(wy);
       if (live){
         if (prevWorld && Math.hypot(wx - prevWorld[0], wy - prevWorld[1]) > CUT_UNITS_S) jump[k] = true;
@@ -2671,6 +2676,8 @@
       var roster = (info.players || []).slice().sort(function(a, b){ return (a.player_slot || 0) - (b.player_slot || 0); });
       var bySlot = {};
       ((info.match_paths && info.match_paths.paths) || []).forEach(function(p){ bySlot[p.player_slot] = p; });
+      /* WHICH RECORD ANSWERS FOR POSITIONS, said once, before a single path is built — the one place the name is set. */
+      positionsFromRecord(Object.keys(bySlot).length > 0, !!(BOARD_PATHS && Object.keys(BOARD_PATHS).length));
       players = []; deaths = []; EVENTS = [];
       roster.forEach(function(p, i){
         var path = bySlot[p.player_slot];
@@ -2693,7 +2700,10 @@
           mvp: p.mvp_rank || 0,
           // a ranked match carries the badge and the points it moved; an unranked one carries nothing
           rank: p.player_rank_data || null };
-        if (path) { var s = samplesOf(path); entry.path = s.path; entry.hp = s.hp; entry.jump = s.jump; }
+        if (path){
+          var s = samplesOf(path, info.match_paths);
+          entry.path = s.path; entry.hp = s.hp; entry.jump = s.jump;
+        }
         /* NO `match_paths`, SO THE PATH COMES FROM THE BOARD'S OWN ROWS. One case only: a match whose record is the
            replay, where the position of every player in every second is in the artifact already. The figure the map
            colours a trail by is the same health the same row carries, so `hp` lines up with the path index by
@@ -4424,6 +4434,68 @@
       var hp = el.__hp, hpText = Math.round(health) + "%";
       if (hp && hp.__hp !== hpText){ hp.__hp = hpText; hp.textContent = hpText; }
     });
+  }
+
+  /* ================= WHERE A PLAYER'S POSITION COMES FROM, NAMED IN ONE PLACE =================
+     THE BIG MAP ALREADY ANSWERS "WHERE WAS HE", and this does not add a second answer: `positionsAt` reads the same
+     arrays the markers read (`p.path` in plot space, `p.hp` for the health), through the same two functions (`at` and
+     `sampleIndex`), so a doll and a marker cannot disagree about where a player was. What was missing was not a reader
+     but a NAME: three different records can fill `p.path`, and nothing on the page said which one had. `POS_SRC` says
+     it, in one place, and `posFrom` is the only writer.
+
+       "metadata"  the match document's own `match_info.match_paths` — one sample per player per second
+                   (`interval_s: 1`), each in that player's own quantisation box, dequantised by
+                   `world = lo + q / resolution * (hi - lo)` and projected to the plot. Measured on match 138743283
+                   (12 players, 1 974 samples each, 16 383 on both axes): that transform puts a death's own
+                   full-precision `death_pos` a median 82.6 units from the player's sample of the same second on a
+                   21 504-unit map — 0.22 s of a 331-unit-per-second player, i.e. "the death fell between two samples".
+                   Every other candidate is out by 1 076 (the demo artifacts' frame shift), 1 755 (the axes swapped) or
+                   11 399 (the box ignored) units. tests/match_paths.test.js holds those numbers.
+       "board"     the replay's own `board` family — one row per player per second, read out of the artifacts when the
+                   record had to be rebuilt from the replay and there is no metadata document at all.
+       "box"       NOT IMPLEMENTED, and named so it can be: the box's parsed layers are the record the owner wants these
+                   positions to end up on ("use the metadata position while we wait for the box with the better data
+                   and then it updates with that data"). The plan, when it exists: `boardSamples`-style rows from the
+                   box's layers fill `p.path`/`p.hp` and call `posFrom("box")`. Nothing else changes — not a reader, not
+                   a marker, not a trail. This is a plan and not a promise: until a source sets it, "box" is never
+                   returned.
+       "none"      no positions at all: a record with no paths and no board rows. Every caller draws nothing, and
+                   nothing fakes a position.
+
+     ONE WRITER. `posFrom` is called once per load, from the single place that decides which record built the roster's
+     paths (see `positionsFromRecord`), so there is no way for two branches to disagree about the name. */
+  var POS_SRC = "none";
+  var POS_VALUES = { metadata: 1, board: 1, box: 1, none: 1 };
+  function posFrom(src){
+    var k = String(src || "none");
+    POS_SRC = POS_VALUES[k] ? k : "none";
+    return POS_SRC;
+  }
+  function posSource(){ return POS_SRC; }
+  /* WHICH RECORD ANSWERS FOR POSITIONS, decided once for the whole roster: the document's paths when they are there,
+     else the replay's board rows when they are, else nothing. Called from loadMatch, and the only caller of posFrom. */
+  function positionsFromRecord(hasPaths, hasBoard){
+    return posFrom(hasPaths ? "metadata" : hasBoard ? "board" : "none");
+  }
+  /* THE SEAM, NAMED ON THE WINDOW the way the reveal and its timing are, so it is a contract and not dead code: a
+     box-side implementation, or a console, can ask where everyone was and which record answered, without reaching into
+     this closure. Nothing on the page draws from this yet — the big map reads `p.path` directly, as it always has. */
+  try { window.PS2DPositions = { at: positionsAt, source: posSource, from: posFrom }; } catch (e) { /* no window */ }
+
+  /* Every player with a position at `t`, in plot space (0..1000, the space the big map draws in), or nobody. The same
+     two readers the markers use, and the same rule about a corpse: the payload parks a dead sample at its own box
+     corner, so a player whose health is 0 at that second is simply absent rather than parked on the map's edge. */
+  function positionsAt(t){
+    var out = [], big = focusIndex();
+    for (var k = 0; k < players.length; k++){
+      var p = players[k];
+      if (!p || !p.path || !p.path.length) continue;
+      var idx = sampleIndex(p, t), hp = p.hp && p.hp.length ? (p.hp[idx] || 0) : 100;
+      if (hp <= 0) continue;
+      var q = at(p, t);
+      out.push({ i: p.i, team: p.team, x: q[0], y: q[1], hp: hp, big: Number(p.i) === Number(big) });
+    }
+    return out;
   }
 
   /* The keyframe a clock second falls on, for the health array (1 Hz samples, no timestamps in the payload). */
@@ -13206,6 +13278,7 @@
        demoNeedBoard() starts defer the very record it was asked for. The layer switches keep the reader's own intent in
        DEMO_WANT for the same reason — a reader who turned troopers on expects them on for the next match. */
     RECORD.pending = "";
+    posFrom("none");                 // the next match's positions are decided again by positionsFromRecord
     DEMO_LISTED = {};
     DEMO_LATE = { pending: null };
     /* AND THE CONTAINER GOES WITH THE MATCH. A demo.bin is held whole (3.2 MB for a 44-minute match) because its
