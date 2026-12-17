@@ -46,8 +46,19 @@ assert.ok(a > 0 && b > a, "the reveal is no longer one contiguous run in js/page
 const CODE = SOURCE.slice(a, b);
 assert.ok(/function revealSnapshot\(/.test(CODE), "revealSnapshot left the slice");
 assert.ok(/function revealGhostClear\(/.test(CODE), "revealGhostClear left the slice");
-/* the reveal must never animate the opening or the cards, whatever else changes */
-assert.ok(!/#opening|\.vs-|\.osheet/.test(CODE.match(/var sel = "[^"]*"/)[0]), "the reveal selector reached the opening");
+/* AND IT MUST REACH EVERY VIEW THAT SHOWS A VALUE, and must never touch the opening or the cards. The first version
+   held the panes and the timeline only, because the Board tab does not use `.num`/`.nm`; a virtual screen then showed
+   five ghosts and not one of them a number, while the twelve rows a reader is reading cut away. These are the units
+   each view is made of — lose one and that view goes back to cutting away silently. */
+const SELECTOR = CODE.match(/var REVEAL_SEL = "[^"]*"/)[0];
+assert.ok(SELECTOR, "the reveal's subject list left the slice — re-read this test");
+assert.ok(!/#opening|\.vs-|\.osheet/.test(SELECTOR), "the reveal selector reached the opening");
+for (const unit of ["#bcols .net", "#bcols .kda", "#bcols .nums", "#rb .sc", "#sbWrap td[data-k]", "#matchLine", "#clock"])
+  assert.ok(SELECTOR.includes(unit), `the reveal no longer holds ${unit}`);
+/* A WHOLE CARD IS THE WRONG UNIT, and the screen said so: the ghost pinned exactly on the card (L330 W582 against
+   L330 W582) and put its text a few hundred pixels off inside it, because a clone keeps class names and not
+   `grid-template-columns`. A ghost is a picture of a value, so it is a value-sized node. */
+assert.ok(!/#bcols \.pc/.test(SELECTOR), "the reveal is cloning whole cards again — their insides re-flow");
 
 /* ---------------- the stub DOM ----------------
    Five methods and a rectangle: enough for a clone, a box, a layer and a style. Every element's computed look is the
@@ -119,11 +130,18 @@ function matches(el, sel) {
 function harness(opts = {}) {
   const lines = [];
   const body = new El("body");
+  const classes = new Set();
   const doc = {
     body: opts.noBody ? null : body,
-    documentElement: { clientWidth: 1200, clientHeight: 800 },
+    documentElement: {
+      clientWidth: 1200, clientHeight: 800,
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      appendChild: (el) => { doc.head = el; return el; },
+    },
+    head: null,
     list: [],
     createElement: (tag) => new El(tag),
+    getElementById: (id) => (doc.head && doc.head.id === id ? doc.head : null),
     querySelectorAll() { return this.list; },
   };
   // OLD values, laid out on the page: one left of centre, one right of centre, one with no box at all
@@ -189,48 +207,50 @@ test("the split is decided on the OLD boxes, and the ghosts are not mistaken for
   assert.equal(h.api.revealNodes().length, 3, "three real nodes, no ghosts");
 });
 
-test("old out, new in: two waves, one window each, on the ghosts and the answers together", async () => {
+test("old out, the swap, then new in: one legible value at every instant", async () => {
   const h = harness();
   h.api.revealSnapshot();
   const ghosts = h.api.GHOST.layer.kids.slice();
 
-  // THE PAINT: the values are replaced while the ghosts stand there
+  // THE PAINT: the values are replaced while the ghosts stand there, and the answers are held out of sight
   h.left.textContent = "2345";
   h.right.textContent = "net worth";
 
   const played = h.api.revealPlay();
-  assert.equal(played, 2, "both ghosts are played");
+  assert.equal(played, 2, "both ghosts are taken away");
+  /* THE HOLD IS A RULE, NOT AN INLINE STYLE. Writing opacity on each node meant a repaint between the paint and the
+     fade-in (a name arriving repaints the cards) created fresh nodes with no inline style, and they flashed up
+     mid-wash. The rule on <html> survives the rebuild; the inline write is beat three's business, and doing it here is
+     what made a "held" node interpolate down from 1 instead of starting at 0. */
+  assert.equal(h.doc.documentElement.classList.contains("ps2d-wash"), true, "the wash class is on");
+  assert.match(h.doc.head.textContent, /html\.ps2d-wash \.wrap #bcols \.net[,{]/,
+    "and the rule it enables is the reveal's own subject list, scoped to .wrap so it cannot hide the ghosts");
+  assert.equal(h.left.style.opacity, "", "nothing is written inline at the paint");
 
-  // both answers are hidden at the paint and come up inside their wave
-  assert.equal(h.left.style.opacity, "0", "the new value starts where the ghost is standing");
-  assert.equal(h.right.style.opacity, "0");
-  assert.equal(h.left.style.transition, "opacity 300ms ease", "over one fade window, not the whole reveal");
-
-  // the first wave's ghosts begin leaving at once, the second wave's at +FADE_MS
   await wait(60);
-  assert.equal(ghosts[0].style.opacity, "0", "the ghost over the first wave is already leaving");
+  assert.equal(ghosts[0].style.opacity, "0", "the first wave is on its way out");
   assert.equal(ghosts[1].style.opacity, "1", "the second wave has not started");
 
-  await wait(250);
-  assert.equal(h.left.style.opacity, "1", "the first answer is back up in its wave");
-  assert.equal(h.right.style.opacity, "0", "the second answer waits for its own wave");
+  await wait(1050);                      // past the out phase and the held beat (back = 600 + 300 + 160)
+  assert.equal(ghosts[1].style.opacity, "0", "the last ghost has gone");
+  assert.equal(h.doc.documentElement.classList.contains("ps2d-wash"), false, "and the held rule comes off with it");
+  assert.equal(h.left.style.opacity, "1", "the answer comes back in its wave");
+  assert.equal(h.right.style.opacity, "0", "the second wave waits its turn");
 
-  await wait(400);
-  assert.equal(h.right.style.opacity, "1", "the second answer arrives after the first");
-  assert.equal(ghosts[1].style.opacity, "0", "and its ghost has gone");
+  await wait(800);
+  assert.equal(h.right.style.opacity, "1", "and the second answer follows");
 
-  // 1/2 on the way in: the node with no box lands in the second wave, which is where the old split always put it
-  assert.match(h.lines.join("\n"), /reveal: 2 ghosts, 1 first, 1 after 600ms, 1\/2 new in their place/,
-    "one line, in the page's channel");
+  assert.match(h.lines.join("\n"), /reveal: 2 ghosts out, 1 then 1 at \+600ms, 3 values held 1060ms and back in 1\/2/,
+    "one line, in the page's channel, saying what the wash did");
 });
 
-test("when the ghosts are done the layer goes and nothing keeps a stale style", async () => {
+test("when the wash is over the layer goes and nothing keeps a stale style", async () => {
   const h = harness();
   h.api.revealSnapshot();
   h.api.revealPlay();
-  assert.ok(h.body.kids.length === 1, "the layer is up while the waves run");
+  assert.ok(h.body.kids.length === 1, "the layer is up while the wash runs");
 
-  await wait(1150);     // FADE_MS + half + grace, with room
+  await wait(2200);     // back + FADE_MS + half + grace, with room
   assert.equal(h.api.GHOST.layer, null, "the layer is gone");
   assert.equal(h.body.kids.length, 0, "and removed from the document, not merely forgotten");
   assert.equal(h.left.style.opacity, "", "the answer is back on the stylesheet's opacity");
@@ -240,7 +260,7 @@ test("when the ghosts are done the layer goes and nothing keeps a stale style", 
   assert.equal(h.left.getAttribute("style"), null, "no empty style attribute left behind");
 });
 
-test("no boxes to hold still: the old behaviour stands, and nothing throws", async () => {
+test("nothing to take away: the answers fade in, they do not blink out", async () => {
   const h = harness();
   h.left.rect = { left: 0, top: 0, width: 0, height: 0 };
   h.right.rect = { left: 0, top: 0, width: 0, height: 0 };
@@ -249,14 +269,14 @@ test("no boxes to hold still: the old behaviour stands, and nothing throws", asy
   assert.equal(h.api.GHOST.layer, null, "no empty layer is left in the document");
 
   const played = h.api.revealPlay();
-  assert.equal(played, 3, "the reveal still plays, on the new text, as it did before");
+  assert.equal(played, 3, "the reveal still plays, on the new text");
   assert.match(h.lines.join("\n"), /reveal: 0 ghosts/, "and says so");
-  assert.equal(h.left.style.transition, "opacity 300ms ease", "the old fade is armed on the same window");
-  // a node with no box is a node with no idea where it is, so the old split put it in the second wave — its fade
-  // starts at +FADE_MS, which is why the observation waits for the delay rather than the next tick
-  await wait(650);
-  assert.equal(h.left.style.opacity, "0", "the fade out and back in is the fallback it always was");
-  assert.equal(h.right.style.opacity, "0");
+  assert.equal(h.left.style.opacity, "0", "held, so the fade has somewhere to come from");
+  // a node with no box is a node with no idea where it is, so the split puts all of them in the second wave: they come
+  // up after HOLD_MS + FADE_MS, which is why the observation waits for the delay rather than the next tick
+  await wait(900);
+  assert.equal(h.left.style.opacity, "1", "the value is up rather than having blinked out and back");
+  assert.equal(h.right.style.opacity, "1", "both of them, in the wave the split gave them");
 });
 
 test("a page with no body or no document is not a crash", () => {

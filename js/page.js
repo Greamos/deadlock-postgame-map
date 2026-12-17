@@ -6931,8 +6931,8 @@
      free text in it). ~1 KB for a match, against 2.8 KB of the pak's own JSON. A leading `1` is the format's version:
      a page that meets a `2` it does not know decodes nothing and falls through to the helper, which is the right
      failure for a contract that changed under it. */
-  var GAME = (function(){
-    var raw = String(HASH.g || "");
+  function gameBoard(raw){
+    raw = String(raw || "");
     if (!raw) return null;
     var p = raw.split("~");
     var version = String(p[0] || "");
@@ -7025,7 +7025,10 @@
     doc._capture = { source: "2d_native.js", at: Number(p[6]) || 0, players: doc.match_info.players.length,
       timeline_columns: band.length, note: "Read from the game's own post-game scoreboard by the pak, and carried in this URL." };
     return { id: id, at: Number(p[6]) || 0, doc: doc, spent: false, band: band, sources: sources, v: version };
-  })();
+  }
+  /* ONE READER, TWO WAYS IN. The board the URL already carried is read here, at boot; a board the URL could not carry
+     arrives afterwards and is read by `deliverBoard()` below. */
+  var GAME = gameBoard(HASH.g);
   /* ASKING THE PAK FOR WHAT ITS URL COULD NOT CARRY. The page's only channel back is its title, so a request is a
      title: `2DPS:WANT:<THING> <match id>`. Two things are worth asking for, and both are one-shot per match so a pak
      that cannot answer can never turn this into a reload loop.
@@ -7070,7 +7073,7 @@
      the box it occupied and showing the text it held. Then the paint replaces the real text underneath, the same two
      waves dissolve the GHOSTS in mark order, and the matching new text comes up in their place over the same window —
      old out, new in, offset by the same wave delay. */
-  var REVEAL = { on: true, FADE_MS: 1250, GW: 24, GH: 24, img: "img/brand/deadlock-logo.png", grid: null };
+  var REVEAL = { on: true, FADE_MS: 700, HOLD_MS: 160, GW: 24, GH: 24, img: "img/brand/deadlock-logo.png", grid: null };
   function revealMask(){
     if (REVEAL.grid) return REVEAL.grid;
     REVEAL.grid = { on: [] };
@@ -7110,24 +7113,76 @@
     }
     return [a, b];
   }
-  function revealFade(list, at){
-    var half = Math.max(120, REVEAL.FADE_MS / 2);
+  /* THE ANSWERS ARE HELD OUT OF SIGHT FROM THE PAINT, with no transition, so nothing of the new data is legible while
+     the old is still leaving. Same list, same order, one job: be invisible now. */
+  function revealHold(list){
+    for (var i = 0; i < list.length; i++){
+      try {
+        list[i].style.transition = "opacity 0ms";
+        list[i].style.opacity = "0";
+        GHOST.done.push(list[i]);            // and get the stylesheet's own opacity back when the wash is over
+      } catch (e) { /* an element that cannot be hidden is simply left as it was painted */ }
+    }
+  }
+  /* THE HOLD, AS A RULE RATHER THAN AS A SET OF INLINE STYLES. Between the paint and the fade-in the answers must stay
+     invisible, and inline opacity is not durable: anything that rebuilds a panel in that window — a name arriving is
+     enough, and it repaints the twelve cards — creates fresh nodes with no inline style, and they flash up mid-wash.
+     Measured in a virtual screen 2026-12-17: exactly that, once. So the same selector the reveal walks is written into
+     a stylesheet once, keyed on a class on `<html>`, and the rule is scoped to `.wrap` — which is where every value
+     lives and is the one place the GHOST LAYER never is (it is appended to `<body>`), because a rule that hid the
+     ghosts too would leave nothing at all on screen during the fade-out. */
+  function revealHoldRule(){
+    try {
+      if (document.getElementById("revealHoldCss")) return;
+      var st = document.createElement("style");
+      st.id = "revealHoldCss";
+      st.textContent = "html.ps2d-wash .wrap " + REVEAL_SEL.split(", ").join(", html.ps2d-wash .wrap ") +
+        "{opacity:0 !important}";
+      (document.head || document.documentElement).appendChild(st);
+    } catch (e) { /* no head: the inline hold is all there is, and it is what this replaces */ }
+  }
+  function revealWash(on){
+    try { document.documentElement.classList[on ? "add" : "remove"]("ps2d-wash"); } catch (e) { /* no classList */ }
+  }
+  /* AND THEN BACK, slowly, one wave at a time. Every node is set to `0` and given the fade in the same breath, so the
+     transition has a start to come from — and it must be the value the node is ALREADY computed at. That is the trap
+     this cost: setting `opacity: 0` with a zero-length transition and then re-arming a long one in the same frame makes
+     the browser interpolate the *change* over the new duration, so the "held" value faded down from 1 for seconds
+     instead of starting at 0. Measured in a virtual screen 2026-12-17: `.net inline 0 computed 0.97`. In the ghost case
+     the held wash rule is what keeps the computed value at 0, so the inline write lands on a node already at zero;
+     without ghosts the nodes were created in this same task and have no previous style to interpolate from. */
+  function revealUp(list, at, half){
     for (var i = 0; i < list.length; i++){
       (function(el, i){
         try {
           el.style.transition = "opacity " + half + "ms ease";
-          setTimeout(function(){ try { el.style.opacity = "0"; } catch (e) {} }, at + (i % 6) * 10);
-          setTimeout(function(){ try { el.style.opacity = "1"; } catch (e) {} }, at + half);
-        } catch (e) { /* an element that will not animate simply does not */ }
+          el.style.opacity = "0";
+          GHOST.done.push(el);
+          setTimeout(function(){ try { el.style.opacity = "1"; } catch (e) {} }, at + (i % 6) * 10);
+        } catch (e) { /* an element that will not animate is simply left as it was painted */ }
       })(list[i], i);
     }
   }
   /* THE TEXT THE WAVES CARVE UP: the numbers and names the boards and the timeline draw, never the opening or the
      cards — those are already animated, and two animations on one element look like a fault. The ghosts are skipped
      by hand: `.tlNum` is an unqualified selector, so a ghost clone would come back as one of its own subjects and be
-     faded out and back in at the same time. */
+     faded out and back in at the same time.
+     ONE LIST, TWO USERS: `revealNodes()` selects with it, and the held wash below writes it into a stylesheet so the
+     hold survives a repaint. */
+  var REVEAL_SEL = "#board .ns, #board .nm, #board .num, .pnl .num, .pnl .nm, #tl .cap, #tl .num, #clock, #clockTot, .tlNum, #matchLine, #srcLine, #mapNote, #rb .nm, #rb .sc, #rb .mid b, #rb .mid span, #rb .win, #bcols .kda, #bcols .net, #bcols .nums, #bcols .who b, #bcols .who i, #bcols .acct, #bcols .hd .v, #bcols .mode, #sbWrap td[data-k], #sbWrap .hname, #sbWrap .acct, #tb1Souls, #tb2Souls, #tb1KD, #tb2KD, #tb1St, #tb2St, #tb1Never, #tb2Never";
   function revealNodes(){
-    var sel = "#board .ns, #board .nm, #board .num, .pnl .num, .pnl .nm, #tl .cap, #tl .num, #clock, .tlNum";
+    /* EVERY VIEW, NOT JUST THE ONE THAT HAPPENED TO USE `.num`. The reveal was written for the map: its panes and the
+       timeline are `.num`/`.nm` and it held those. The Board tab draws `#rb` (team names, the score, the duration) and
+       `#bcols` (twelve cards: K/D/A, souls, the numbers line, level, account) and not one of them carries `.num` or
+       `.nm` — so on the tab where a swap changes most, the numbers a reader is reading were the numbers that cut away.
+       Measured in a virtual screen 2026-12-17: five ghosts, and not one of them a number. The Table's cells are
+       `<td data-k>`, which is the same problem in a different shape.
+       SMALL UNITS, AND THAT IS NOT A STYLE CHOICE. The first attempt held a whole card (`#bcols .pc`) and the ghost
+       landed exactly on the card — L330px W582px against the card's L330 W582 — with its own text a few hundred pixels
+       off inside it: a clone keeps its class names but not its `grid-template-columns`, and `REVEAL_LOOK` copies the
+       longhands a font and a colour need, not the ones a grid needs, so the card's insides re-flowed while its box
+       stayed put. A ghost is a picture of a value, so the unit is the node that holds the value. */
+    var sel = REVEAL_SEL;
     var all = null, out = [];
     try { all = document.querySelectorAll(sel); } catch (e) { return []; }
     if (!all) return out;
@@ -7215,6 +7270,12 @@
       s.setProperty("opacity", "1");
       s.setProperty("visibility", "visible");
       s.setProperty("transition", "none");
+      /* A PINNED PICTURE IS NOT A CLIPPED BOX. The clone inherits the stylesheet's `text-overflow: ellipsis` and
+         `overflow: hidden`, so a ghost whose box is a few pixels narrower than its text draws "Dyna…" where the page
+         said "Dynamo" — measured in a virtual screen 2026-12-17. The box is the one the text was measured in, so letting
+         it overflow shows the word the reader was reading. */
+      s.setProperty("overflow", "visible");
+      s.setProperty("text-overflow", "clip");
       s.setProperty("pointer-events", "none");
       s.setProperty("user-select", "none");
       s.setProperty("-webkit-user-select", "none");
@@ -7275,26 +7336,13 @@
       })(list[i], i);
     }
   }
-  /* AND THE NEW VALUES ARRIVE UNDER THEM: hidden at the paint, then up over the same window the ghost is leaving in,
-     at the same wave delay — so the number is replaced in its place rather than vanishing and turning up later. */
-  function revealIn(list, at, half){
-    for (var i = 0; i < list.length; i++){
-      (function(el, i){
-        try {
-          el.style.transition = "opacity " + half + "ms ease";
-          el.style.opacity = "0";
-          GHOST.done.push(el);
-          setTimeout(function(){ try { el.style.opacity = "1"; } catch (e) {} }, at + (i % 6) * 10);
-        } catch (e) { /* an element that will not animate is simply left as it was painted */ }
-      })(list[i], i);
-    }
-  }
   /* THE LAYER GOES, AND NOTHING IS LEFT WITH A STALE STYLE: every real node the reveal touched gets its inline opacity
      and transition back to the stylesheet. Safe to call twice, safe to call when there was never a reveal. */
   function revealGhostClear(){
     var l = GHOST.layer;
     try { if (l && l.parentNode) l.parentNode.removeChild(l); } catch (e) { /* already gone */ }
     GHOST.layer = null;
+    revealWash(false);                 // a wash left on by a failed reveal would hide the page for ever
     for (var i = 0; i < GHOST.done.length; i++){
       try { GHOST.done[i].style.opacity = ""; } catch (e) {}
       try { GHOST.done[i].style.transition = ""; } catch (e) {}
@@ -7311,44 +7359,121 @@
     try { if (typeof console !== "undefined" && console && console.log) console.log(text); } catch (e) {}
     try { artLog(text); } catch (e) { /* no reporter */ }
   }
-  /* THE REVEAL, AFTER THE PAINT. With ghosts it is a crossfade in two waves; without them — a page so new that there was
-     nothing to snapshot, a mark that is still loading, a pane that was closed — it is exactly what it was before: the
-     new text fades out and back in. */
+  /* THE REVEAL, AFTER THE PAINT — three beats, in this order, and the order is the whole point:
+       1. EVERY PIECE OF TEXT LEAVES, in the mark's two waves: the values over the green mass go first, the rest follow
+          one wave later. What fades is the GHOST LAYER, because the real nodes were wiped by `resetForMatch` before the
+          fetch — the ghosts are the only copy of what the reader was reading, and holding them through the load is
+          what makes this possible at all.
+       2. THE SWAP HAPPENS WHILE NOTHING IS LEGIBLE. It has already happened, in fact: the new values were painted
+          before this function ran. They are held at zero opacity from that paint until the last ghost is gone, so the
+          reader never sees two numbers in one box, and never sees an emptied box either — the screen is simply blank of
+          text for `HOLD_MS`, long enough to read as a beat, short enough not to read as a failure.
+       3. THEN IT COMES BACK, slowly, in the same two waves and the same order — so a value returns where it left,
+          and the eye follows the same path out and in.
+     The owner's words for the version this replaces: "the text still cut away and I saw this all empty" (a reload, no
+     ghosts) and then "fade out old data gone, new data hidden, fade out so it looks like nothing is there" (a
+     cross-dissolve, two half-visible numbers in one box). A sequential wash is the answer to both.
+     WITHOUT GHOSTS — the first load of a document, a page whose fetch finished before anything was drawn — there is
+     nothing to take away, so it is beat three only. */
   function revealPlay(){
     if (!REVEAL.on) return 0;
     var half = Math.max(120, REVEAL.FADE_MS / 2), gen = GHOST.gen;
+    var back = REVEAL.FADE_MS + half + REVEAL.HOLD_MS;      // the instant the last ghost is gone, plus the held beat
     if (GHOST.live && (GHOST.wave[0].length || GHOST.wave[1].length)){
       try {
-        var now = revealNodes(), nw = (now && now.length) ? revealWaves(now) : [[], []];
-        for (var wv = 0; wv < 2; wv++){
-          var at = wv * REVEAL.FADE_MS;
-          revealGhostOut(GHOST.wave[wv], at, half);
-          revealIn(nw[wv] || [], at, half);
-        }
-        /* the last wave plus one fade is the moment the oldest ghost is gone; the clean-up waits a frame past it */
-        setTimeout(function(){ if (GHOST.gen === gen) revealGhostClear(); }, REVEAL.FADE_MS + half + 80);
-        revealNote("reveal: " + (GHOST.wave[0].length + GHOST.wave[1].length) + " ghosts, " +
-          GHOST.wave[0].length + " first, " + GHOST.wave[1].length + " after " + REVEAL.FADE_MS + "ms, " +
-          nw[0].length + "/" + nw[1].length + " new in their place");
+        var nodes = revealNodes(), waves = (nodes && nodes.length) ? revealWaves(nodes) : [[], []];
+        /* 1. OUT, in wave order */
+        for (var wv = 0; wv < 2; wv++) revealGhostOut(GHOST.wave[wv], wv * REVEAL.FADE_MS, half);
+        /* 2. HELD: the answers are invisible from this paint by the wash rule and by nothing else — no inline opacity,
+              because an inline write here would be interpolated over the fade armed for beat three */
+        revealHoldRule();
+        revealWash(true);
+        /* 3. BACK, in the same order, starting when the last ghost has gone. The inline zero is written while the rule
+              still holds the node at zero, and the rule comes off in the same breath — so nothing jumps, and every wave
+              then rises on its own delay. */
+        setTimeout(function(){
+          if (GHOST.gen !== gen) return;
+          for (var uw = 0; uw < 2; uw++) revealUp(waves[uw], uw * REVEAL.FADE_MS, half);
+          revealWash(false);
+        }, back);
+        setTimeout(function(){ if (GHOST.gen === gen) revealGhostClear(); }, back + REVEAL.FADE_MS + half + 80);
+        revealNote("reveal: " + (GHOST.wave[0].length + GHOST.wave[1].length) + " ghosts out, " +
+          GHOST.wave[0].length + " then " + GHOST.wave[1].length + " at +" + REVEAL.FADE_MS + "ms, " +
+          nodes.length + " values held " + back + "ms and back in " + waves[0].length + "/" + waves[1].length);
         return GHOST.wave[0].length + GHOST.wave[1].length;
       } catch (e) { revealGhostClear(); }
     }
     try {
-      var nodes = revealNodes();
-      if (!nodes || !nodes.length) return 0;
-      var w = revealWaves(nodes);
-      revealFade(w[0], 0);
-      revealFade(w[1], REVEAL.FADE_MS);
-      for (var i = 0; i < nodes.length; i++) GHOST.done.push(nodes[i]);
-      setTimeout(function(){ if (GHOST.gen === gen) revealGhostClear(); }, REVEAL.FADE_MS * 2 + 80);
-      revealNote("reveal: 0 ghosts, " + w[0].length + " first, " + w[1].length + " after " + REVEAL.FADE_MS +
-        "ms (nothing to dissolve: the new text fades out and back)");
+      var live = revealNodes();
+      if (!live || !live.length) return 0;
+      var w = revealWaves(live);
+      revealHold(live);
+      revealUp(w[0], REVEAL.HOLD_MS, half);
+      revealUp(w[1], REVEAL.HOLD_MS + REVEAL.FADE_MS, half);
+      setTimeout(function(){ if (GHOST.gen === gen) revealGhostClear(); }, REVEAL.HOLD_MS + REVEAL.FADE_MS * 2 + 80);
+      revealNote("reveal: 0 ghosts, " + live.length + " values fade in, " + w[0].length + " first, " +
+        w[1].length + " after " + REVEAL.FADE_MS + "ms (nothing was on screen to take away)");
+      return live.length;
       return nodes.length;
     } catch (e) { return 0; }
   }
   try { window.PS2DReveal = revealPlay; } catch (e) { /* no window */ }
+  /* THE TIMING, FOR WHOEVER IS LOOKING AT IT RATHER THAN READING IT. `FADE_MS` is 1.25 s, so the whole crossfade settles
+     in under two seconds — too fast to photograph without luck, which is exactly why the reveal was unit-tested and
+     unseen for a day. Exposing the object the waves read lets a harness (or a console, or a virtual screen) stretch the
+     same transition to seconds and photograph the middle of it. Nothing reads this at runtime; the page behaves the
+     same whether or not anyone touches it. */
+  try { window.PS2DRevealCfg = REVEAL; } catch (e) { /* no window */ }
   /* Has this page been handed the game's own board for this match, and has it not drawn it yet. */
   function gameHave(id){ return !!(GAME && GAME.id === String(id) && !GAME.spent); }
+
+  /* ---------------- the board arrives into the page that is already open ----------------
+     WHAT USED TO HAPPEN, IN THE OWNER'S WORDS: "the text still cut away and i saw this all empty" (2026-12-17). The pak
+     answered `2DPS:WANT:BOARD` by REOPENING the panel with a fresh `&g=` and `&r=1` — and an open is a document. The
+     page that had the scoreboard on it was destroyed, the new one started from nothing, and what was on screen in
+     between was the shell: header reading `no match`, `no source`, empty panes. A crossfade cannot cross a document
+     boundary — the ghost layer dies with the document it belongs to — so the crossfade added for exactly this case
+     could never be seen. Nothing was wrong with the reveal; it was being handed a page with nothing to dissolve.
+     THE CHANNEL THAT DOES NOT RELOAD IS THE FRAGMENT. `SetURL(url + "#g=<payload>")` is a same-document navigation —
+     the thing a person does by typing a `#` in an address bar: no fetch, no script restart, and `hashchange` fires in
+     a page still holding the old numbers, which is the state the ghost layer needs. Three other mods in this game push
+     JSON through the same channel (QOLLOCK's storage bridge, HPv2's store, Orange Track's tracker); the pak keeps its
+     reopen as the fallback for a panel that has gone away.
+     THE KEY IS `g=`, THE SAME ONE THE QUERY USES, and that is the point rather than laziness: `HASH` reads the query
+     and then the hash, so if a client does reload on the fragment the board still draws on the FIRST frame of the new
+     document instead of leaving a second empty one. In place is what makes the crossfade possible; either way the
+     reader stops waiting for a board the pak has already read. */
+  var DELIVER = { id: "" };
+  function boardInHash(){
+    var m = /(?:^|[#&])g=([^&]+)/.exec(String(location.hash || ""));
+    return m ? m[1] : "";
+  }
+  function deliverBoard(){
+    var raw = boardInHash();
+    if (!raw) return false;
+    var board = null;
+    try { board = gameBoard(decodeURIComponent(raw)); } catch (e) { board = null; }
+    if (!board) return false;                        // damaged on the way: the ordinary load is already asking for it
+    var id = String(board.id || "");
+    if (!id || DELIVER.id === id) return false;      // once per document per match, so a delivery cannot loop
+    DELIVER.id = id;
+    /* AN OLDER READ IS NOT NEWS. The fragment carries what the pak read a moment ago, and a page holding a fresher
+       board of its own must not be talked back into an older one. `at` is the pak's own read stamp. */
+    if (GAME && !GAME.spent && String(GAME.id) === id && Number(board.at) <= Number(GAME.at)) return false;
+    var had = !!(GAME && String(GAME.id) === id);
+    GAME = board;
+    board.spent = false;                             // unspent is what `gameHave` asks: this one has not been drawn yet
+    try {
+      document.title = "2DPS:NOTE board over the fragment, " + raw.length + " chars, " +
+        (board.band && board.band.length ? board.band.length + " band columns" : "no band") +
+        (had ? ", replacing one already here" : ", first one for this document");
+    } catch (e) { /* no document */ }
+    /* THE READER'S PLACE. A delivery lands on a page somebody is looking at: the clock they had, the tab they chose,
+       playing or paused. `RESUME` is the slot `watchBox` already uses for the same reason, and the load clears it. */
+    if (String(CURRENT || "") === id) RESUME = { id: id, t: clockT, playing: playing };
+    loadInto(id);            // the one path that snapshots the old values, paints, and dissolves the ghosts
+    return true;
+  }
 
   /* ---------------- which match? ----------------
      The pak opens this panel with no match id when the game's own page is throttled, so the first question is not what
@@ -7418,6 +7543,7 @@
 
   function showPicker(mode){
     openingHide();                    // a picker over a spinning wheel is two answers to the same question
+    revealGhostClear();               // and the last match's numbers are not an answer either
     PICK_MODE = mode === "other" ? "other" : "noid";
     if (PICK_MODE === "noid") PICK_ID = "";
     PICK_OPEN = PICK_MODE === "other";
@@ -8182,6 +8308,11 @@
      re-reads a match, and a reload that put the clock back to 00:00 with a different tab would be the "reset" this
      page is not supposed to do. One slot, cleared as soon as it is used. */
   var RESUME = null;
+  /* IS THIS LOAD REPLACING A MATCH THAT IS ALREADY ON SCREEN? A delivery of the board, and the box's record arriving
+     under a board, are both loads of the match the reader is looking at. The versus sheet exists to introduce a roster
+     nobody has seen yet; over an upgrade it is a curtain drawn in front of the one thing worth watching, which is the
+     values being replaced in place. So an upgrade never plays it — see `sawOpening` in `startLoad`. */
+  var UPGRADE = false;
   var BOXW = { id: "", timer: 0, polls: 0, start: 0, st: null };
   function boxStop(){
     if (BOXW.timer){ clearTimeout(BOXW.timer); BOXW.timer = 0; }
@@ -8379,6 +8510,10 @@
     openingHide();
     var card = document.getElementById("waitcard");
     if (card) card.classList.add("on");
+    /* THE PLATE IS THE PAINT, SO THE GHOSTS GO. The old values were held through the load in case a record arrived to
+       dissolve into; a match that is going to wait has nothing to dissolve into, and its last scoreboard floating over
+       the waiting card would read as the thing that is loading. */
+    revealGhostClear();
     var reason = document.getElementById("reason");
     if (reason) reason.classList.remove("on");
     hidePicker();
@@ -8467,6 +8602,10 @@
   function failPage(title, body, code){
     var el = document.getElementById("reason");
     if (!el) return;
+    /* THE GHOSTS GO WITH THE CARD. `loadInto` holds the outgoing values in the ghost layer for the length of a load, so
+       that they can dissolve into the new ones. A load that ends here has no new values to dissolve into, and a ghost of
+       a match the page has given up on is a lie with a fade on it. */
+    revealGhostClear();
     hidePicker();              // a card about a match you know replaces the one about a match nobody knows
     el.classList.add("on");
     var tag = document.getElementById("rCode"), head = document.getElementById("rTitle"), text = document.getElementById("rBody");
@@ -12303,6 +12442,17 @@
   }
   function loadInto(id){
     var mine = ++LOAD_GEN;
+    /* Read before `resetForMatch` below clears `MATCH`: whether this load is an upgrade of the match already drawn. */
+    UPGRADE = !!(MATCH.loaded && String(MATCH.id) === String(id));
+    /* THE OLD VALUES ARE COPIED OUT HERE, BEFORE THE RESET — and this is the fix for the crossfade nobody could see.
+       `resetForMatch` below empties the board, the panes and the header (back to `no match`, `no source`), and the new
+       values are painted in `startLoad` a fetch later. A snapshot taken just before that paint — where it used to be —
+       therefore measured an emptied page and held NOTHING: the ghosts were always taken after the very thing they were
+       meant to dissolve had already gone, so every swap was the old fallback, the new text fading its own answer in.
+       Taken here, the outgoing numbers stand in the ghost layer through the reset and the fetch, and dissolve as the
+       new ones come up — which is what the layer was built for. A load that ends in a card instead clears them (see
+       `failPage` and `showWaiting`): a ghost of a match the page has given up on is a lie with a fade on it. */
+    revealSnapshot();
     /* ASK BEFORE THE LOAD DECIDES ANYTHING. This used to sit at the end of `startLoad`, which only runs on the paths
        that reach a load at all — on a cold match the page takes the waiting path instead and never asked, which is
        exactly what happened on 2026-12-17 02:44: the pak read the board (12 rows, 33 min) and no delivery was ever
@@ -12993,12 +13143,10 @@
       hidePicker();
       var tl = document.getElementById("tl");
       if (tl) tl.classList.remove("nomatch");
-      /* THE OLD VALUES ARE COPIED OUT FIRST, and this is the seam: everything above only removes a card and a class,
-         everything below writes numbers — the clock, the season record, the timeline labels, then paintAll,
-         paintStats and renderBoard. Snapshot here and the ghosts hold the match that is being replaced; snapshot one
-         call later and they would hold the new one. It answers nothing fatal: no DOM, no boxes, no text, and the paint
-         simply goes on to draw what it drew before. */
-      revealSnapshot();
+      /* THE OLD VALUES WERE COPIED OUT WHEN THIS LOAD STARTED, not here: `loadInto` snapshots before `resetForMatch`
+         empties the page, because a snapshot taken at this seam measured an emptied document and held nothing. The
+         ghosts have been standing over the shell for the length of the fetch; `revealPlay` at the bottom of this block
+         is what dissolves them. */
       setMapReady(mapReady());
       seasonRecord();
       seekFromHash();
@@ -13050,7 +13198,7 @@
          heroes landing one at a time; playing the versus sheet over it would be the same roster twice in a row, so the
          sheet is skipped and the page simply appears. A load fast enough to arrive before the opening (220 ms) keeps
          the sheet — that is the case the sheet was designed for. */
-      var sawOpening = OPEN.on || OPEN.skipped;
+      var sawOpening = OPEN.on || OPEN.skipped || UPGRADE;
       openingLand().then(function(){
         openingHide();
         if (!sawOpening) veilShow();   // the versus sheet, over a map that is already drawn behind it
@@ -13070,6 +13218,10 @@
     }).catch(function(e){
       if (mine !== LOAD_GEN) return;
       var why = String((e && e.message) || e);
+      /* NOTHING DISSOLVES INTO A FAILURE. The outgoing values have been standing in the ghost layer since `loadInto`
+         snapshotted them; every way out of this catch is a card or a note, and a card under a ghost's numbers is worse
+         than either alone. */
+      revealGhostClear();
       /* AN UPGRADE THAT FAILED IS NOT A MATCH THAT FAILED. When a board is already on screen for this id, the second
          load is an upgrade attempt, and covering a readable scoreboard with "the provider did not answer" would throw
          away the thing the reader opened the panel for. The note keeps saying what the box is doing instead. */
@@ -13134,6 +13286,11 @@
      boot() never runs again and the page keeps the tab it had — which looks exactly like a broken deep link. Read the
      hash on every change: a view switches if it names one, and a match loads if it names a different one. */
   window.addEventListener("hashchange", function(){
+    /* A FRAGMENT IS ALSO HOW THE PAK HANDS OVER A BOARD ITS FIRST URL COULD NOT CARRY, and that one is a paint rather
+       than a navigation: `#g=<payload>` into a page that is already holding the previous values is what lets the
+       reveal be a crossfade instead of a reload. See `deliverBoard`. It runs first because a delivery that names its
+       own match also names the page's next load, and doing it the other way would load twice. */
+    deliverBoard();
     var hv = /(?:^|[#&])v=([a-z]+)/.exec(location.hash), hm = /(?:^|[#&])m=(\d{6,20})/.exec(location.hash);
     if (hv && VIEWS[hv[1]]) setView(hv[1], false);
     if (hm && String(hm[1]) !== String(MATCH.id)) openMatch(hm[1], false);
