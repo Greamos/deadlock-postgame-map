@@ -718,6 +718,11 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   white-space:nowrap}
 
 .bcols{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1 1 auto;min-height:0}
+/* THE BOARD USES THE PANEL IT IS GIVEN. Six rows of 104px centred in a 2560x1440 panel left a hand's width of empty
+   sheet above and below every team — the owner's "look how much wasted space? can we increase it?". The row box is
+   126px here and only here (the Player tab keeps 104), so the same six rows fill the column without touching what a
+   row contains. A panel shorter than six rows still overflows gracefully: the rows are `minmax(0, …)`. */
+#board{--row-h:126px}
 /* A SIDE WEARS ITS COLOUR, FAINTLY. The board used to be two identical dark plates with only a dot in the header to say
    which team was which; every list of players now carries a wash of that team's ink — amber for The Hidden King,
    sapphire for The Archmother — at 5% and fading out by the middle, so it reads as a tint over the existing gradient and
@@ -808,13 +813,16 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    ORDER AND TRUNCATION, which is the whole contract: the strip is `flex:1 1 auto` and right-aligned, so when the panel
    is narrow the overflow is clipped at the START of the strip (the oldest purchase leaves first); the three columns and
    the award chips are `flex:0 0 auto`, so they never shrink and never move; `flex-wrap` is never `wrap`. */
-.bteam .rows .pc.it .line2{flex-wrap:nowrap;overflow:hidden;height:18px}
+.bteam .rows .pc.it .line2{flex-wrap:nowrap;overflow:hidden;height:24px}
 .bteam .rows .pc.it .kit{display:flex;flex:1 1 auto;flex-direction:row;min-width:0;margin:0;gap:0;overflow:hidden;
   justify-content:flex-end}
 /* the strip's own art rules live under `.krow .bk` for the Player tab, so a row's inline copy states them again: the
    mask needs its size and position or a provider mask tiles, and a sold item is dimmed here for the same reason */
-.bteam .rows .pc.it .kit .it,.bteam .rows .pc.it .kit .ph{width:15px;height:15px;flex:0 0 15px;display:block;
-  margin-left:1px;object-fit:contain;background-color:var(--ink06);border:1px solid var(--ink11)}
+.bteam .rows .pc.it .kit .it,.bteam .rows .pc.it .kit .ph{width:22px;height:22px;flex:0 0 22px;display:block;
+  margin-left:3px;object-fit:contain;background-color:var(--ink06);border:1px solid var(--ink11)}
+/* THE ART WE NOW CARRY IS 64px AND SQUARE, so 22px is the size it deserves; 15px was chosen for a mask that had one
+   colour and no edges to lose. `contain` stays, because a provider mask and a coloured webp must both fit the box
+   without being cropped — "the images are cut off" was a 15px box with a 1px gutter between neighbours. */
 .bteam .rows .pc.it .kit .it{background-color:transparent;border:0;
   -webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;
   -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
