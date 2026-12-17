@@ -11988,6 +11988,11 @@
   }
   function loadInto(id){
     var mine = ++LOAD_GEN;
+    /* ASK BEFORE THE LOAD DECIDES ANYTHING. This used to sit at the end of `startLoad`, which only runs on the paths
+       that reach a load at all — on a cold match the page takes the waiting path instead and never asked, which is
+       exactly what happened on 2026-12-17 02:44: the pak read the board (12 rows, 33 min) and no delivery was ever
+       requested. Once per match, and it costs one title message. */
+    askBoardOnce(id);
     stopWaiting(true);                 // a wait from the previous match belongs to the previous match
     /* THE CARDS COME UP BEFORE THE SHELL DOES. If this load is not finished in 220 ms the opening spins over the page
        instead of leaving seven empty panes and a 00:00 clock to look at; a cached match finishes first and never sees
@@ -12664,7 +12669,6 @@
   /* The load itself, once we know the match is worth asking for. `mine` is the generation: if a newer load has started
      in the meantime, this one finishes its request and paints nothing. */
   function startLoad(id, mine, partial){
-    askBoardOnce(id);       // once per match: the pak reopens this panel if its board was not in the URL we were given
     loadMatch(id).then(function(){
       if (mine !== LOAD_GEN) return;
       /* A MATCH THAT IS ON SCREEN IS A MATCH THAT MUST NOT BE COVERED BY A LATER FAILURE. One entry per id, kept for
