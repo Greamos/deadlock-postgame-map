@@ -2292,6 +2292,18 @@
      The same two paths are answered by a picked file set and by the public archive, which is why this asks the seam
      (and the archive) rather than the network directly. */
   function boardDocument(id){
+    /* THE RECORD CAN WAIT FOR A VIEW. This function is the one place the `board` family is ever fetched (1 579 223 B,
+       49% of an archived match), and it is only reached when the record has to be built from the replay — no metadata
+       document, no game board. `RECORD.want` is raised by the four views that read `players` (see demoNeedBoard), so a
+       reader who only wants the map never pays for the roster; the moment one of those views is shown, `loadInto` runs
+       again with the demand raised and the record arrives through the same path it always did. Nothing is fetched here
+       before that: not the board, and not the four cheap families either, because a record with no roster is not half a
+       record, it is nothing. */
+    if (!RECORD.want){
+      RECORD.pending = String(id);
+      return Promise.resolve(null);
+    }
+    RECORD.pending = "";
     /* THREE SOURCES HOLD A REPLAY — the companion, a picked file set, and the public archive — so whether there is a
        board to read is no longer a question about the companion's health. demoIndex() asks them in that order and its
        miss names the ones that did not answer, which is a better sentence than this guard ever had. */
@@ -2324,17 +2336,21 @@
       // The board is the record and its absence is fatal; the build, the deaths, the result and the damage are optional
       // parts of it, because a match whose item stream, death feed, result row or damage family is missing is still a
       // match. One missing artifact must not cost the roster.
-      return Promise.all([
-        take(board, false),
-        take(items).catch(function(){ return null; }),
-        take(deaths).catch(function(){ return null; }),
-        take(result).catch(function(){ return null; }),
-        take(damage).catch(function(){ return null; })
-      ]).then(function(held){
+      // THE LIST IS `demoRecordFams`, not five literals: that is the one declaration of which record families ride
+      // together and of the fact that `board` is the one behind the gate, so the page and its test read the same rule.
+      var want = demoRecordFams(fams);
+      var jobs = want.map(function(f){
+        var read = take(f, f.id !== "board");
+        return f.id === "board" ? read : read.catch(function(){ return null; });
+      });
+      return Promise.all(jobs).then(function(held){
         // A family that did not arrive is a job with no bytes, which decodeEach answers with `rows: null`.
         return decodeEach(held.map(function(h){ return h || { id: "", buf: null, optional: true }; }));
       }).then(function(parts){
-        return boardDocumentFrom(parts[0].rows, parts[1].rows, parts[2].rows, id, parts[3].rows, parts[4].rows);
+        var byId = {};
+        parts.forEach(function(part){ if (part && part.id) byId[part.id] = part.rows; });
+        return boardDocumentFrom(byId.board || null, byId.items || null, byId.deaths || null, id,
+          byId.result || null, byId.heroDamage || null);
       });
     });
   }
@@ -2354,10 +2370,16 @@
       MATCH_SOURCE = "the game's own scoreboard";
       return Promise.resolve(GAME.doc);
     }
+    /* A DEFERRED RECORD IS AN EMPTY DOCUMENT, NOT A FAILURE. `boardDocument` answers null when nobody has asked for
+       the record yet, and the page draws what it can: the map, its own asset tables and the layer families that were
+       fetched. `players` is then empty and `DURATION` 0, which every reader in this page already handles — the strip
+       says no match is loaded, and `renderBoard` says the record is being read instead (see recordPending). The moment
+       a view that needs the roster is shown, demoNeedBoard() raises the demand and the ordinary load replaces this. */
+    var emptyDoc = { match_info: { players: [] } };
     if (filesHave(id)){
       return boardDocument(id).then(function(doc){
         MATCH_SOURCE = "the replay's own board";
-        return doc;
+        return doc || emptyDoc;
       });
     }
     return getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH).then(function(doc){
@@ -2366,7 +2388,7 @@
     }, function(err){
       return boardDocument(id).then(function(doc){
         MATCH_SOURCE = "the replay's own board";
-        return doc;
+        return doc || emptyDoc;
       }, function(){ throw err; });
     });
   }
@@ -2428,8 +2450,11 @@
       var line = document.getElementById("matchLine");
       // an auto-opened match keeps saying where its id came from, even once the duration is known: the reader never
       // asked for this match, so the header owes them the reason it is on screen at all
-      if (line) line.textContent = "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min" +
-        (autoWord(id) ? " \u00b7 " + autoWord(id) : "");
+      // A MATCH WHOSE RECORD IS ON REQUEST HAS NO LENGTH YET, and "· 0 min" is a figure the record never said. It says
+      // what it is waiting for instead, which is also the sentence that tells a reader the Board tab is the way in.
+      if (line) line.textContent = recordPending()
+        ? "Match " + id + " \u00b7 record on request \u00b7 open the board to read it"
+        : "Match " + id + " \u00b7 " + Math.round(DURATION / 60) + " min" + (autoWord(id) ? " \u00b7 " + autoWord(id) : "");
       var src = document.getElementById("srcLine");
       if (src){
         var reads = SOURCE.local + SOURCE.api + SOURCE.browser + SOURCE.bundled + SOURCE.store;
@@ -2469,10 +2494,20 @@
         } else if (MATCH_SOURCE === "the replay's own board"){
           /* A REPLAY CAN NOW COME FROM THREE PLACES, and "local · replay" used to mean the companion. The archive is
              named as the archive: a reader with nothing installed who opens a stored match would otherwise be told the
-             local companion had answered, which is not merely vague but false. */
+             local companion had answered, which is not merely vague but false.
+             AND WHEN THE RECORD IS STILL ON REQUEST, the line says that instead of "replay": the sentence below
+             describes a board that has NOT been read yet, and a reader who is told where the numbers came from while
+             there are no numbers is being told about a document that is not on the page. */
           var boardStore = DEMO_SRC.mode === "store" && DEMO_SRC.id === String(id);
-          src.textContent = boardStore ? "archive \u00b7 replay" : "local \u00b7 replay";
-          src.title = "No metadata document for this match: the roster, the scoreboard, the band and the map are read " +
+          var late = recordPending();
+          src.textContent = late ? (boardStore ? "archive \u00b7 on request" : "replay \u00b7 on request")
+            : boardStore ? "archive \u00b7 replay" : "local \u00b7 replay";
+          src.title = late
+            ? "This match has no metadata document, so its roster, scoreboard, band and map are read from the replay's " +
+              "own board family \u2014 1 579 223 B of the match, one row per player per second. It is not downloaded " +
+              "until something on screen needs it: open the Board tab (or the Table, a Player card, or versus) and it " +
+              "is read then, in place, without a reload. The map's own layers are already drawn."
+            : "No metadata document for this match: the roster, the scoreboard, the band and the map are read " +
             "from the replay's own board family — one row per player per second, taken from the game's " +
             "CCitadelPlayerController — " +
             (boardStore ? "served by the public archive at " + STORE_BASE + ", which holds " + STORE.count + " match" +
@@ -2879,9 +2914,13 @@
      lie) but it destroyed the preference with it: the trooper switch came back OFF after the family landed, and only a
      reload could put it right. So the default lives here, availability is computed by demoApplyOn(), and DEMO_ON is
      only ever the intersection of the two.
-     TROOPERS AND ZIPLINES DEFAULT ON, because a replay record that has them and draws neither reads as a page that
-     failed. A layer whose family is absent is off and locked, which is a different sentence. */
-  var DEMO_WANT = { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: true, fow: false };
+     ZIPLINES DEFAULT ON, because a replay record that has them and draws neither reads as a page that failed. A layer
+     whose family is absent is off and locked, which is a different sentence.
+     MINIONS DEFAULTS OFF, and this is a byte decision rather than a taste one: the family is one row per body per
+     second — 1 303 069 B of a 3 240 430 B archived match, 40% of every open, for a layer that draws small dots. It is
+     not downloaded until this switch is on; `demoNeedLayer()` is what turns the intent into a request, and the layer
+     turns on by itself when the rows land (demoApplyOn reads this map, which is why the intent survives the wait). */
+  var DEMO_WANT = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: true, fow: false };
   var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false, fow: false };
   /* Did the family behind this switch actually arrive. Not the same question as "did a helper answer": the local-only
      `minions` family can be missing from an index, and a switch over nothing would be a control that does nothing
@@ -3002,6 +3041,119 @@
       if (DEMO_DRAW.indexOf(id) >= 0 && !DEMO_LOCAL[id]) out.push(id);
     }
     return out;
+  }
+
+  /* ---------------- what is on screen decides what is downloaded ----------------
+     TWO FAMILIES ARE BIG ENOUGH TO WAIT FOR THE SCREEN. Measured on archived match 154984148: `board` 1 579 223 B
+     (49% of the match) and `minions` 1 303 069 B (40%), against 357 138 B for the other eleven together. Both used to
+     be fetched on every open that read a replay, whatever the reader was looking at: thirteen requests and 3 240 430 B
+     before the first dot was drawn.
+
+     WHAT DEMAND IS, AND WHAT IT IS NOT. `DEMO_WANT`/`DEMO_ON` above are the *layer switches*: DEMO_WANT is what the
+     reader asked for and DEMO_ON is WANT ∩ arrived. They gate PAINTING and always did — nothing in this page has ever
+     decided a request from them, and `DEMO_RECORD` (a static list) is what kept the five record families out of
+     `demoLoad`. Demand is the third thing, and it is new: it is the set of families a visible view needs RIGHT NOW, and
+     it is read in exactly two places — `demoWanted()` for the layers and `demoRecordFams()` for the record.
+
+     THE BOARD IS DEMANDED BY A VIEW, NOT BY A LOAD. `board` is the only printable source of the roster's per-second
+     positions, the item builds and the clock when there is no metadata document (`boardDocument` is only ever reached
+     on that path), so `RECORD.want` is raised by the four views that read `players` — Board, Table, Player, versus —
+     through `demoNeedBoard()`. The map view is deliberately not one of them: it draws its own layers and its markers
+     arrive with the record the first time a record view is opened. That is the trade the deferral is: the board is
+     1.58 MB of a 3.24 MB match, and the reader who only wants the map never pays for it. `demoNeedBoard()` is one call;
+     adding it to the map view is one line if that trade ever reads wrong.
+
+     A DEFERRED FAMILY IS NOT AN ABSENT ONE. `DEMO_LISTED` is what the index advertises and `demoDeferred()` is the
+     difference between "this match has no minions" (a locked switch, as before) and "nobody has asked for it yet" (a
+     switch that fetches). The second is why the lock loop had to learn about it: a control that cannot be pressed is
+     how a lazy layer becomes a missing one. */
+  var RECORD = { want: false, pending: "", asked: "" };   // pending: the match whose record waits for a view
+  var DEMO_LISTED = {};                            // family id -> true, for the index that answered this match
+  var DEMO_LATE = { pending: null };               // the one late fetch in flight, if any
+  function demoDeferred(id){
+    return !!(DEMO_LISTED[id] && !demoHas(id));
+  }
+  /* THE LAYER SET, AS ASKED FOR. One rule: a family that is off the screen is not on the wire. Only `minions` is
+     deferred among the layers; every other one is fetched as it always was, so the map a reader lands on is the map
+     they had. */
+  function demoWanted(fams){
+    var out = [];
+    for (var i = 0; i < (fams || []).length; i++){
+      if (fams[i].id === "minions" && !DEMO_WANT.minions) continue;
+      out.push(fams[i]);
+    }
+    return out;
+  }
+  /* THE RECORD'S OWN FILES, IN ONE LIST, so the gate is one line and the test is one call. `board` is the heavy one;
+     the other four are 94 KB between them and ride with it, because a record with no items, deaths, result or damage is
+     half a record and they are never worth a second round trip. */
+  function demoRecordFams(fams){
+    var out = [];
+    for (var i = 0; i < (fams || []).length; i++){
+      if (!DEMO_RECORD[fams[i].id]) continue;
+      if (fams[i].id === "board" && !RECORD.want) continue;
+      out.push(fams[i]);
+    }
+    return out;
+  }
+  /* A VIEW THAT READS THE RECORD, SAYING SO. Idempotent, and it costs nothing when the record is already on screen:
+     `RECORD.pending` is only ever set on the path where the record would have to be downloaded, so a match whose
+     document carries the roster never fetches anything for this. */
+  function demoNeedBoard(){
+    RECORD.want = true;                     // survives resetForMatch, which is what makes the reload below fetch
+    var id = RECORD.pending;
+    if (!id || RECORD.asked === id) return; // the record is in hand, already asked for, or there is none to read
+    if (String(CURRENT || "") !== String(id)) return;
+    RECORD.asked = id;                      // once per match: a failed fetch must not turn into a loop
+    RECORD.pending = "";
+    /* ONE TURN LATER, because this is called from inside the paint that showed the empty state — and because the
+       ordinary load is allowed to finish the frame it is in before another one starts. `loadInto` is the in-place load
+       (the same one a board delivered over the URL fragment uses): it snapshots the values on screen, fetches with the
+       demand raised, paints, and dissolves the ghosts. */
+    setTimeout(function(){ loadInto(id); }, 0);
+  }
+  /* A SWITCH, SAYING SO. The intent is already in DEMO_WANT; this is the fetch it now implies. `demoRepaintLate` is what
+     turns the layer on when the rows land, so nothing here draws anything. Generic over the family because `minions` is
+     the only deferred layer today and the next one should not need a second function. */
+  function demoNeedLayer(id){
+    if (!id || !DEMO_WANT[id] || demoHas(id) || !demoDeferred(id)) return;
+    demoFetchLate([id]);
+  }
+  /* ONE FAMILY, LATER. The index is read again (it is a few hundred bytes and it is what says which base owns the
+     bytes), only the asked-for families are fetched, and they are merged into the rows already drawn — so a late
+     `minions` costs exactly its own size and nothing else. */
+  function demoFetchLate(ids){
+    var id = DEMO.id || CURRENT || "";
+    if (!id || !ids || !ids.length) return Promise.resolve(false);
+    if (DEMO_LATE.pending) return DEMO_LATE.pending;         // one at a time, whatever it was for
+    DEMO_LATE.pending = demoIndex(id).then(function(src){
+      var want = demoWanted(demoManifestFams(src.man)).filter(function(f){ return ids.indexOf(f.id) >= 0; });
+      if (!want.length) return false;
+      return demoArtifacts(want, src).then(function(rows){
+        DEMO.rows = DEMO.rows || {};
+        Object.keys(rows).forEach(function(k){ DEMO.rows[k] = rows[k]; });
+        DEMO.ok = true;                                      // rows arrived: the group is no longer empty
+        return true;
+      });
+    }).then(function(ok){
+      DEMO_LATE.pending = null;
+      if (!ok) return false;
+      demoRepaintLate();
+      return true;
+    }, function(){
+      DEMO_LATE.pending = null;                              // a miss leaves the switch off and the page as it was
+      return false;
+    });
+    return DEMO_LATE.pending;
+  }
+  /* THE SAME THREE CALLS THE SWITCHES THEMSELVES MAKE, which is what "a layer that arrives late turns on without a
+     reload" means here: nothing is reset, the clock stays where the reader left it, the tab stays, and the family that
+     was merely late is on because it was wanted all along. */
+  function demoRepaintLate(){
+    demoApplyOn();
+    paintDemo(); paintCreeps(); renderDemoMenu();
+    paintNote(CURRENT, BOXW.st);
+    if (!demoMissing()) hideNote();
   }
 
   /* The manifest carries `q`, the contract stamp, and every family the helper archived. Two things follow from that:
@@ -3135,7 +3287,14 @@
           paintNameSource();
         }
         var q = String((man && man.q) || "dm2");
-        var fams = demoManifestFams(man).filter(function(f){ return !DEMO_RECORD[f.id]; });
+        /* WHAT THIS MATCH'S INDEX ADVERTISES, kept whether or not it is fetched: it is the difference between a
+           family this match does not have (a locked switch, as it always was) and one nobody has asked for yet (a
+           switch that fetches — see demoDeferred). */
+        var listed = demoManifestFams(man);
+        DEMO_LISTED = {};
+        for (var li = 0; li < listed.length; li++) DEMO_LISTED[listed[li].id] = true;
+        // the layers, minus the record's five, minus anything the screen has not asked for (demoWanted)
+        var fams = demoWanted(listed.filter(function(f){ return !DEMO_RECORD[f.id]; }));
         // an entry written under an older stamp is a miss, not a decode with the wrong grammar
         var cached = cacheGet(CACHE_PREFIX + "demo:" + q + ":" + id + ":" + demoGrammar(), TTL_MATCH);
         if (cached && cached.creeps){
@@ -3158,7 +3317,17 @@
             return keepCached();
           }, keepCached);
         }
-        if (!fams.length) throw new Error("no drawable family in " + q);
+        /* A MATCH WITH NO DRAWABLE FAMILY IS A BUG; A MATCH WHOSE ONLY FAMILY IS DEFERRED IS NOT. The index still has
+           to list something this page draws — `listed` is that test — or a `minions`-only index would report itself as
+           broken the moment the layer stopped being wanted by default. */
+        if (!listed.length) throw new Error("no drawable family in " + q);
+        if (!fams.length){
+          // a source DID answer; it is the layers that nobody has asked for yet, so `why` keeps the same three words
+          // the menu already reads rather than inventing a fourth
+          DEMO = { ok: true, why: src.mode === "store" ? "archive" : filesHave(id) ? "files" : "companion",
+                   id: id, q: q, rows: {} };
+          return DEMO;
+        }
         return demoArtifacts(fams, src).then(function(rows){
           /* WHICH SOURCE, IN ONE WORD, because the menu says it and a reader who is told "the companion" while the
              archive answered cannot tell a missing feed from a missing install. */
@@ -6281,10 +6450,33 @@
       var sw = rows[i].querySelector(".sw");
       var key = sw ? sw.getAttribute("data-demo") : "";
       var have = demoHas(key);
-      rows[i].classList.toggle("locked", !have);
+      /* A FAMILY THAT HAS NOT BEEN ASKED FOR IS NOT A FAMILY THIS MATCH LACKS. `minions` is 1.3 MB and is fetched only
+         when this switch is on, so at first paint `demoHas("minions")` is false for a match whose index lists it — and
+         locking the row would make a lazy layer unreachable, which is how a saving becomes a missing feature. So the
+         lock follows demoDeferred(): listed but not in hand is pressable, absent is not. */
+      var deferred = demoDeferred(key);
+      rows[i].classList.toggle("locked", !have && !deferred);
       if (sw){
-        sw.disabled = !have;
-        sw.classList.toggle("on", !!DEMO_ON[key]);
+        sw.disabled = !have && !deferred;
+        /* THE KNOB FOLLOWS THE INTENT WHILE THE FILE IS ON ITS WAY. DEMO_ON is "arrived", and a switch that stayed off
+           for the second or two a 1.3 MB family takes to land would read as a press that did nothing. Once the rows are
+           here the two agree, because DEMO_ON = WANT ∩ arrived. */
+        sw.classList.toggle("on", deferred && !have ? !!DEMO_WANT[key] : !!DEMO_ON[key]);
+        /* THE ROW SAYS WHAT PRESSING IT COSTS, so the wait is a wait rather than a fault. The row's own sentence is
+           kept (drawn from the markup) and the lazy one appended once, then put back when the family lands — the menu
+           is rebuilt on every layer change and a sentence that accumulated per rebuild would read as a fault itself. */
+        if (deferred && !have){
+          if (rows[i].getAttribute("data-lazy") !== "1"){
+            rows[i].setAttribute("data-t0", String(rows[i].getAttribute("title") || ""));
+            rows[i].setAttribute("data-lazy", "1");
+            rows[i].title = String(rows[i].getAttribute("data-t0")) + " Not downloaded yet: this match's replay lists " +
+              "it, and switching it on reads it now" + (key === "minions" ? " (1.3 MB of the match)" : "") + ".";
+          }
+        } else if (rows[i].getAttribute("data-lazy") === "1"){
+          rows[i].title = String(rows[i].getAttribute("data-t0") || "");
+          rows[i].removeAttribute("data-t0");
+          rows[i].removeAttribute("data-lazy");
+        }
       }
       if (key === "minions"){
         var lk = document.getElementById("legendMinions");
@@ -6353,10 +6545,15 @@
       if (r[k]) bits.push(r[k].length + " " + ({ creeps: "trooper", creepCells: "cell", creepsBoss: "lane-boss",
         neutrals: "neutral", objectives: "objective", minions: "minion sample", ziplines: "zip change" })[k]);
     });
-    menuStat(note, "Decoded " + bits.join(", ") + " rows" +
+    menuStat(note, (bits.length ? "Decoded " + bits.join(", ") + " rows" : "No layer rows are decoded yet") +
       (DEMO.why === "browser cache" ? " from this browser's cache" : "") +
       (fromFiles ? " from the files you picked" : "") +
-      (fromStore ? " from the public archive" : "") + ". " + head + (gateNote ? " " + gateNote : ""));
+      (fromStore ? " from the public archive" : "") + ". " + head +
+      /* AND WHAT IS NOT DECODED BECAUSE NOBODY HAS ASKED: the sentence above would otherwise read as a group that
+         arrived empty, which is the one thing a lazily-fetched layer must never look like. */
+      (demoDeferred("minions") && !demoHas("minions")
+        ? " The troopers layer is not downloaded yet: switching it on reads its rows now (1.3 MB of this match)." : "") +
+      (gateNote ? " " + gateNote : ""));
   }
   /* ---------------- Refresh assets: the deliberate escape hatch ----------------
      Everything above is local-first. This is the one action that asks the provider for the three asset documents again,
@@ -6693,10 +6890,16 @@
     sw.classList.toggle("on", !!DEMO_ON[sw.getAttribute("data-demo")]);
     sw.addEventListener("click", function(){
       var k = sw.getAttribute("data-demo");
-      if (!demoHas(k)) return;                    // a locked row says why on hover; it is not a control
+      /* THE INTENT IS RECORDED EVEN WHEN THE FAMILY IS NOT HERE YET — that is the whole of the late-arrival rule, and it
+         is why this line tests absence rather than availability. A family this match really does not have stays a
+         locked row (its switch is disabled above, so this handler is never reached); a family that is merely not
+         downloaded yet is a control that fetches. */
+      if (!demoHas(k) && !demoDeferred(k)) return;   // a locked row says why on hover; it is not a control
       DEMO_WANT[k] = !DEMO_ON[k];
       demoApplyOn();
       sw.classList.toggle("on", DEMO_ON[k]);
+      // and when the family is behind the fetch, ask for it now: the layer turns itself on when the rows land
+      demoNeedLayer(k);
       // the legend key follows the layer, the same way the heat ramp does: a key printed under the map while nothing
       // is drawn is a legend for a layer that is not on
       if (k === "minions"){
@@ -8956,7 +9159,13 @@
     t1.sort(function(a, b){ return (worthAt(b, clockT) || 0) - (worthAt(a, clockT) || 0); });
     return t1[0] || players[0] || null;
   }
+  /* FOUR OF THESE FIVE VIEWS READ THE ROSTER, AND THE ROSTER IS THE `board` FAMILY when the record has to be built from
+     the replay. So this is where the record's demand is raised, once per match, before anything is drawn: a reader who
+     opens the Board tab (or the Table, the Player card or versus) on a match whose record was deferred gets the record
+     fetched here, and the ordinary in-place load paints it. The map is not on the list on purpose — see demoNeedBoard.
+     The season tab reads this account's history rather than this match's roster, so it is not on the list either. */
   function renderActiveView(){
+    if (VIEW === "board" || VIEW === "table" || VIEW === "player" || VIEW === "vs") demoNeedBoard();
     if (VIEW === "season") renderSeason();
     else if (VIEW === "board") renderBoard();
     else if (VIEW === "table") renderTable();
@@ -11831,7 +12040,7 @@
       var el = p._el;
       if (!el || !el.kit) return;
       el.sig = buildSig(p, clockT);
-      el.kit.innerHTML = kitHtml(p, clockT);
+      el.kit.innerHTML = kitFill(p, clockT);
     });
   }
   /* One row AS OWNED at clockT: something bought later is not on the card yet, and something sold by then stays on it,
@@ -11892,6 +12101,78 @@
   }
   function kitHtml(p, t){
     return kitRow(p, t, "b", "build") + kitRow(p, t, "ab", "abilities");
+  }
+  /* ---------------- the build, ON the scoreboard row ----------------
+     THE OWNER'S WORDS: "the dmg heal taken can be a small 3 column section maybe with a logo of the game thing", and
+     the build icons belong on the row rather than three presses away. The rows layout hid both the build and the mode
+     lines because six players a team have to fit the panel (replay.css: `.bteam .rows .pc{grid-template-rows:auto auto}`
+     and `.kit,.mode{display:none}`) — so this is not a third line. It is the SAME second line the row has always had:
+     the item strip at its start, the three-column block at its end, the award chips after that, nothing wrapping, and
+     the line's height fixed by CSS so a row cannot grow no matter what a player bought.
+     WHAT TRUNCATES, AND IN WHAT ORDER. The item strip is the only shrinkable thing on that line: the three columns and
+     the chips are `flex:0 0 auto`. The strip is right-aligned inside its own box, so when the panel is narrow the
+     overflow is clipped at its START — the oldest purchase leaves first, which is the owner's rule — and the DOM cap
+     below bounds how many are ever built. The block goes second (it is the point of the change); the row never wraps.
+     THE PLAYER TAB IS UNTOUCHED: `#pvKit` still draws the two labelled rows at 22px through kitHtml/kitIcons, and
+     `kitFill()` is what the board's rows use instead. */
+  var KIT_ROW_MAX = 10;      // the worst case here is 8; the cap is the bound on DOM, not the design
+  function kitStrip(p, t){
+    var all = p.items || [], kept = [];
+    // the LAST ten owned purchases that are the build: newest in, so the oldest is what leaves when the line is short
+    for (var i = 0; i < all.length; i++){
+      var it = all[i], bought = Number(it.game_time_s) || 0;
+      if (bought > t) continue;
+      if (kitKind(it) !== "b") continue;
+      kept.push(it);
+    }
+    if (kept.length > KIT_ROW_MAX) kept = kept.slice(kept.length - KIT_ROW_MAX);
+    // the same painter the Player tab uses, so a sold item is dimmed here for the same reason it is there
+    return kitIcons({ items: kept }, t, "b");
+  }
+  /* One place decides which shape the board's rows want, so the first paint, the clock's rebuild and the icon-failure
+     repaint cannot disagree about it. */
+  function kitFill(p, t){
+    return BVIEW === "items" ? kitStrip(p, t) : kitHtml(p, t);
+  }
+  /* THREE NUMBERS, THREE GLYPHS, FROM THE PAGE'S OWN VOCABULARY. `ICONS` above is the set the kill feed and the pane
+     legends already draw (js/page.js:3878-3883): the weapon square for damage dealt, the vitality diamond for healing,
+     the red target for damage taken. Nothing new is fetched and nothing new is invented — the same three marks the
+     damage pane uses for the same three quantities. */
+  var TRIO = [
+    { k: "dmg", glyph: "weapon", label: "hero damage dealt" },
+    { k: "heal", glyph: "vitality", label: "healing done" },
+    { k: "taken", glyph: "kill", label: "damage taken" }
+  ];
+  /* THE SAME THREE FIGURES `sampleBits` PRINTS AS WORDS, read from the same source in the same order, so the row and
+     its tooltip cannot drift: the sample when there is one, a board-only record's own finals when there is not. */
+  function trioNums(s, p){
+    if (!s && p && finalOnly(p)) return [p.dmg, p.heal, p.taken];
+    if (!s) return [null, null, null];
+    return [isFinite(+s.player_damage) ? +s.player_damage : null,
+            isFinite(+s.player_healing) ? +s.player_healing : null,
+            isFinite(+s.player_damage_taken) ? +s.player_damage_taken : null];
+  }
+  /* COMPACT, BECAUSE THE COLUMN IS 22px WIDE. Three full figures are 18 characters of tabular type on a line that also
+     carries a build; one figure per column at three significant digits is what a glance can compare. */
+  function kil(n){
+    if (n === null || n === undefined || !isFinite(Number(n))) return "\u2014";
+    var v = Math.round(Number(n));
+    if (v < 1000) return String(v);
+    var k = v / 1000;
+    return (k < 10 ? (Math.round(k * 10) / 10) : Math.round(k)) + "k";
+  }
+  function trioSig(s, p){
+    var v = trioNums(s, p);
+    return v[0] + "|" + v[1] + "|" + v[2];
+  }
+  function trioHtml(s, p){
+    var v = trioNums(s, p), out = [];
+    for (var i = 0; i < TRIO.length; i++){
+      var t = TRIO[i], label = t.label + ": " + (v[i] === null ? "not in this record" : thousands(v[i]));
+      out.push('<span class="tk" title="' + esc(label) + '">' + ICONS[t.glyph] +
+        "<b>" + esc(kil(v[i])) + "</b></span>");
+    }
+    return out.join("");
   }
   /* Rebuilding fourteen item images sixty times a second is not free, so the build is only re-made when the owned
      set actually changes: this is the signature of that set. */
@@ -12290,7 +12571,7 @@
   bindBoardView();
   function cardHtml(p){
     var t = clockT, s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
-    var bits = sampleBits(s, p), kit = kitHtml(p, t), nm = nameOf(p);
+    var bits = sampleBits(s, p), items = BVIEW === "items", kit = kitFill(p, t), nm = nameOf(p);
     /* The portrait is the one real <img> on the card, so it can report its own failure: it becomes the same empty
        face box a player with no portrait already gets, which is a visible placeholder rather than a blank column.
        Its ring is the player's own colour when the switch is on - the placeholder too, because a row whose art was
@@ -12300,7 +12581,17 @@
       ? '<img class="face" src="' + esc(p.icon) + '" alt=""' + ringAttr + ' onerror="this.className=&#39;face ph&#39;;' +
         'this.removeAttribute(&#39;src&#39;)">'
       : '<span class="face ph"' + ringAttr + "></span>";
-    return '<button class="pc" data-i="' + p.i + '" title="' + esc(cardTitle(p, t)) + ' \u00b7 opens this player on the map">' +
+    /* THE SECOND LINE, IN THE ITEMS VIEW, IS THE WHOLE ROW'S DATA: the build strip, then the three-column block, then
+       the award chips — in that order, on ONE line (replay.css places and truncates them; nothing here decides a
+       height). Every other view keeps the line it always had: the words `sampleBits` returns. */
+    var line2 = items
+      ? '<span class="line2"><span class="kit">' + kit + '</span>' +
+        '<span class="nums d3" title="hero damage dealt \u00b7 healing done \u00b7 damage taken, as of the latest ' +
+          'sample at or before this clock">' + trioHtml(s, p) + "</span>" + marksOf(p) + "</span>"
+      : '<span class="line2"><span class="nums">' + (bits.join(" \u00b7 ") || "&mdash;") + "</span>" +
+        marksOf(p) + "</span>";
+    return '<button class="pc' + (items ? " it" : "") + '" data-i="' + p.i + '" title="' +
+      esc(cardTitle(p, t)) + ' \u00b7 opens this player on the map">' +
       face +
       '<span class="who"><span class="top"><b>' + esc(p.name) + "</b><i>" + (lvl ? "LV " + esc(lvl) : "") + "</i></span>" +
       // the account line is ALWAYS drawn, even when the name never resolved: a card with one line fewer is a card that
@@ -12309,11 +12600,11 @@
       '<span class="acct">' + (nm ? esc(nm) : "&nbsp;") + "</span></span>" +
       '<span class="kda">' + esc(kdaText(kda)) + "</span>" +
       '<span class="net">' + (worth === null ? "&mdash;" : thousands(worth)) + "</span>" +
-      '<span class="line2"><span class="nums">' + (bits.join(" \u00b7 ") || "&mdash;") + "</span>" +
-      marksOf(p) + "</span>" +
-      '<span class="kit">' + (BVIEW === "items" ? kit : "") + "</span>" +
-      '<span class="mode" title="' + (BVIEW === "items" ? "" : esc(modeHint(BVIEW, t))) + '">' +
-        (BVIEW === "items" ? "" : modeHtml(p, t)) + "</span></button>";
+      line2 +
+      // the items view has already drawn the strip inside line 2, so nothing is repeated here
+      (items ? "" : '<span class="kit"></span>') +
+      '<span class="mode" title="' + (items ? "" : esc(modeHint(BVIEW, t))) + '">' +
+        (items ? "" : modeHtml(p, t)) + "</span></button>";
   }
   function renderResult(host){
     var win = winnerTeam(), out = [];
@@ -12390,7 +12681,9 @@
       p._el = { root: el, who: el.querySelector(".who i"), kda: el.querySelector(".kda"),
         net: el.querySelector(".net"), nums: el.querySelector(".nums"), kit: el.querySelector(".kit"),
         mode: el.querySelector(".mode"), msig: "",
-        sig: buildSig(p, clockT) };
+        sig: buildSig(p, clockT),
+        // the three-column block is markup, so its own signature says whether the glyphs still say the right figures
+        t3: BVIEW === "items" ? trioSig(sampleAt(p, clockT), p) : "" };
     });
   }
   /* Everything on the board that moves with the clock, written once per clock move - and only while the board is the
@@ -12403,7 +12696,12 @@
       var s = sampleAt(p, t), kda = kdaAt(p, t), worth = worthAt(p, t), lvl = levelAt(p, t);
       setText(el.kda, kdaText(kda));
       setText(el.net, worth === null ? "\u2014" : thousands(worth));
-      setText(el.nums, sampleBits(s, p).join(" \u00b7 ") || "\u2014");
+      /* THE THREE COLUMNS ARE MARKUP, NOT A SENTENCE: setText would wipe the glyphs. They are rebuilt only when one of
+         the three figures moves, which is once per sample (~3 minutes), not once per frame. */
+      if (BVIEW === "items"){
+        var ts = trioSig(s, p);
+        if (el.t3 !== ts){ el.t3 = ts; if (el.nums) el.nums.innerHTML = trioHtml(s, p); }
+      } else setText(el.nums, sampleBits(s, p).join(" \u00b7 ") || "\u2014");
       setText(el.who, lvl ? "LV " + lvl : "");
       // the card's own paragraph is about the record's sampling; in the other two modes the row explains itself, so
       // the card keeps a one-liner and the block under it carries the detail
@@ -12414,7 +12712,7 @@
           " \u00b7 opens this player on the map";
       var sig = buildSig(p, t);
       if (BVIEW === "items"){
-        if (el.kit && sig !== el.sig){ el.sig = sig; el.kit.innerHTML = kitHtml(p, t); }
+        if (el.kit && sig !== el.sig){ el.sig = sig; el.kit.innerHTML = kitFill(p, t); }
       } else if (el.mode){
         // the mode block moves with the nearest stats[] row and the damage-matrix sample, not with every frame
         var row = sampleAt(p, t), msig = BVIEW + ":" + (row ? Number(row.time_stamp_s) : "-");
@@ -12433,12 +12731,20 @@
       });
     }
   }
+  /* IS THIS MATCH'S RECORD STILL ON ITS WAY. True only between "the record has to be built from the replay" and "a view
+     that reads it asked for it": a match whose document carries the roster is never pending, and neither is one whose
+     record has landed. Used to tell a reader WHICH empty state they are looking at — a page that is reading a record and
+     a page with no match are the same twelve empty boxes otherwise. */
+  function recordPending(){ return !!RECORD.pending && String(RECORD.pending) === String(CURRENT || MATCH.id || ""); }
   function renderBoard(){
     var rb = document.getElementById("rb"), cols = document.getElementById("bcols");
     if (!rb || !cols) return;
     if (!MATCH.loaded || !players.length){
+      // three states, three sentences: a match being read, a match with no roster, and no match at all
+      var why = recordPending() ? "reading this match\u2019s record"
+        : MATCH.loaded ? "no roster in this record" : "no match loaded";
       rb.innerHTML = '<div class="side t1"><span class="nm"><i></i>' + esc(teamLabel(1)) + '</span>' +
-        '<span class="sc">&mdash;</span></div><div class="mid"><b>&mdash;</b><span>no match loaded</span></div>' +
+        '<span class="sc">&mdash;</span></div><div class="mid"><b>&mdash;</b><span>' + why + '</span></div>' +
         '<div class="side t2 r"><span class="nm"><i></i>' + esc(teamLabel(2)) + '</span>' +
         '<span class="sc">&mdash;</span></div>';
       cols.innerHTML = "";
@@ -12472,6 +12778,13 @@
     DURATION = 0; ASSET = null; MID_BOSS = []; DMG = null; MI = null;
     MATCH = { id: "", loaded: false, why: "" };
     MATCH_SOURCE = ""; BOARD_PATHS = null;
+    /* THE PENDING RECORD IS PER MATCH; THE DEMAND IS NOT. `want` survives this reset on purpose: it is "a view on this
+       page reads the record", which is still true after a load, and clearing it here would make the reload that
+       demoNeedBoard() starts defer the very record it was asked for. The layer switches keep the reader's own intent in
+       DEMO_WANT for the same reason — a reader who turned troopers on expects them on for the next match. */
+    RECORD.pending = "";
+    DEMO_LISTED = {};
+    DEMO_LATE = { pending: null };
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     DEMO_SRC = { mode: "", id: "", why: "not asked" };
     demoClusters = null; demoClustersId = "";
@@ -13297,9 +13610,16 @@
       seasonRecord();
       seekFromHash();
       buildMarkers();
-      buildTimeline();
-      fitPlot();
-      paintTimeline();
+      /* THE BAND IS BUILT FROM A LENGTH AND A SERIES, and a record still on request has neither: `DURATION` is 0 and
+         every player list is empty. Building it anyway would divide by zero for the playhead's position and lay forty
+         columns out over a zero-length match — the degenerate band the "needs the replay" note exists to avoid. So it
+         is built when there is something to build it from, and the band's own empty state says which record would fill
+         it. Everything else on this screen (the map art, the layers that were fetched) is drawn either way. */
+      if (!recordPending()){
+        buildTimeline();
+        fitPlot();
+        paintTimeline();
+      }
       // A match whose replay is still being parsed has no map layers at all, and an empty map with a "waiting"
       // card is a worse answer than the post-game board — which is the same record, read from `match_info`: the
       // result, both teams, K/D/A, net worth, items, damage and the objective timeline. So the first paint is the
