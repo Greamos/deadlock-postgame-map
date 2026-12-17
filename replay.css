@@ -813,12 +813,12 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    ORDER AND TRUNCATION, which is the whole contract: the strip is `flex:1 1 auto` and right-aligned, so when the panel
    is narrow the overflow is clipped at the START of the strip (the oldest purchase leaves first); the three columns and
    the award chips are `flex:0 0 auto`, so they never shrink and never move; `flex-wrap` is never `wrap`. */
-.bteam .rows .pc.it .line2{flex-wrap:nowrap;overflow:hidden;height:24px}
+.bteam .rows .pc.it .line2{flex-wrap:nowrap;overflow:hidden;height:28px}
 .bteam .rows .pc.it .kit{display:flex;flex:1 1 auto;flex-direction:row;min-width:0;margin:0;gap:0;overflow:hidden;
   justify-content:flex-end}
 /* the strip's own art rules live under `.krow .bk` for the Player tab, so a row's inline copy states them again: the
    mask needs its size and position or a provider mask tiles, and a sold item is dimmed here for the same reason */
-.bteam .rows .pc.it .kit .it,.bteam .rows .pc.it .kit .ph{width:22px;height:22px;flex:0 0 22px;display:block;
+.bteam .rows .pc.it .kit .it,.bteam .rows .pc.it .kit .ph{width:26px;height:26px;flex:0 0 26px;display:block;
   margin-left:3px;object-fit:contain;background-color:var(--ink06);border:1px solid var(--ink11)}
 /* THE ART WE NOW CARRY IS 64px AND SQUARE, so 22px is the size it deserves; 15px was chosen for a mask that had one
    colour and no edges to lose. `contain` stays, because a provider mask and a coloured webp must both fit the box
@@ -1590,6 +1590,13 @@ body.veil-open .wrap{opacity:1;transform:none;transition:opacity .9s ease, trans
    standing on top of the opening, which is a stacking argument no one wins twice: the content layer is hidden
    outright instead, and `openingHide()` is the only place that puts it back. */
 body.opening-up .wrap,body.opening-up #vsveil{visibility:hidden}
+/* THE PAGE IS DRAWN FOR A PANEL, NOT FOR A MONITOR. The game's CEF panel reports 1518x875 CSS px inside a
+   2560x1440 physical window, so every 10px label is ten physical pixels and the owner reads it as "so small, look
+   how much wasted space". The content layer is scaled for a panel that wide; the overlays (#opening, #vsveil) are
+   siblings and stay at 1:1, so nothing about the sheets changes. `zoom` is Chromium's own and CEF is Chromium —
+   it reflows layout rather than stretching a bitmap, which `transform: scale` would do. */
+@media (min-width:1200px){.wrap{zoom:1.16}}
+@media (min-width:1440px){.wrap{zoom:1.28}}
 #opening{position:fixed;inset:0;z-index:8990;display:flex;align-items:center;justify-content:center;
   background:#050604;opacity:0;transition:opacity .3s ease;overflow:hidden}
 #opening.on{opacity:1}
