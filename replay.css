@@ -46,7 +46,7 @@ html,body{margin:0;padding:0;height:100%;overflow:hidden}
 body{background:radial-gradient(1200px 700px at 20% -10%,#1c2a1a 0%,#10140e 45%,#060706 100%),#050604;
   color:var(--ink);font-family:var(--f-sans);font-size:14px}
 body::before{content:"";position:fixed;inset:0;background-image:var(--grain);background-size:200px 200px;opacity:.07;pointer-events:none;z-index:0}
-.wrap{position:relative;z-index:1;height:100vh;display:flex;flex-direction:column;padding:10px 14px;gap:9px}
+.wrap{position:relative;z-index:1;height:100vh;--z:1;display:flex;flex-direction:column;padding:10px 14px;gap:9px}
 
 /* app header */
 .top{display:flex;align-items:center;gap:12px;flex:0 0 auto;height:34px}
@@ -718,11 +718,12 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   white-space:nowrap}
 
 .bcols{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1 1 auto;min-height:0}
-/* THE BOARD USES THE PANEL IT IS GIVEN. Six rows of 104px centred in a 2560x1440 panel left a hand's width of empty
-   sheet above and below every team — the owner's "look how much wasted space? can we increase it?". The row box is
-   126px here and only here (the Player tab keeps 104), so the same six rows fill the column without touching what a
-   row contains. A panel shorter than six rows still overflows gracefully: the rows are `minmax(0, …)`. */
-#board{--row-h:126px}
+/* THE BOARD USES THE PANEL IT IS GIVEN — AS A SHARE, NOT AS A CEILING. `--row-h:126px` was the maximum of a grid whose
+   rows were then sized by their content and CENTRED, so six rows of ~68px sat in the middle of a 250-750px column with
+   empty sheet above and below them: the owner's "look how much wasted space". There is no row height here any more —
+   `.rows` hands the six rows `1fr` each, so the panel decides and the same six rows fill it. `min-content` is the
+   floor and `1fr` is the share: with room the rows open up, without it they keep their own two lines and the column
+   clips (which is what `overflow:hidden` on `.rows` was always there for). Nothing here decides a row's height. */
 /* A SIDE WEARS ITS COLOUR, FAINTLY. The board used to be two identical dark plates with only a dot in the header to say
    which team was which; every list of players now carries a wash of that team's ink — amber for The Hidden King,
    sapphire for The Archmother — at 5% and fading out by the middle, so it reads as a tint over the existing gradient and
@@ -742,7 +743,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam.t1 .pc.foc{background:rgba(232,146,12,.10)}
 .bteam.t2 .pc.foc{background:rgba(77,127,224,.12)}
 .bteam .hd{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid var(--ink06);
-  font-family:var(--f-block);font-size:8px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink27)}
+  font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink27)}
 .bteam .hd i{width:7px;height:7px;flex:0 0 7px}
 .bteam.t1 .hd i{background:var(--amber)}
 .bteam.t2 .hd i{background:var(--sapphire)}
@@ -762,9 +763,16 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam .pc .who{grid-column:2;grid-row:1;width:var(--who)}
 .bteam .pc .net{grid-column:3;grid-row:1;text-align:right}
 .bteam .pc .kda{grid-column:4;grid-row:1;text-align:left}
-.bteam .pc .line2{grid-column:2 / 5;grid-row:2}
-.bteam .pc .kit{grid-column:2 / 5;grid-row:3}
-.bteam .pc .mode{grid-column:2 / 5;grid-row:3}
+/* THE SECOND LINE USES THE WHOLE ROW. It stopped at `2 / 5`, which is the three text columns — the `1fr` slack column
+   on the outside edge was not part of it, so the build strip and the award line ended in the middle while a third of
+   the row stood empty beside them (the owner's "the left half is empty"). `2 / -1` takes that column too; the portrait
+   is the only cell it may not cross, which is why the mirror starts at 1 and stops at 5. Nothing is re-ordered: the
+   strip, the three figures and the awards keep their `flex` contract, so the extra width goes to the strip, which is
+   the one part of the row that was being truncated — at the panel's 843px view each team gets ~417px, and the old span
+   left the strip about 84px, i.e. three of the eight items it is meant to show. */
+.bteam .pc .line2{grid-column:2 / -1;grid-row:2}
+.bteam .pc .kit{grid-column:2 / -1;grid-row:3}
+.bteam .pc .mode{grid-column:2 / -1;grid-row:3}
 /* the mirror: the same cells, assigned the other way round */
 .bteam.t1 .pc{grid-template-columns:minmax(0,1fr) var(--kda) var(--net) var(--who) var(--pcol)}
 .bteam.t1 .pc .face{grid-column:5}
@@ -773,7 +781,9 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam.t1 .pc .who .acct{text-align:right}
 .bteam.t1 .pc .net{grid-column:3;text-align:left}
 .bteam.t1 .pc .kda{grid-column:2;text-align:right}
-.bteam.t1 .pc .line2{flex-direction:row-reverse}
+.bteam.t1 .pc .line2{flex-direction:row-reverse;grid-column:1 / 5}
+.bteam.t1 .pc .kit{grid-column:1 / 5}
+.bteam.t1 .pc .mode{grid-column:1 / 5}
 .bteam.t1 .pc .nums{text-align:right}
 .bteam.t1 .pc .marks{margin-left:0;margin-right:auto}
 .bteam.t1 .pc .kit{align-items:flex-end}
@@ -791,12 +801,12 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    The list used to be a flex column whose rows were `flex:0 0 auto` with a 52px floor, so a row carrying an award line
    and a build line was taller than the floor, six of them outgrew the panel, and the last one was cut off behind a
    scrollbar — the "not all six fit" the owner saw at 2560x1440, with the left and right columns drifting apart because
-   each sized its own rows. A grid with 1fr rows makes every row the same height in both halves BY CONSTRUCTION, and
-   nothing can overflow: a row that needs more room clips its least important line instead of pushing the last player
-   out of the panel. `minmax(0,1fr)` is what allows the row to shrink below its content; without it a grid row refuses
-   and the old overflow comes back. */
+   each sized its own rows. A grid with `1fr` rows makes every row the same height in both halves BY CONSTRUCTION.
+   `minmax(min-content,1fr)` — not `minmax(0,…)`: the floor is what keeps a row's two lines from being cut in half by
+   a panel that is shorter than six of them, and the `1fr` is what lets six rows open up and fill a panel that is
+   taller. A short column therefore clips at the BOTTOM of the last row instead of shaving every row. */
 .bteam .rows{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden;
-  display:grid;grid-auto-rows:minmax(0,var(--row-h,104px));align-content:center;grid-auto-flow:row}
+  display:grid;grid-auto-rows:minmax(min-content,1fr);align-content:stretch;grid-auto-flow:row}
 /* A ROW IS TWO LINES, NOT FOUR. It carried a build line and an ability line as well, and with six rows sharing the panel
    those two overflowed their row and printed over the next player — the "not all six fit, and the heights are off" the
    owner saw. The board is a scoreboard: face, name, souls, K/D/A, awards, and the damage line when the view is farm or
@@ -809,7 +819,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    The owner asked for the build in the scoreboard and for "dmg heal taken" as "a small 3 column section … with a logo
    of the game thing". The rule above hid both because the two labelled rows were a THIRD and FOURTH line, and six rows
    a team cannot hold four lines. So this does not add a line: the strip and the three columns are children of `.line2`,
-   which already occupies row 2, and the row's height stays `auto auto` — the 104px `--row-h` grid row is untouched.
+   which already occupies row 2, and the row's height stays `auto auto` — the row share `.rows` hands out is untouched.
    ORDER AND TRUNCATION, which is the whole contract: the strip is `flex:1 1 auto` and right-aligned, so when the panel
    is narrow the overflow is clipped at the START of the strip (the oldest purchase leaves first); the three columns and
    the award chips are `flex:0 0 auto`, so they never shrink and never move; `flex-wrap` is never `wrap`. */
@@ -860,15 +870,19 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 /* the player's own name, when the companion has resolved it: a second line, quieter than the hero's. It has a FIXED
    height whether or not there is a name and whether or not it carries a Steam chip - that box is the only part of a card
    whose height used to depend on its content, so one unresolved player made one row taller than the five around it */
-.pc .who .acct{display:block;height:14px;line-height:14px;font-family:var(--f-sans);font-size:10.5px;color:var(--ink27);
+/* THE ROW'S OWN TYPE, CORRECTED WHERE IT WAS BELOW A READABLE SIZE. These are figures read off a scoreboard, not art,
+   so they are not `--grow`'s business: each was 1-2 CSS px short of the 11-12px floor a panel this size can afford, and
+   a row is no taller for any of it — the name block is `--face`-high whatever its two lines say, and the strip line is
+   a fixed 28px. */
+.pc .who .acct{display:block;height:14px;line-height:14px;font-family:var(--f-sans);font-size:11px;color:var(--ink27);
   max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc .who .acct .schip{width:11px;height:11px;flex:0 0 11px;vertical-align:0}
-.pc .who b{font-family:var(--f-sans);font-size:12px;font-weight:400;color:var(--ink);
+.pc .who b{font-family:var(--f-sans);font-size:12.5px;font-weight:400;color:var(--ink);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pc .who i{font-family:var(--f-block);font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
+.pc .who i{font-family:var(--f-block);font-size:8.5px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
   font-style:normal;white-space:nowrap}
-.pc .kda{font-family:var(--f-block);font-size:9px;letter-spacing:.6px;color:var(--ink67);white-space:nowrap}
-.pc .net{font-family:var(--f-display);font-size:13px;letter-spacing:.4px;color:var(--ink);white-space:nowrap;text-align:right}
+.pc .kda{font-family:var(--f-block);font-size:9.5px;letter-spacing:.6px;color:var(--ink67);white-space:nowrap}
+.pc .net{font-family:var(--f-display);font-size:14px;letter-spacing:.4px;color:var(--ink);white-space:nowrap;text-align:right}
 .pc .line2{grid-column:2 / -1;display:flex;align-items:center;gap:8px;min-width:0}
 .pc .nums{font-family:var(--f-block);font-size:calc(8px*var(--grow));letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -917,8 +931,10 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .dpicks .mvp{font-style:normal;color:var(--gold);font-size:9px;line-height:1;margin-left:1px}
 .sbt .mvph{font-family:var(--f-block);font-size:6.5px;letter-spacing:1px;color:var(--gold);border:1px solid var(--ink11);
   padding:0 2px;margin-left:5px}
-.mk{font-family:var(--f-block);font-size:calc(7px*var(--grow));letter-spacing:1px;text-transform:uppercase;color:var(--gold);
-  border:1px solid var(--ink11);padding:0 3px;white-space:nowrap}
+/* the award chips: 7*--grow was 7.84px, which paints as 10 CSS px of gold caps — the smallest read-out on the page.
+   8.5 is where this face stays legible, and the 28px line it sits on already has the room to carry 1px of padding. */
+.mk{font-family:var(--f-block);font-size:8.5px;letter-spacing:1px;text-transform:uppercase;color:var(--gold);
+  border:1px solid var(--ink11);padding:1px 3px;white-space:nowrap}
 
 /* ---------------- notes drawer/* ---------------- notes drawer ---------------- */
 .drawer{position:fixed;inset:0;z-index:60;display:none;overflow-y:auto;padding:22px;
@@ -992,8 +1008,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
   border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#070806);padding:11px 13px}
 .panev::-webkit-scrollbar{width:6px}
 .panev::-webkit-scrollbar-thumb{background:var(--ink11)}
-.panev .cap{font-family:var(--f-block);font-size:8px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
-.panev h3{font-family:var(--f-block);font-size:11px;letter-spacing:1.6px;text-transform:uppercase;margin:0;
+/* A CAP IS THE SMALLEST THING ON THE PANE, and at 8px it painted 10 CSS px — the size of a legal notice. 9px paints
+   11.5 and still sits under the heading rather than beside it. */
+.panev .cap{font-family:var(--f-block);font-size:9px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
+.panev h3{font-family:var(--f-block);font-size:12px;letter-spacing:1.6px;text-transform:uppercase;margin:0;
   color:var(--ink67);font-weight:400}
 
 /* ---- the scoreboard: one grid, twelve rows, every cell read at the playhead ---- */
@@ -1010,14 +1028,31 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .sbpick button:hover{color:var(--ink);border-color:var(--ink27)}
 
 .sbwrap{flex:1 1 auto;min-height:0;overflow:auto}
+/* A COLUMN, SO THE TABLE CAN BE TOLD TO FILL IT. `overflow:auto` stays as the floor: a panel shorter than twelve rows
+   of its own type has to scroll, and `.sbwrap` is the only thing here that may. (A second rule rather than a longer
+   first one: the scoreboard's own gate pins the original line word for word.) */
+.sbwrap{display:flex;flex-direction:column}
 /* A HEAD CELL CLIPS ITSELF RATHER THAN OVERPRINTING ITS NEIGHBOUR. `border-collapse:separate` with no spacing, because
    a sticky cell in a COLLAPSED table shares its borders and background with the neighbour it collapses against, and
    Chromium can paint one over the other while the body scrolls — two labels in one box. Each row's own bottom border is
    what draws the grid either way, so the table looks the same; `overflow:hidden` here is the second half of the same
    guarantee: a label too long for its column is cut inside its own box, and its `title` carries the whole of it. */
-.sbt{width:100%;border-collapse:separate;border-spacing:0;font-family:var(--f-block);font-size:9.5px;letter-spacing:.7px}
+/* THE TWELVE ROWS SHARE THE BOX THEY ARE GIVEN. Twenty-five px a row in a 620px panel is the owner's "twelve rows at
+   the top, 60% of the sheet empty below", and no amount of padding fixes it at one size: the box IS the answer. The
+   table takes the whole of `.sbwrap` (`height:100%`, and `flex:1 1 auto` so the height is definite), and every body row
+   asks for one twelfth of what the head leaves. `tr{height}` is a MINIMUM in a table, so a panel that cannot hold
+   twelve rows of this type keeps its own row heights and scrolls — nothing is squeezed and no cell can print over the
+   one below it. `cqh` is the container's own height, not the viewport's, which is the only unit that survives the
+   `zoom` above: 100cqh here is the painted panel's table box whether the panel is 1518 wide or a browser at 2400. */
+.sbt{width:100%;flex:1 1 auto;min-height:0;height:100%;border-collapse:separate;border-spacing:0;
+  font-family:var(--f-block);font-size:10.5px;letter-spacing:.7px}
+@supports (height:1cqh){
+  .sbwrap{container-type:size}
+  /* 26px is the head row: 6+6 of padding, a 9px cap and its hairline. Twelve rows then take every pixel that is left. */
+  .sbt tbody tr{height:calc((100cqh - 26px) / 12)}
+}
 .sbt thead th{position:sticky;top:0;z-index:2;background:#0b0d09;border-bottom:1px solid var(--ink20);
-  text-align:right;padding:6px 7px;font-weight:400;font-size:8px;letter-spacing:1.3px;text-transform:uppercase;
+  text-align:right;padding:6px 7px;font-weight:400;font-size:9px;letter-spacing:1.3px;text-transform:uppercase;
   color:var(--ink27);cursor:pointer;white-space:nowrap;user-select:none;overflow:hidden;text-overflow:ellipsis;
   max-width:14ch}
 .sbt thead th:hover{color:var(--ink67)}
@@ -1025,7 +1060,10 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .sbt thead th.on::after{content:"\25be";margin-left:3px;color:var(--brand)}
 .sbt thead th.up.on::after{content:"\25b4"}
 .sbt th.l,.sbt td.l{text-align:left}
-.sbt td{padding:5px 7px;text-align:right;color:var(--ink67);border-bottom:1px solid var(--ink03);white-space:nowrap}
+/* a taller row centres its own text: a cell's default is the table's `baseline`, which would leave the two-line name
+   cell sitting on the row's bottom edge once the rows share the panel */
+.sbt td{padding:5px 7px;vertical-align:middle;text-align:right;color:var(--ink67);border-bottom:1px solid var(--ink03);
+  white-space:nowrap}
 .sbt tbody tr{cursor:pointer}
 .sbt tbody tr:hover td{background:rgba(255,239,215,.045)}
 .sbt tbody tr.foc td{background:rgba(255,239,215,.08);color:var(--ink)}
@@ -1035,13 +1073,16 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .sbt tbody tr.t1 td.bar{box-shadow:inset 2px 0 0 var(--amber)}
 .sbt tbody tr.t2 td.bar{box-shadow:inset 2px 0 0 var(--sapphire)}
 .sbt .wid{display:inline-flex;align-items:center;gap:7px}
-.sbt .wid .av{width:19px;height:19px;flex:0 0 19px;font-size:7px}
-.sbt .hname{font-family:var(--f-sans);font-size:11.5px;color:var(--ink);letter-spacing:0}
-.sbt .acct{display:block;font-family:var(--f-sans);font-size:9.5px;color:var(--ink27);letter-spacing:0}
-.sbt td.kda{color:var(--ink);font-size:10px}
+/* THE FIGURES THAT WERE TOO SMALL TO READ AT 1518. A cell's type is read, not recognised, so it does not go through
+   `--grow`: it is corrected here, one size at a time, against the painted panel. 7px in the display face is 9 CSS px
+   at 1.28, which is a caption nobody reads. */
+.sbt .wid .av{width:22px;height:22px;flex:0 0 22px;font-size:8px}
+.sbt .hname{font-family:var(--f-sans);font-size:12.5px;color:var(--ink);letter-spacing:0}
+.sbt .acct{display:block;font-family:var(--f-sans);font-size:10.5px;color:var(--ink27);letter-spacing:0}
+.sbt td.kda{color:var(--ink);font-size:11px}
 .sbt td.gold{color:var(--gold)}
-.sbt .seek{font-family:var(--f-block);font-size:7px;color:var(--ink27);border:1px solid var(--ink11);
-  background:transparent;padding:1px 5px;cursor:pointer;letter-spacing:1px;line-height:1}
+.sbt .seek{font-family:var(--f-block);font-size:8.5px;color:var(--ink27);border:1px solid var(--ink11);
+  background:transparent;padding:2px 6px;cursor:pointer;letter-spacing:1px;line-height:1}
 .sbt .seek:hover{color:var(--ink);border-color:var(--ink27)}
 
 /* ---- the player dossier ---- */
@@ -1116,8 +1157,8 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .vschips .grp.t2{justify-content:flex-start}
 .vschips .vsdiv{width:1px;height:20px;background:var(--ink11);margin:0 4px;flex:0 0 1px}
 .vschips button{padding:2px 5px 2px 2px;gap:4px;flex:0 1 auto}
-.vschips .av{width:14px;height:14px;flex:0 0 14px;font-size:6px}
-.vschips b{font-size:7px;letter-spacing:.8px;max-width:66px}
+.vschips .av{width:16px;height:16px;flex:0 0 16px;font-size:7px}
+.vschips b{font-size:8px;letter-spacing:.8px;max-width:74px}
 .vsbody{max-width:1180px;margin:0 auto;width:100%}
 .dpicks{margin-top:0}
 .vsside{display:flex;align-items:center;gap:10px;border:1px solid var(--ink06);padding:8px 11px;cursor:pointer;
@@ -1125,23 +1166,30 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .vsside:hover{border-color:var(--ink20)}
 .vsside.on{border-color:var(--ink27);background:rgba(255,239,215,.04)}
 .vsside.b{flex-direction:row-reverse;text-align:right}
-.vsside .av{width:36px;height:36px;flex:0 0 36px;font-size:11px}
+.vsside .av{width:40px;height:40px;flex:0 0 40px;font-size:12px}
 .vsside .who{min-width:0;flex:1 1 auto}
-.vsside .who b{display:block;font-family:var(--f-sans);font-size:14px;color:var(--ink);font-weight:400;
+.vsside .who b{display:block;font-family:var(--f-sans);font-size:15.5px;color:var(--ink);font-weight:400;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.vsside .who span{display:block;font-family:var(--f-block);font-size:8px;letter-spacing:1.3px;text-transform:uppercase;
+.vsside .who span{display:block;font-family:var(--f-block);font-size:9px;letter-spacing:1.3px;text-transform:uppercase;
   color:var(--ink27);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.vsside .souls{font-family:var(--f-display);font-size:18px;letter-spacing:.4px;color:var(--ink44);
+.vsside .souls{font-family:var(--f-display);font-size:20px;letter-spacing:.4px;color:var(--ink44);
   white-space:nowrap;flex:0 0 auto}
 .vsside .souls.win{color:var(--ink)}
-.vsbody{margin-top:2px;border:1px solid var(--ink06);padding:6px 10px}
+/* THE TWELVE ROWS ARE THE PANEL. Two lines of 7px bars in a 620px sheet is the owner's "one small block of bars
+   centred, the rest of the sheet empty": the rows held their content height and the box below them was never asked to
+   fill anything. `#vsRows` and `.vsbody` are now the flex columns that carry the height down, `flex:1 1` with no basis
+   gives every row an equal share of it, and the last one (the `rows led` total) keeps its own height. A flex item's
+   `min-height:auto` is its content, so a panel too short for thirteen rows scrolls the pane instead of crushing them. */
+#pvVS #vsRows{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.vsbody{margin-top:2px;border:1px solid var(--ink06);padding:8px 12px;flex:1 1 auto;min-height:0;
+  display:flex;flex-direction:column}
 .vsrow{display:grid;grid-template-columns:46px minmax(0,1fr) 96px minmax(0,1fr) 46px;gap:9px;align-items:center;
-  padding:4px 0;border-bottom:1px solid var(--ink03)}
+  flex:1 1 auto;padding:3px 0;border-bottom:1px solid var(--ink03)}
 .vsrow:last-child{border-bottom:0}
-.vsrow .lbl{grid-column:2;text-align:center;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.4px;
+.vsrow .lbl{grid-column:2;text-align:center;font-family:var(--f-block);font-size:9px;letter-spacing:1.4px;
   text-transform:uppercase;color:var(--ink27);white-space:nowrap}
 .vsrow .bar{grid-row:1}
-.vsrow .n{font-family:var(--f-block);font-size:10px;letter-spacing:.5px;color:var(--ink44);white-space:nowrap}
+.vsrow .n{font-family:var(--f-block);font-size:11.5px;letter-spacing:.5px;color:var(--ink44);white-space:nowrap}
 .vsrow .n.a{grid-column:1;text-align:right}
 .vsrow .n.b{grid-column:5;text-align:left}
 .vsrow .bar.a{grid-column:2;justify-content:flex-end}
@@ -1149,8 +1197,13 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 /* a row with nothing to compare shows no bar at all: two half bars on a row of dashes read as a dead heat */
 .vsrow.nodata .bar{background:transparent}
 .vsrow.nodata .n{color:var(--ink20)}
-.vsrow .bar{height:7px;background:var(--ink03);display:flex;min-width:0;width:100%;align-self:center}
-.vsrow .bar i{display:block;height:7px;width:0;background:inherit;opacity:.6}
+/* A BAR THAT GROWS WITH ITS ROW, AND STOPS AT 18px. 7px was the whole height of the chart in a panel that had 600px to
+   give it. `align-self:stretch` takes the row's own height (the row is a stretched flex item, so that height is
+   definite) and `max-height` is the point above which a bar stops reading as a bar and starts reading as a block; the
+   4px of margin is what keeps the trough off its neighbours. No percentage height, so there is no case where the fill
+   is quietly `auto` and the chart goes flat. Both the trough and the fill take it, so the two halves cannot disagree. */
+.vsrow .bar{background:var(--ink03);display:flex;min-width:0;width:100%;align-self:stretch;margin:4px 0;max-height:18px}
+.vsrow .bar i{display:block;height:100%;width:0;background:inherit;opacity:.6}
 /* BY TEAM, NOT BY SIDE. The panel is mirrored around a centre caption, so side a is the left half and side b the right;
    the colour used to follow that mirror, which painted an amber bar inside a sapphire card whenever the reader was on
    the right-hand team. The fill follows the player's team now — the same two inks as everywhere else. */
@@ -1160,17 +1213,17 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .vsrow .n.t2{color:var(--t2)}
 .vsrow .bar.win i{opacity:1}
 .vsrow .win{color:var(--ink)}
-.vsrow .n.win{color:var(--ink);font-size:11px}
+.vsrow .n.win{color:var(--ink);font-size:12.5px}
 /* a little star on the side that is ahead in this row. Ties carry no star, so the mark never means "level" — and it is
    a marker, not a colour change, because the numbers are already the loudest thing in the row. */
 .vsrow .n.a.win::before{content:"\2605";color:var(--brand);font-size:7px;margin-right:5px;vertical-align:1px}
 .vsrow .n.b.win::after{content:"\2605";color:var(--brand);font-size:7px;margin-left:5px;vertical-align:1px}
 .vsrow.lead .lbl{color:var(--ink44)}
 .vssum{display:grid;grid-template-columns:minmax(0,1fr) 96px minmax(0,1fr);gap:10px;align-items:center;
-  padding-top:7px;margin-top:4px;border-top:1px solid var(--ink11)}
-.vssum b{font-family:var(--f-display);font-size:15px;color:var(--ink);letter-spacing:.4px}
+  flex:0 0 auto;padding-top:7px;margin-top:4px;border-top:1px solid var(--ink11)}
+.vssum b{font-family:var(--f-display);font-size:17px;color:var(--ink);letter-spacing:.4px}
 .vssum .a{text-align:right}
-.vssum .lbl{grid-column:2;text-align:center;font-family:var(--f-block);font-size:7.5px;letter-spacing:1.4px;
+.vssum .lbl{grid-column:2;text-align:center;font-family:var(--f-block);font-size:9px;letter-spacing:1.4px;
   text-transform:uppercase;color:var(--ink27)}
 .vssum .b{text-align:left}
 
@@ -1216,7 +1269,10 @@ i.steam{font-style:normal;font-family:var(--f-block);font-size:6.5px;letter-spac
 .xwin{position:fixed;inset:0;z-index:120;display:none;align-items:center;justify-content:center;
   background:rgba(4,6,4,.72);backdrop-filter:blur(2px)}
 .xwin.on{display:flex}
-.xcard{width:min(720px,92vw);max-height:82vh;overflow:auto;background:linear-gradient(180deg,#0b0d09,#070806);
+/* THE TWO VIEWPORT LENGTHS INSIDE `.wrap` DIVIDED BY THE SAME FACTOR ITS ZOOM MULTIPLIES THEM BY, or the window is
+   1.28x wider than the panel it is meant to fit inside. `inset:0` on `.xwin` needs no help: zero stays zero. */
+.xcard{width:calc(min(720px,92vw) / var(--z,1));max-height:calc(82vh / var(--z,1));overflow:auto;
+  background:linear-gradient(180deg,#0b0d09,#070806);
   border:1px solid var(--ink20);box-shadow:0 18px 60px rgba(0,0,0,.7)}
 .xhead{display:flex;align-items:baseline;gap:9px;padding:11px 14px;border-bottom:1px solid var(--ink11)}
 .xhead b{font-family:var(--f-sans);font-size:16px;font-weight:400;color:var(--ink)}
@@ -1595,8 +1651,17 @@ body.opening-up .wrap,body.opening-up #vsveil{visibility:hidden}
    how much wasted space". The content layer is scaled for a panel that wide; the overlays (#opening, #vsveil) are
    siblings and stay at 1:1, so nothing about the sheets changes. `zoom` is Chromium's own and CEF is Chromium —
    it reflows layout rather than stretching a bitmap, which `transform: scale` would do. */
-@media (min-width:1200px){.wrap{zoom:1.16}}
-@media (min-width:1440px){.wrap{zoom:1.28}}
+/* THE ZOOM IS PAID FOR OUT OF THE HEIGHT IT ADDS. A zoomed box with a `vh` height is the one thing `zoom` does not
+   divide: `100vh` stayed a viewport tall and was then painted 1.16/1.28 times as tall, so the panel got a document
+   28% taller than itself, `html,body{overflow:hidden}` cut the bottom of it off, and the footer strip — the last
+   `flex:0 0 auto` child of `.wrap` — sat below the fold. That is the "no timeline on this record" report: the strip
+   was never hidden, it was off-screen, and it happened on every source (`.tl.nomatch` hides only the band and
+   `.tl.noseries` only the graph, both verified). Dividing the height by the same factor the zoom multiplies it by
+   makes the content layer exactly one panel tall again. `--z` carries the factor to the two other lengths inside
+   `.wrap` that are measured in viewport units (`.xcard`, below), because they have the same problem.
+   At 1518x875 the layout box is therefore 1186 x 684 logical px, painted at 1.28 — a 1518x875 sheet. */
+@media (min-width:1200px){.wrap{zoom:1.16;--z:1.16;height:calc(100vh / 1.16)}}
+@media (min-width:1440px){.wrap{zoom:1.28;--z:1.28;height:calc(100vh / 1.28)}}
 #opening{position:fixed;inset:0;z-index:8990;display:flex;align-items:center;justify-content:center;
   background:#050604;opacity:0;transition:opacity .3s ease;overflow:hidden}
 #opening.on{opacity:1}
