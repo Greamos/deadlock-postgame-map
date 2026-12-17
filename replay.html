@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=213">
+<link rel="stylesheet" href="replay.css?v=215">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -127,6 +127,8 @@
             <span class="lb">Troopers</span><button class="sw" data-demo="minions"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="Who owns each zipline node, from the demo's change rows: a node appears when it is first seen and changes colour when its owner flips. Ownership holds until a row says otherwise, so a node never expires. Neighbouring nodes of one lane that share an owner are joined into a line in that owner's colour, and a stretch where the owners differ is left as a gap rather than painted as one side's or as nobody's. Drawn OVER the static cable paths, which stay exactly as the map asset publishes them.">
             <span class="lb">Zip ownership</span><button class="sw" data-demo="ziplines"><span class="knob"></span></button></div>
+          <div class="mrow" data-set="map" data-demo-row title="The four things the box parses that nothing priced or placed before: the GOLDEN IDOL's carrier (a trail while it is held, with how long), the three RIFTS (where, in which lane, and the window between announce, capture and expiry), the BREAKABLES (prop placement and kind only — the record stops sending a prop when it breaks and carries no break time, so no destroyed state is drawn) and the SINNER'S SACRIFICE shrines (their health descending 500 to 0). All four come from the box's own parse: with this off they are not requested at all, which is what keeps a match at seven requests instead of eleven.">
+            <span class="lb">Idol, rifts, shrines</span><button class="sw" data-demo="stages"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" data-demo-row title="The game's own minimap feed, one row per team per enemy hero every 2 s: `CCitadelTeam.m_vecFOWEntities`, the same list the game draws its minimap from, with the icon's position decoded from the game's 0-255 quantisation. A ring is a hero this team could SEE at the clock; a dim ring is a last-seen position the recording still carried. It is a recording client's view of both channels, so it is what the game said, not what a third party would compute.">
             <span class="lb">Fog of war</span><button class="sw" data-demo="fow"><span class="knob"></span></button></div>
           <div class="mrow" data-set="map" id="demoFileRow" title="The companion is also a standalone exe that parses one replay and writes eleven loose files for a match: demo.json and 0..9.parquet, about 2 MB together. Ten files need no server: pick them, pick the folder they are in, or drag that folder onto this page, and the map, the board and every demo layer are read out of them in this tab's memory — no helper for that match, and no provider request for its record. A file source has no fallback, so a missing artifact is named rather than drawn as a layer that never appears. Nothing is stored: a reload forgets the files and the companion answers again.">
@@ -254,6 +256,7 @@
           <path d="M500 620 L500 800" fill="none" stroke="#8fa07f" stroke-width="8" stroke-linecap="round"/>
         </g>
         <!-- zipline OWNERSHIP from the demo: nodes and lane lines, over the static ribbons the map asset publishes -->
+        <g id="gDemStages"></g>
         <g id="gDemZips"></g>
         <g id="gZiplines">
           <path d="M250 800 L500 520" fill="none" stroke="rgba(255,239,215,.22)" stroke-width="2" stroke-dasharray="7 7"/>
@@ -915,6 +918,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=244"></script>
+<script src="js/page.js?v=245"></script>
 </body>
 </html>

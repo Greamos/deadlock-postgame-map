@@ -49,6 +49,9 @@ const BOARD = slice("  function boardDocument(id){", "  /* THE MATCH ITSELF", "t
 const LOAD = slice("  function demoLoad(id){", "  /* ---------------- fetching the same rows from the provider", "the layer loader");
 const VIEWS = slice("  function renderActiveView(){", "  /* The panels are built from the roster", "the view renderer");
 const SWITCH = slice("  function demoDeferred(id){", "  function demoWanted(fams){", "the deferred test");
+/* the switch table and the gate's own list: the real ones, because `demoWanted` reads both and a stub here would let
+   the page's table drift from what this file asserts */
+const KEYFAM = slice("  var DEMO_KEY_FAM = {", "  function renderDemoMenu(){", "the switch table");
 
 for (const [name, text] of [["demoWanted", FAMILIES], ["demoRecordFams", FAMILIES], ["demoNeedBoard", FAMILIES],
   ["demoNeedLayer", FAMILIES], ["demoFetchLate", FAMILIES], ["boardDocument", BOARD], ["demoLoad", LOAD],
@@ -135,7 +138,7 @@ function harness(opts) {
   const manifest = o.manifest || MANIFEST;
   const factory = new Function(
     "FAMS", "MANIFEST",
-    STUBS + FAMILIES + "\n" + BOARD + "\n" + LOAD + "\n" + VIEWS + "\n" +
+    STUBS + FAMILIES + "\n" + KEYFAM + "\n" + BOARD + "\n" + LOAD + "\n" + VIEWS + "\n" +
     "\nreturn { demoLoad: demoLoad, boardDocument: boardDocument, renderActiveView: renderActiveView," +
     " demoWanted: demoWanted, demoRecordFams: demoRecordFams, demoNeedBoard: demoNeedBoard," +
     " demoNeedLayer: demoNeedLayer, demoFetchLate: demoFetchLate, demoDeferred: demoDeferred," +

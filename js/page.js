@@ -3034,8 +3034,10 @@
      second — 1 303 069 B of a 3 240 430 B archived match, 40% of every open, for a layer that draws small dots. It is
      not downloaded until this switch is on; `demoNeedLayer()` is what turns the intent into a request, and the layer
      turns on by itself when the rows land (demoApplyOn reads this map, which is why the intent survives the wait). */
-  var DEMO_WANT = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: true, fow: false };
-  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false, fow: false };
+  var DEMO_WANT = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: true, fow: false,
+    stages: false };
+  var DEMO_ON = { creeps: false, boss: false, neutral: false, hp: false, minions: false, ziplines: false, fow: false,
+    stages: false };
   /* Did the family behind this switch actually arrive. Not the same question as "did a helper answer": the local-only
      `minions` family can be missing from an index, and a switch over nothing would be a control that does nothing
      rather than one that says it cannot. */
@@ -3052,7 +3054,16 @@
   /* IS ANYTHING THE READER ASKED FOR STILL MISSING. The note under the title is driven by THIS, not by a state word:
      a match whose document arrived while its demo is still on the box has a board and no troopers, and that is a
      sentence about this page's data rather than about the helper's pipeline. */
-  function demoMissing(){ return !!(DEMO_WANT.minions && !demoHas("minions")) || !!(DEMO_WANT.ziplines && !demoHas("ziplines")); }
+  /* WANTED AND NOT HERE, for every switch there is — not only the two that default on. Before the four dm4 families this
+     named `minions` and `ziplines` by hand, which was the same answer while those were the only two a reader could want
+     and no answer at all for a switch that defaults off. */
+  function demoMissing(){
+    var keys = Object.keys(DEMO_KEY_FAM);
+    for (var i = 0; i < keys.length; i++){
+      if (DEMO_WANT[keys[i]] && !demoHas(keys[i])) return true;
+    }
+    return false;
+  }
   // the bucket width each family is written with (`minions` is a 1 Hz sample, not a bucket), and the families this
   // page knows how to draw: an artifact whose id is not in this list is ignored, never guessed at.
   //
@@ -3063,8 +3074,17 @@
      5 s buckets, one row per (bucket, player, source ability, citadel damage kind) — `t slot src kind dealt taken n`,
      8 921 rows on match 154432237, which is 22% of the board family and well under either ceiling. It is a RECORD
      family (see DEMO_RECORD): the card's damage figures and the Dmg pane read it, and no layer is painted from it. */
-  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1, deaths: 1, result: 1, heroDamage: 5 };
-  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow", "deaths", "result", "heroDamage"];
+  /* The four new families are per-second in the box's own index (`s: 1`, measured in the dm4 fixture), and the index
+     always wins over this table (demoManifestFams); 1 here is the same number the box publishes, for a cache written
+     without the index. */
+  var DEMO_S = { creeps: 30, creepCells: 30, creepsBoss: 30, neutrals: 60, objectives: 10, minions: 1, board: 1, items: 1, fow: 1, deaths: 1, result: 1, heroDamage: 5,
+    urn: 1, rift: 1, breakables: 1, sinnersSacrifice: 1 };
+  /* FOUR MORE, APPENDED AND NEVER INSERTED: the box's dm4 parse adds `urn`, `rift`, `breakables` and `sinnersSacrifice`
+     as ids 13-16, after the thirteen this page has always drawn, so no existing id moved and an older index still reads
+     the same. Nothing else in this page enumerates families: DEMO_LOCAL (where bytes may come from), DEMO_WORLD_FAMS (the
+     frame) and DEMO_KEY_FAM (the one switch) are the other three, and all four are updated together. */
+  var DEMO_DRAW = ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines", "board", "items", "fow", "deaths", "result", "heroDamage",
+    "urn", "rift", "breakables", "sinnersSacrifice"];
   /* THE ONE FAMILY THE PROVIDER DOES NOT HAVE, and the reason this list is not the same list as a job's.
      `minions` is one row per body per second — 68,085 rows over 1,994 s of a real match, against 5,066 for the whole
      creepCells family — so it is not an aggregate `/matches/demo/query` returns and it is not something to ask that
@@ -3072,7 +3092,11 @@
      never counted in "one job for N families", never looked for among a job's result urls, and never written to the
      browser cache (see demoCacheRows). Everything below that builds a provider request asks demoProviderIds(), not
      DEMO_DRAW, so growing DEMO_DRAW can never make the page ask api.deadlock-api.com for a family it does not have. */
-  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true, deaths: true, result: true, heroDamage: true };
+  /* THE BOX'S OWN FOUR ARE LOCAL, like every other family here: read from the box's index when it lists them, never put
+     in a provider submission (the provider route has no table for them, and `demoProviderIds` builds a job out of
+     DEMO_FAMILIES, which they are deliberately not in). */
+  var DEMO_LOCAL = { minions: true, ziplines: true, board: true, items: true, deaths: true, result: true, heroDamage: true,
+    urn: true, rift: true, breakables: true, sinnersSacrifice: true };
   /* THE FAMILIES THAT ARE A RECORD, NOT A LAYER. `board`, `items`, `deaths`, `result` and `heroDamage` are read by the
      record path — the match's roster, scoreboard, band, paths, builds, kill feed and damage — and are never painted as
      a layer of their own, so the layer pass must not spend a megabyte fetching them again on every open. One list, kept
@@ -3129,7 +3153,13 @@
      shifting x/y while leaving the cells would make the two disagree inside one row. With the Troopers switch gone (see
      replay.html) its only reader is the Troopers pane's lane table, which is the one thing on this page still
      attributed in the artifact frame. */
-  var DEMO_WORLD_FAMS = ["board", "minions", "creeps", "creepsBoss", "neutrals", "objectives", "ziplines", "fow"];
+  /* THE FRAME, ONCE, FOR EVERY FAMILY THAT CARRIES ONE. The four dm4 families are written in the same artifact frame as
+     ziplines and creeps (world + SHIFT), so they are converted HERE and nowhere else — proof from the real rows of match
+     154432237: rift 1 carries x = -8723.394, y = 1075.188, and 1075.188 is SHIFT[1] exactly, so the world point is
+     (-7648, 0), which is where the map's own geometry says the neutral-width rifts sit. A dot drawn without this list
+     would be 1075.394 units right and 1075.188 units down of the map it is drawn on. */
+  var DEMO_WORLD_FAMS = ["board", "minions", "creeps", "creepsBoss", "neutrals", "objectives", "ziplines", "fow",
+    "urn", "rift", "breakables", "sinnersSacrifice"];
   /* world = artifact - shift, per axis. In place: these row objects are the page's own decode product and nothing else
      holds them — `parquetRows` builds a fresh object per row and every reader below reads the same object. */
   function demoToWorld(id, rows){
@@ -3193,7 +3223,8 @@
   function demoWanted(fams){
     var out = [];
     for (var i = 0; i < (fams || []).length; i++){
-      if (fams[i].id === "minions" && !DEMO_WANT.minions) continue;
+      var id = fams[i].id;
+      if (DEMO_GATED[id] && !DEMO_WANT[demoFamilyKey(id)]) continue;   // off the screen, off the wire
       out.push(fams[i]);
     }
     return out;
@@ -5719,6 +5750,163 @@
     }
   }
 
+  /* ---------------- the four things a match is fought over: idol, rifts, breakables, shrines ----------------
+     THE BOX'S dm4 PARSE APPENDS FOUR FAMILIES (ids 13-16, so no existing id moved), and this is the one switch that draws
+     them. Every row carries a position in the ARTIFACT frame, which `demoToWorld` has already converted exactly once (see
+     DEMO_WORLD_FAMS), so a dot here goes through the same `plotX`/`plotY` the camps and the ziplines use — no second
+     projection, and nothing nudged to fit the art.
+
+     WHAT EACH ONE SAYS, AND WHAT IT DOES NOT:
+       urn             one row per second while a carrier holds the Golden Idol: `held_s` is how long the hold has run and
+                       x/y is the CARRIER's path. So it is a trail with a head, not a pedestal.
+       rift            three rows a match, with a lane and a window (announce, capture, expire). A rift with no position is
+                       absent from the record rather than standing at (0,0), so a row without finite x/y draws nothing.
+       breakables      placement and kind ONLY: `hp` is 1 and `team` is 2 on every row, and a broken prop stops being
+                       sent, so the break time is not in the record. Nothing here draws a destroyed state, because
+                       inventing one would be inventing the one fact the family cannot carry.
+       sinnersSacrifice  the shrines, with health descending 500 -> 400 -> ... -> 1 -> 0 and then re-arming for a new
+                       cycle, so the reading is the LATEST row at or before the clock and a shrine at 0 is gone. */
+  /* FOUR STATES, AND "NOT YET" IS ONE OF THEM. A rift announced at 652 does not exist at 400: drawing a ring there would
+     put a marker on the map for something the record says is not out. So `pending` (before its announce) draws nothing,
+     `announced` (out, nobody has it) is a hollow ring, `captured` is a filled diamond, and `gone` (past expiry) is
+     nothing again. */
+  var RIFT_STATE = { pending: "pending", announced: "announced", captured: "captured", gone: "gone" };
+  function riftState(r, t){
+    var ann = Number(r.announce_t), cap = Number(r.capture_t), exp = r.expire_t === null ? null : Number(r.expire_t);
+    if (isFinite(ann) && t < ann) return RIFT_STATE.pending;        // nothing is on the map yet
+    if (exp !== null && isFinite(exp) && t >= exp) return RIFT_STATE.gone;
+    if (isFinite(cap) && t < cap) return RIFT_STATE.announced;      // out, not yet taken
+    return RIFT_STATE.captured;
+  }
+  /* The rows of one family at or before the clock, grouped by an index column, keeping the latest row per group. The same
+     reading the camps use, and the only one that is true for a re-arming shrine: the value now is the last one said. */
+  function demoLatestByIdx(rows, t, key){
+    var by = {}, k;
+    for (var i = 0; i < (rows || []).length; i++){
+      var r = rows[i];
+      if (!r || Number(r.t) > t) continue;
+      k = String(r[key]);
+      if (!by[k] || Number(r.t) >= Number(by[k].t)) by[k] = r;
+    }
+    return by;
+  }
+  function stageDot(host, attrs, title){
+    var el = svgEl("circle", attrs);
+    if (title){ var t2 = document.createElementNS("http://www.w3.org/2000/svg", "title"); t2.textContent = title; el.appendChild(t2); }
+    host.appendChild(el);
+    return el;
+  }
+  function fmtClock(sec){ return isFinite(Number(sec)) ? fmt(Number(sec)) : "—"; }
+  var stageSig = "";
+  function paintDemoStages(on){
+    var host = document.getElementById("gDemStages");
+    if (!host) return;
+    /* ONE REBUILD PER GAME SECOND. All four families are 1 Hz, so a repaint per frame would rebuild 680 breakable dots
+       sixty times a second for a picture that changes once — the same rule paintDemoMinions follows. */
+    var sig = (DEMO.id || "-") + "|" + (on ? 1 : 0) + "|" + (DEMO.ok ? 1 : 0) + "|" + Math.round(clockT);
+    if (sig === stageSig) return;
+    stageSig = sig;
+    host.innerHTML = "";
+    if (!on || !DEMO.ok || !DEMO.rows) return;
+    var t = clockT, rows = DEMO.rows;
+
+    /* THE GOLDEN IDOL: where the carrier has been, and where he is with it now. One hold is a run of rows for one entity
+       index, so the trail is that run up to the clock; a hold that has stopped (the record's last row is behind the
+       clock) fades by age like every other demo row, rather than vanishing. */
+    var urn = rows.urn || [];
+    var holds = {}, order = [];
+    for (var u = 0; u < urn.length; u++){
+      var ur = urn[u];
+      if (Number(ur.t) > t) continue;
+      if (Number(ur.x) === null || !isFinite(Number(ur.x)) || !isFinite(Number(ur.y))) continue;
+      var uk = String(ur.idx);
+      if (!holds[uk]){ holds[uk] = []; order.push(uk); }
+      holds[uk].push(ur);
+    }
+    for (var oi = 0; oi < order.length; oi++){
+      var run = holds[order[oi]], head = run[run.length - 1], age = demoFade(Number(head.t));
+      if (run.length > 1){
+        var d = "";
+        for (var p2 = 0; p2 < run.length; p2++){
+          d += (p2 ? "L" : "M") + plotX(Number(run[p2].x)).toFixed(1) + " " + plotY(Number(run[p2].y)).toFixed(1);
+        }
+        host.appendChild(svgEl("path", { d: d, fill: "none", stroke: zipColour(Number(head.team), (0.5 * age).toFixed(3)),
+          "stroke-width": "2.4", "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      }
+      stageDot(host, { cx: plotX(Number(head.x)).toFixed(1), cy: plotY(Number(head.y)).toFixed(1), r: 5,
+        fill: zipColour(Number(head.team), age.toFixed(3)), stroke: "rgba(6,8,5,.85)", "stroke-width": "1.2" },
+        "Golden Idol carried by slot " + esc(String(head.slot)) + " · held " +
+        Number(head.held_s || 0).toFixed(1) + " s · last seen " + fmtClock(head.t));
+    }
+
+    /* THE RIFTS: three a match. A row with no position is absent, not at (0,0); a rift whose window has closed is gone. */
+    var rifts = rows.rift || [];
+    for (var ri = 0; ri < rifts.length; ri++){
+      var rf = rifts[ri];
+      var rx = Number(rf.x), ry = Number(rf.y);
+      if (!isFinite(rx) || !isFinite(ry) || (rx === 0 && ry === 0)) continue;
+      var state = riftState(rf, t);
+      if (state === RIFT_STATE.gone || state === RIFT_STATE.pending) continue;
+      var cx = plotX(rx).toFixed(1), cy = plotY(ry).toFixed(1);
+      var col = zipColour(Number(rf.team), state === RIFT_STATE.captured ? "0.9" : "0.4");
+      // announced = a hollow ring (out, nobody has it); captured = a filled diamond in the team's colour
+      if (state === RIFT_STATE.announced){
+        host.appendChild(svgEl("circle", { cx: cx, cy: cy, r: 8, fill: "none", stroke: col, "stroke-width": "1.6",
+          "stroke-dasharray": "3 3" }));
+      } else {
+        host.appendChild(svgEl("path", { d: "M" + cx + " " + (Number(cy) - 7) + "L" + (Number(cx) + 7) + " " + cy +
+          "L" + cx + " " + (Number(cy) + 7) + "L" + (Number(cx) - 7) + " " + cy + "Z", fill: col,
+          stroke: "rgba(6,8,5,.85)", "stroke-width": "1.2" }));
+      }
+      stageDot(host, { cx: cx, cy: cy, r: 0.1, fill: "none", stroke: "none" },
+        "Rift " + esc(String(rf.rift)) + " · lane " + esc(String(rf.lane)) + " · announced " +
+        fmtClock(rf.announce_t) + " · captured " + fmtClock(rf.capture_t) + " · " +
+        (rf.expire_t === null ? "no expiry in this record" : "expires " + fmtClock(rf.expire_t)) + " · " +
+        state);
+    }
+
+    /* THE BREAKABLES: placement and kind, and nothing else. No destroyed state: the family stops sending a prop when it
+       breaks and carries no break time, so the dot is "a prop of this kind stood here, first seen at t" for the rest of
+       the match. `team` is 2 and `hp` is 1 on every row, so neither is drawn as a fact. */
+    var brk = rows.breakables || [];
+    var brkFirst = {};
+    for (var b = 0; b < brk.length; b++){
+      var rb = brk[b];
+      if (!rb || !isFinite(Number(rb.x)) || !isFinite(Number(rb.y))) continue;
+      var bid = String(rb.idx);
+      // the same prop can be sent more than once (measured: 365 repeated indices of 1 045 rows); its placement is the
+      // EARLIEST row, because that is when the record first puts it on the map
+      if (!brkFirst[bid] || Number(rb.t) < Number(brkFirst[bid].t)) brkFirst[bid] = rb;
+    }
+    Object.keys(brkFirst).forEach(function(k){
+      var rb2 = brkFirst[k];
+      if (Number(rb2.t) > t) return;                     // not placed yet at this clock
+      stageDot(host, { cx: plotX(Number(rb2.x)).toFixed(1), cy: plotY(Number(rb2.y)).toFixed(1), r: 2.2,
+        fill: "rgba(174,170,148,.5)" },
+        "Breakable kind " + esc(String(rb2.kind)) + " · first seen " + fmtClock(rb2.t) +
+        " · the record carries no break time");
+    });
+
+    /* THE SHRINES: the latest health at or before the clock, descending 500 -> 0 and re-arming for the next cycle. A
+       shrine at 0 is gone (that IS observable), so it draws nothing. */
+    var shr = rows.sinnersSacrifice || [];
+    var now = demoLatestByIdx(shr, t, "idx");
+    Object.keys(now).forEach(function(k){
+      var rs = now[k];
+      var sx = Number(rs.x), sy = Number(rs.y), hp = Number(rs.hp);
+      if (!isFinite(sx) || !isFinite(sy)) return;
+      if (isFinite(hp) && hp <= 0) return;               // destroyed, and the record says so
+      var frac = isFinite(hp) ? Math.max(0, Math.min(1, hp / 500)) : 1;
+      var cx2 = plotX(sx).toFixed(1), cy2 = plotY(sy).toFixed(1), side = 4 + 5 * frac;
+      host.appendChild(svgEl("path", { d: "M" + cx2 + " " + (Number(cy2) - side) + "L" + (Number(cx2) + side) + " " +
+        cy2 + "L" + cx2 + " " + (Number(cy2) + side) + "L" + (Number(cx2) - side) + " " + cy2 + "Z",
+        fill: "rgba(255,237,121," + (0.25 + 0.55 * frac).toFixed(3) + ")", stroke: "rgba(6,8,5,.7)", "stroke-width": "1" }));
+      stageDot(host, { cx: cx2, cy: cy2, r: 0.1, fill: "none", stroke: "none" },
+        "Sinner's Sacrifice · " + (isFinite(hp) ? Math.round(hp) + " of 500 health" : "health not in the record") +
+        " · last seen " + fmtClock(rs.t));
+    });
+  }
+
   /* ---------------- minions: individual bodies, cut where an index is recycled ----------------
      Every family above is an aggregate: a centroid per bucket, faded by age, explicitly "not a body count". This one is
      the opposite — the companion's `minions` artifact is one row per body per second, `t, idx, team, x, y`, its
@@ -6104,9 +6292,11 @@
   var minionPool = [];
 
   function paintDemo(){
-    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: false };
+    var on = DEMO.ok ? DEMO_ON : { creeps: false, boss: false, neutral: false, hp: false, minions: true, ziplines: false,
+      stages: false };
     var sig = (DEMO.id || "-") + "|" + (on.creeps ? 1 : 0) + (on.boss ? 1 : 0) + (on.neutral ? 1 : 0) +
-      (on.hp ? 1 : 0) + (on.minions ? 1 : 0) + (on.ziplines ? 1 : 0) + "|" + bucketNow(30) + "|" + bucketNow(60);
+      (on.hp ? 1 : 0) + (on.minions ? 1 : 0) + (on.ziplines ? 1 : 0) + (on.stages ? 1 : 0) + "|" +
+      bucketNow(30) + "|" + bucketNow(60);
     if (sig === demoSig) return;
     demoSig = sig;
     // a lane front is strictly better than one dot per side: it is only skipped when the artifact has no cells at all
@@ -6118,6 +6308,7 @@
     // from the marker frame, because a clock at 8x with 1 Hz samples is a slideshow at this page's paint cadence
     paintDemoMinions(on.minions);
     paintDemoZiplines(on.ziplines);
+    paintDemoStages(on.stages);
   }
 
   /* The two blocks: team name, souls, K / D, structures standing, and six hero icons dimmed to .25 while that
@@ -6359,6 +6550,9 @@
       // resolution of the artifact itself (one row per body per second)
       if (DEMO_ON.minions) paintDemoMinions(true);
       if (DEMO_ON.ziplines) paintDemoZiplines(true);
+      /* the four dm4 families are 1 Hz samples too (the idol's trail moves every second), so they are driven from this
+         frame rather than only from the bucket gate in paintDemo — on their own signature, one rebuild per game second */
+      if (DEMO_ON.stages) paintDemoStages(true);
       if (DEMO_ON.fow) paintFow(true);
       if (Math.floor(clockT) % 2 === 0) paintAll();
     }
@@ -6748,8 +6942,23 @@
      One switch per family, over data that only exists when the companion answered. When it did not — or when the index
      arrived without that one family — the row goes .locked and its switch goes disabled rather than disappearing: a
      group that is absent reads as a bug, a group that says why it cannot work reads as a decision. */
+  /* ONE SWITCH, FOUR FAMILIES. `stages` is the Golden Idol's carrier, the rifts, the breakables and the shrines: four
+     layers that answer the same question (what is on the map that a player fights over), so they are one control rather
+     than four. It defaults OFF in DEMO_WANT above, and `demoWanted` keeps all four off the wire until it is on. */
   var DEMO_KEY_FAM = { creeps: ["creeps", "creepCells"], boss: ["creepsBoss"], neutral: ["neutrals"],
-    hp: ["objectives"], minions: ["minions"], ziplines: ["ziplines"], fow: ["fow"] };
+    hp: ["objectives"], minions: ["minions"], ziplines: ["ziplines"], fow: ["fow"],
+    stages: ["urn", "rift", "breakables", "sinnersSacrifice"] };
+  /* WHICH FAMILY IS BEHIND WHICH SWITCH, built back from the table above so the two cannot drift. */
+  function demoFamilyKey(id){
+    var keys = Object.keys(DEMO_KEY_FAM);
+    for (var i = 0; i < keys.length; i++) if (DEMO_KEY_FAM[keys[i]].indexOf(id) >= 0) return keys[i];
+    return "";
+  }
+  /* FAMILIES THAT ARE NOT FETCHED UNTIL THEIR SWITCH IS ON. `minions` was the first (1.3 MB for a layer of dots); the
+     four dm4 families are the next (2 181 + 22 507 + 3 034 + 8 053 bytes in the fixture, small but still four requests
+     nobody asked for). Every other layer keeps the behaviour it has always had — fetched, renamed by the index, drawn
+     when its switch is on — because changing that was not asked for and B.1's rule was about the two heavy ones. */
+  var DEMO_GATED = { minions: true, urn: true, rift: true, breakables: true, sinnersSacrifice: true };
   function renderDemoMenu(){
     var rows = document.querySelectorAll(".mrow[data-demo-row]"), i;
     /* AVAILABILITY, THEN INTENT, THEN THE KNOB — in that order, and the intent is never overwritten by a miss. The
@@ -6850,9 +7059,11 @@
       return;
     }
     var r = DEMO.rows || {}, bits = [];
-    ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines"].forEach(function(k){
+    ["creeps", "creepCells", "creepsBoss", "neutrals", "objectives", "minions", "ziplines",
+      "urn", "rift", "breakables", "sinnersSacrifice"].forEach(function(k){
       if (r[k]) bits.push(r[k].length + " " + ({ creeps: "trooper", creepCells: "cell", creepsBoss: "lane-boss",
-        neutrals: "neutral", objectives: "objective", minions: "minion sample", ziplines: "zip change" })[k]);
+        neutrals: "neutral", objectives: "objective", minions: "minion sample", ziplines: "zip change",
+        urn: "idol sample", rift: "rift", breakables: "breakable", sinnersSacrifice: "shrine sample" })[k]);
     });
     menuStat(note, (bits.length ? "Decoded " + bits.join(", ") + " rows" : "No layer rows are decoded yet") +
       (DEMO.why === "browser cache" ? " from this browser's cache" : "") +
@@ -9503,17 +9714,22 @@
      Twelve rows, one grid, every cell read at the playhead by the same readers the board uses (kdaAt, worthAt,
      sampleAt), so the two views cannot disagree about a match. A column header sorts; a row focuses; the seek button
      in the last cell walks that player's deaths, which is the timeline link a scoreboard needs. */
+  /* THE HEADER, AND THE TWO LABELS THAT COLLIDED. "SOULS" and "SOULS / MIN" sat side by side, both beginning with the
+     same word, at 8px with 1.3px of tracking — read at a glance that is one run of letters ("SOULS LVSRB" on the
+     owner's screen at 1800x1000). So the width column is "per min" (its title still says souls per minute, which is
+     what it is), no two labels share an opening word, and every header carries its full name and the sort hint in a
+     `title` — the cell can then be as short as it likes without losing the meaning. */
   var SB_COLS = [
-    { k: "hero", l: "player", cls: "l" },
-    { k: "lvl", l: "lv" },
-    { k: "kda", l: "k / d / a" },
-    { k: "net", l: "souls" },
-    { k: "spm", l: "souls / min" },
-    { k: "lh", l: "last hits" },
-    { k: "dn", l: "denies" },
-    { k: "dmg", l: "dmg" },
-    { k: "heal", l: "heal" },
-    { k: "taken", l: "taken" }
+    { k: "hero", l: "player", cls: "l", t: "the roster, in the order this table is sorted by" },
+    { k: "lvl", l: "lv", t: "level at the playhead" },
+    { k: "kda", l: "k / d / a", t: "kills, deaths and assists at the playhead" },
+    { k: "net", l: "souls", t: "net worth in souls at the playhead" },
+    { k: "spm", l: "per min", t: "souls per minute: net worth over the minutes played" },
+    { k: "lh", l: "last hits", t: "last hits at the playhead" },
+    { k: "dn", l: "denies", t: "denies at the playhead" },
+    { k: "dmg", l: "dmg", t: "hero damage dealt" },
+    { k: "heal", l: "heal", t: "healing done" },
+    { k: "taken", l: "taken", t: "damage taken" }
   ];
   var SB = { key: "net", dir: -1 };
   function sbNum(p, key, t){
@@ -9618,9 +9834,14 @@
           "\u2019s next death\">&#9654;</button></td></tr>";
     }).join("");
     host.innerHTML = '<table class="sbt"><thead><tr>' + SB_COLS.map(function(c){
+      /* the label is short on purpose; the title says what it counts and what clicking does, so a clipped or an
+         abbreviated head never costs a reader the meaning */
+      var hint = (c.t || c.l) + " \u00b7 click to sort by this column" +
+        (SB.key === c.k ? " (now " + (SB.dir > 0 ? "ascending" : "descending") + ")" : "");
       return '<th class="' + (c.cls || "") + (SB.key === c.k ? " on" : "") + (SB.dir > 0 ? " up" : "") +
-        '" data-sk="' + c.k + '">' + c.l + "</th>";
-    }).join("") + '<th class="l">&nbsp;</th></tr></thead><tbody>' + rows + "</tbody></table>";
+        '" data-sk="' + c.k + '" title="' + esc(hint) + '">' + c.l + "</th>";
+    }).join("") + '<th class="l" title="the death seeker: walks this player\u2019s deaths">&nbsp;</th></tr></thead><tbody>' +
+      rows + "</tbody></table>";
   }
   function paintTableClock(){
     var host = document.getElementById("sbWrap");
@@ -13279,6 +13500,7 @@
        DEMO_WANT for the same reason — a reader who turned troopers on expects them on for the next match. */
     RECORD.pending = "";
     posFrom("none");                 // the next match's positions are decided again by positionsFromRecord
+    stageSig = "";                   // and the dm4 layer is rebuilt for the new match's first second
     DEMO_LISTED = {};
     DEMO_LATE = { pending: null };
     /* AND THE CONTAINER GOES WITH THE MATCH. A demo.bin is held whole (3.2 MB for a 44-minute match) because its

@@ -999,14 +999,20 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
 .sbpick button:hover{color:var(--ink);border-color:var(--ink27)}
 
 .sbwrap{flex:1 1 auto;min-height:0;overflow:auto}
-.sbt{width:100%;border-collapse:collapse;font-family:var(--f-block);font-size:9.5px;letter-spacing:.7px}
+/* A HEAD CELL CLIPS ITSELF RATHER THAN OVERPRINTING ITS NEIGHBOUR. `border-collapse:separate` with no spacing, because
+   a sticky cell in a COLLAPSED table shares its borders and background with the neighbour it collapses against, and
+   Chromium can paint one over the other while the body scrolls — two labels in one box. Each row's own bottom border is
+   what draws the grid either way, so the table looks the same; `overflow:hidden` here is the second half of the same
+   guarantee: a label too long for its column is cut inside its own box, and its `title` carries the whole of it. */
+.sbt{width:100%;border-collapse:separate;border-spacing:0;font-family:var(--f-block);font-size:9.5px;letter-spacing:.7px}
 .sbt thead th{position:sticky;top:0;z-index:2;background:#0b0d09;border-bottom:1px solid var(--ink20);
   text-align:right;padding:6px 7px;font-weight:400;font-size:8px;letter-spacing:1.3px;text-transform:uppercase;
-  color:var(--ink27);cursor:pointer;white-space:nowrap;user-select:none}
+  color:var(--ink27);cursor:pointer;white-space:nowrap;user-select:none;overflow:hidden;text-overflow:ellipsis;
+  max-width:14ch}
 .sbt thead th:hover{color:var(--ink67)}
 .sbt thead th.on{color:var(--ink)}
-.sbt thead th.on::after{content:"\\25be";margin-left:3px;color:var(--brand)}
-.sbt thead th.up.on::after{content:"\\25b4"}
+.sbt thead th.on::after{content:"\25be";margin-left:3px;color:var(--brand)}
+.sbt thead th.up.on::after{content:"\25b4"}
 .sbt th.l,.sbt td.l{text-align:left}
 .sbt td{padding:5px 7px;text-align:right;color:var(--ink67);border-bottom:1px solid var(--ink03);white-space:nowrap}
 .sbt tbody tr{cursor:pointer}

@@ -167,6 +167,23 @@ Two shapes of row, and they are not interchangeable: a **bucket** row (`b` = buc
 bucket; a **time** row (`t` = seconds into the match) is an observation. `ziplines` and `items` are **changes**, not
 series — a row means "this became true at `t`", so a reader holds the last row per node/slot at or before the playhead.
 
+### The four appended at `dm4`
+
+`dm4` adds four families **after** the thirteen, as ids 13-16, so no existing id moved and a page that knows only the
+thirteen reads the same document and ignores the rest. Measured on the real parse of match 154432237 (17 artifacts, the
+box's own output):
+
+| family | `s` | rows | columns | what the columns can and cannot say |
+|---|---|---|---|---|
+| `urn` | 1 | 180 | `t, idx, slot, team, held_s, x, y` | the **carrier's** path while he holds the Golden Idol: `held_s` is how long the hold has run, x/y move with him. It is not the pedestal, and there is no pickup row. |
+| `rift` | 1 | 3 | `rift, t, announce_t, capture_t, expire_t, team, lane, x, y, z` | three a match, each with a lane and a window. A rift with no position is **absent**, not at (0,0). `expire_t` was `null` on all three of the measured match. |
+| `breakables` | 1 | 1 045 | `t, idx, kind, team, hp, x, y` | **placement and kind only.** `hp` is 1 and `team` is 2 on every row, and a broken prop stops being sent — so the break time is NOT observable and no destroyed state may be drawn. A prop can be sent more than once (365 repeated indices of 1 045 measured); the placement is the earliest row. |
+| `sinnersSacrifice` | 1 | 126 | `t, idx, kind, team, hp, x, y` | the shrines, health descending 500 → 400 → 300 → 200 → 100 → 1 → 0 and then re-arming for a new cycle. The reading is the latest row at or before the clock; a shrine at 0 is gone. |
+
+`kind` in the last two is a **numeric class id** (556541985, 1467120186, …), not a name: nothing in the document names it,
+so a page prints the id rather than inventing a word. All four are in the artifact frame (§6), so they are converted with
+the same `world = row - shift` as ziplines and creeps — drawn without that conversion they sit 1 075 units off the map.
+
 **These thirteen come from one body or thirteen files, and a reader must not care which.** When the document names a
 `bin` (§3a) the same bytes arrive in one request: 3 242 100 B in one round trip against 3 240 430 B in thirteen for the
 archived 44-minute match — measured, and the difference is framing and one header. The columns above describe the rows
@@ -175,7 +192,7 @@ every entry published before it existed has no `bin`.
 
 ## 5. The stamp, and what adding a family costs
 
-`stamp` (`dm3` today) is part of the path: `matches/<id>/dm3/`. It exists so a reader can never decode one grammar's
+`stamp` (`dm4` today) is part of the path: `matches/<id>/dm4/`. It exists so a reader can never decode one grammar's
 rows with another's. **A new family means a new stamp**, which means:
 
 - every match re-parses (2.2 MB kept per match, ~5 s of CPU each);
@@ -185,6 +202,12 @@ rows with another's. **A new family means a new stamp**, which means:
 
 So: a design that uses only the thirteen above works on the box today. A design that needs a fourteenth works against a
 local companion immediately, and for strangers only after a deploy.
+
+**APPENDING IS NOT MOVING.** `dm3` → `dm4` added four families at the end of the list, ids 13-16: the thirteen before
+them kept their ids, their `s` and their columns, so a reader compiled against `dm3`'s list still finds every family it
+knows in a `dm4` document. A page should read `demo.json`'s `families` and take what it recognises — which is what makes
+one deploy safe for old and new readers at once. What a bump *does* change is the cache key: `matches/<id>/dm4/`, so a
+`dm3` artifact set on disk is a miss rather than a mixed set.
 
 **A container is not a family, and it has its own stamp.** `demo.bin` carries `b: "db1"`; a layout change there bumps
 `b` and nothing else, and because a reader that does not know a stamp falls back to the per-family files, that bump can
@@ -196,15 +219,18 @@ archive can lag indefinitely — a `demo.json` without `bin` is a first-class st
 
 Coordinates are not one frame:
 
-- eight families (`board, minions, creeps, creepsBoss, neutrals, objectives, ziplines, fow`) are written in a frame that
-  is shifted from the map asset's, and must be converted once at decode:
+- twelve families (`board, minions, creeps, creepsBoss, neutrals, objectives, ziplines, fow`, and the four appended at
+  `dm4`: `urn, rift, breakables, sinnersSacrifice`) are written in a frame that is shifted from the map asset's, and must
+  be converted once at decode:
   `world = row - shift`, with `shift = [-1075.394, 1075.188]` from `demo.json`;
 - the map asset's **`objective_positions` is in the artifact frame**, while `neutral_camps` and `zipline_paths` match the
   converted rows (measured: within 40, 165 world units). The page therefore converts the objective table by
   `+50.01 / +50.00` plot units and nothing else.
 
 A design that skips this draws trails off the map by a constant and looks "almost right", which is the worst kind of
-wrong.
+wrong. The check that proves the conversion, from the `dm4` parse of 154432237: `rift` 1 carries `x = -8723.394` and
+`y = 1075.188`, the latter being the shift's own y, so the world point is `(-7648, 0)` — the neutral-width rifts sit on the
+map's axis at `x = +-7648`, which projects to plot `(144.3, 500)` and `(855.7, 500)`.
 
 ## 7. Ceilings and costs a page must respect
 
