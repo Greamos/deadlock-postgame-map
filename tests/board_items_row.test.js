@@ -52,11 +52,16 @@ const KIND = slice("  function kitKind(it){", "  /* The card's own sentence abou
 const FILL = slice("  function kitStrip(p, t){", "  /* THREE NUMBERS, THREE GLYPHS", "the strip");
 const TRIO = slice("  var TRIO = [", "  /* Rebuilding fourteen item images", "the three columns");
 const CARD = slice("  function cardHtml(p){", "  function renderResult(host){", "the board card");
+/* THE `you` CHIP: cardHtml calls youBadge(p.account) now, so the slice needs the real one — a stub would pass a
+   test of nothing. The identity it compares against is the page's own (`?you=`, then storage), stubbed empty
+   here, which is the state most readers are in. */
+const BADGE = slice("  function youBadge(account){", "  function steamChip(account, cls){", "the you chip");
 const BITS = slice("  function sampleBits(s, p){", "  function levelAt(p, t){", "the second line's words");
 
 const STUBS = `
   var BVIEW = "items", clockT = 0, DURATION = 1000, players = [];
   var LOCAL = { ok: false }, ART_LOCAL = true, API = "https://x/v1", CACHE_PREFIX = "2dps:";
+  var YOU_ID = "";
   var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, ITEM_ID_OF = {};
   var ICON_TABLE = null, iconsAsked = null;
   function esc(s){ return String(s === undefined || s === null ? "" : s)
@@ -92,7 +97,7 @@ function harness(opts) {
   const o = opts || {};
   const factory = new Function(
     "SAMPLE", "MARKS", "LOCAL_PATH",
-    STUBS + ICONS + "\n" + KIND + "\n" + KIT + "\n" + BITS + "\n" + FILL + "\n" + TRIO + "\n" + CARD +
+    STUBS + ICONS + "\n" + KIND + "\n" + KIT + "\n" + BITS + "\n" + FILL + "\n" + TRIO + "\n" + BADGE + "\n" + CARD +
     "\nreturn { cardHtml: cardHtml, kitStrip: kitStrip, kitFill: kitFill, kitHtml: kitHtml, trioHtml: trioHtml," +
     " kil: kil, trioNums: trioNums, ICONS: ICONS, TRIO: TRIO, KIT_ROW_MAX: KIT_ROW_MAX," +
     " setView: function(v){ BVIEW = v; }, setClock: function(t){ clockT = t; }," +
@@ -201,16 +206,22 @@ test("the other two modes and the Player tab are exactly as they were", () => {
 });
 
 test("the stylesheet still states the two-line contract, and nothing may wrap", () => {
-  assert.match(CSS, /\.bteam \.rows \.pc\{grid-template-rows:auto auto;overflow:hidden\}/,
+  /* TWO LINES, AND A 2px GAP BETWEEN THEM. The gap arrived with the owner's "the user name is too close to the images"
+     — it is spacing, not a third line, so the contract this pins is unchanged and only its text moved. */
+  assert.match(CSS, /\.bteam \.rows \.pc\{grid-template-rows:auto auto;overflow:hidden;row-gap:2px\}/,
     "a row is two lines, by construction");
   assert.match(CSS, /\.bteam \.rows \.pc \.kit,\.bteam \.rows \.pc \.mode\{display:none\}/,
     "the labelled rows stay hidden in every OTHER mode");
   const items = CSS.slice(CSS.indexOf(".bteam .rows .pc.it .line2"), CSS.indexOf(".bteam .rows .pc.it .marks"));
   assert.ok(items.length > 200, "the items-view rules are there");
-  assert.match(items, /display:flex;flex:1 1 auto;flex-direction:row/, "the strip is a ROW inside the line");
-  assert.match(items, /justify-content:flex-end/, "right-aligned, so the overflow clips the oldest");
+  /* THE STRIP IS A FIXED 130px WINDOW AT THE SEAM, packed newest-first, not a flex row that grows: the owner's
+     "the images on the right and left section dont line up" was two halves whose strips grew by different amounts. */
+  assert.match(items, /display:flex;flex:0 1 var\(--strip\);flex-direction:row-reverse/,
+    "the strip is a ROW inside the line, filling its own window");
+  assert.match(items, /justify-content:flex-end/, "packed against the seam, so the overflow clips the oldest");
   assert.match(items, /flex:0 0 auto/, "the three columns never shrink");
   assert.ok(!/flex-wrap:wrap/.test(items), "nothing on this line wraps");
-  assert.match(items, /height:18px/, "the line's height is fixed, so a build cannot push the next player down");
+  /* 22px since the art went to 20px chips: a line shorter than its chips clips them ("it still cuts off the images"). */
+  assert.match(items, /height:22px/, "the line's height is fixed, so a build cannot push the next player down");
   assert.match(items, /mask-size:contain/, "a provider mask is sized, not tiled");
 });

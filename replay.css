@@ -753,50 +753,45 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .bteam .hd i{width:7px;height:7px;flex:0 0 7px}
 .bteam.t1 .hd i{background:var(--amber)}
 .bteam.t2 .hd i{background:var(--sapphire)}
-.bteam .hd .v{margin-left:auto;color:var(--ink44)}
-/* ONE SET OF SLOT WIDTHS, MIRRORED. The right panel reads portrait, name, souls, kda, slack; the left panel reads
-   slack, kda, souls, name, portrait — the same four widths in the opposite order, so the two halves face the seam and
-   still land on the same lines as each other. The mirror is a second assignment of the SAME cells, never a second set of
-   widths: that difference is what made the halves drift.
-   The three text slots grow with --grow because the award chips and the stat line they end up beside grew: the row
-   that carries `.nums` and `.mk` is columns 2..5, and a band left at the old width would start clipping the third
-   chip on exactly the players who earned three. The slack column on the end absorbs it - it is the one that had room. */
-.bteam{--who:calc(132px*var(--grow));--net:calc(60px*var(--grow));--kda:calc(66px*var(--grow))}
-.bteam.t1 .hd{flex-direction:row-reverse}
-.bteam.t1 .hd .v{margin-left:0;margin-right:auto}
-.bteam .pc{grid-template-columns:var(--pcol) var(--who) var(--net) var(--kda) minmax(0,1fr)}
-.bteam .pc .face{grid-column:1;grid-row:1 / span 3}
-.bteam .pc .who{grid-column:2;grid-row:1;width:var(--who)}
-.bteam .pc .net{grid-column:3;grid-row:1;text-align:right}
-.bteam .pc .kda{grid-column:4;grid-row:1;text-align:left}
-/* THE SECOND LINE USES THE WHOLE ROW. It stopped at `2 / 5`, which is the three text columns — the `1fr` slack column
-   on the outside edge was not part of it, so the build strip and the award line ended in the middle while a third of
-   the row stood empty beside them (the owner's "the left half is empty"). `2 / -1` takes that column too; the portrait
-   is the only cell it may not cross, which is why the mirror starts at 1 and stops at 5. Nothing is re-ordered: the
-   strip, the three figures and the awards keep their `flex` contract, so the extra width goes to the strip, which is
-   the one part of the row that was being truncated — at the panel's 843px view each team gets ~417px, and the old span
-   left the strip about 84px, i.e. three of the eight items it is meant to show. */
-.bteam .pc .line2{grid-column:2 / -1;grid-row:2}
-.bteam .pc .kit{grid-column:2 / -1;grid-row:3}
-.bteam .pc .mode{grid-column:2 / -1;grid-row:3}
-/* the mirror: the same cells, assigned the other way round */
-.bteam.t1 .pc{grid-template-columns:minmax(0,1fr) var(--kda) var(--net) var(--who) var(--pcol)}
-.bteam.t1 .pc .face{grid-column:5}
-.bteam.t1 .pc .who{grid-column:4;align-items:flex-end}
-.bteam.t1 .pc .who .top{justify-content:flex-end}
-.bteam.t1 .pc .who .acct{text-align:right}
-.bteam.t1 .pc .net{grid-column:3;text-align:left}
-.bteam.t1 .pc .kda{grid-column:2;text-align:right}
-.bteam.t1 .pc .line2{flex-direction:row-reverse;grid-column:1 / 5}
-.bteam.t1 .pc .kit{grid-column:1 / 5}
-.bteam.t1 .pc .mode{grid-column:1 / 5}
-.bteam.t1 .pc .nums{text-align:right}
-.bteam.t1 .pc .marks{margin-left:0;margin-right:auto}
-.bteam.t1 .pc .kit{align-items:flex-end}
-.bteam.t1 .pc .krow{flex-direction:row-reverse}
-.bteam.t1 .pc .krow b{text-align:right}
-.bteam.t1 .pc .krow .bk{justify-content:flex-end}
-.bteam.t1 .pc .mode{flex-direction:row-reverse}
+/* the count sits at the header's outer edge: `inline-start` is the seam side, so the same declaration puts it at the
+   far end of both halves, and the left half needs nothing but a direction to turn round */
+.bteam .hd .v{margin-inline-start:auto;color:var(--ink44)}
+.bteam.t1 .hd{direction:rtl}
+/* ---------------- THE ROW IS WRITTEN ONCE, AND READ FROM THE SEAM OUTWARD ----------------
+   Both halves are ONE row, and the row is written once. From the centre line outward it reads:
+
+       strip  ·  K/D/A  ·  souls  ·  name  ·  portrait
+       (seam)                                (outer edge)
+
+   and the left half is that row reflected about the seam. The reflection is a single `direction:rtl`, not a second
+   assignment of the same cells. That is what makes it provable instead of hopeful: grid tracks are laid out along the
+   inline axis, a flex row follows the same axis, `text-align:start` and `flex-start` both resolve against it, and
+   `margin-inline-start` is the same side in both. So every track width, gutter, alignment and packing side in the left
+   half is the SAME declaration as the right half's, read the other way round — three times these halves drifted apart
+   because each was a hand-written mirror of the other, and there is nothing left here to drift.
+   THE WIDTHS ARE TWO NUMBERS, and they are the same two on both sides: `--strip` is 130px — six 20px chips on a 2px
+   gutter, the ceiling the owner set — and `--who`/`--net`/`--kda` are the three text slots grown with `--grow`. The
+   portrait owns the LAST track, so it is pinned to the outer edge in both halves; the name's track takes the slack
+   (`minmax(--who, 1fr)`), so the figures and the strip stay pinned to the seam at every panel width, and the space a
+   short name does not use collects in front of the portrait rather than in the middle of the row.
+   `text-align:start` is the whole alignment rule: it is left on the right half and right on the left half, which is
+   what "each line reads outward from the middle" means. Nothing in this block is left- or right-aligned by hand. */
+.bteam{--who:calc(132px*var(--grow));--net:calc(60px*var(--grow));--kda:calc(66px*var(--grow));--strip:130px}
+.bteam .pc{grid-template-columns:var(--kda) var(--net) minmax(var(--who),1fr) var(--pcol);text-align:start}
+.bteam .pc .kda{grid-column:1;grid-row:1;text-align:start}
+.bteam .pc .net{grid-column:2;grid-row:1;text-align:start}
+.bteam .pc .who{grid-column:3;grid-row:1}
+.bteam .pc .face{grid-column:4;grid-row:1 / span 3}
+/* THE SECOND LINE IS THE SAME THREE TEXT TRACKS, so the strip's box and the figures begin on the column's one vertical
+   line, and the portrait's track is the only cell the line may not cross. `1 / 4` is the first three tracks in the
+   inline direction — in the left half those are the three tracks on the seam side, unchanged. */
+.bteam .pc .line2{grid-column:1 / 4;grid-row:2}
+.bteam .pc .kit{grid-column:1 / 4;grid-row:3}
+.bteam .pc .mode{grid-column:1 / 4;grid-row:3}
+/* THE MIRROR. One line, and it is the only difference between the two halves anywhere in this file: the grid's tracks,
+   the row's cell order, the strip's packing side and the figures' alignment all turn round together. A rule that needs
+   to be written for `.bteam.t1` as well as for the base is a rule that can drift, so there are none. */
+.bteam.t1 .pc{direction:rtl}
 /* one line per cell, always: an award line or a damage line that wraps is what made two cards of the same team
    different heights */
 .pc .line2{white-space:nowrap;overflow:hidden}
@@ -835,51 +830,63 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    ORDER AND TRUNCATION, which is the whole contract: the strip is `flex:1 1 auto` and right-aligned, so when the panel
    is narrow the overflow is clipped at the START of the strip (the oldest purchase leaves first); the three columns and
    the award chips are `flex:0 0 auto`, so they never shrink and never move; `flex-wrap` is never `wrap`. */
-.bteam .rows .pc.it .line2{flex-wrap:nowrap;overflow:hidden;height:22px}
-.bteam .rows .pc.it .kit{display:flex;flex:1 1 auto;flex-direction:row;min-width:0;margin:0;gap:0;overflow:hidden;
-  justify-content:flex-end;
-  /* THE SAME CEILING ON BOTH SIDES, so the two halves line up: six chips of 20px and their 2px gutters is 130px, and a
-     strip that may grow past that is one that clips a different amount in each half — the owner's "the images on the
-     right and left section dont line up". A build longer than six still shows its last six, which is the rule the row
-     already had (the oldest purchase leaves first). */
-  max-width:130px}
+.bteam .rows .pc.it .line2{flex-wrap:nowrap;overflow:hidden;height:22px;gap:6px;justify-content:flex-start}
+/* THE STRIP IS A 130px WINDOW PINNED TO THE SEAM. `flex:0 1 var(--strip)` fixes its width, so EVERY row's strip box
+   occupies the same 130px from the centre line and the figures and awards beyond it land on the same vertical line in
+   all twelve rows — the owner's "chips in a tidy column rather than trailing off": a two-item build leaves a short
+   strip and a full one fills it, and neither moves anything else. It may shrink (never grow) when the panel is narrower
+   than the three blocks need, and it is the only thing on this line that may.
+   `row-reverse` + `flex-end` is what puts the NEWEST chip against the seam and lets the oldest fall off the outer end:
+   the strip reads outward from the middle like everything else on the row, and a build longer than six sheds its
+   earliest purchases instead of its latest. `direction` turns both of those round in the left half with no extra rule.
+   THE GUTTER IS A `gap`, NOT A `margin-left`: 6 x 20 + 5 x 2 is exactly 130, so six chips fill the ceiling with no
+   clipped edge, and a margin would have pushed the first chip 2px further from the seam in one half than the other. */
+.bteam .rows .pc.it .kit{display:flex;flex:0 1 var(--strip);flex-direction:row-reverse;min-width:0;margin:0;gap:2px;
+  overflow:hidden;justify-content:flex-end}
 /* the strip's own art rules live under `.krow .bk` for the Player tab, so a row's inline copy states them again: the
    mask needs its size and position or a provider mask tiles, and a sold item is dimmed here for the same reason */
 .bteam .rows .pc.it .kit .it,.bteam .rows .pc.it .kit .ph{width:20px;height:20px;flex:0 0 20px;display:block;
-  margin-left:2px;object-fit:contain;background-color:var(--ink06);border:1px solid var(--ink11)}
-/* THE ART WE NOW CARRY IS 64px AND SQUARE, so 22px is the size it deserves; 15px was chosen for a mask that had one
-   colour and no edges to lose. `contain` stays, because a provider mask and a coloured webp must both fit the box
-   without being cropped — "the images are cut off" was a 15px box with a 1px gutter between neighbours. */
+  margin:0;object-fit:contain;background-color:var(--ink06);border:1px solid var(--ink11)}
+/* THE ART WE NOW CARRY IS 64px AND SQUARE, which is what makes a 20px box honest: at a 2px gutter the chip is 90% of
+   the space it is given and the art is still whole. `contain` stays, because a provider mask and a coloured webp must
+   both fit the box without being cropped — "the images are cut off" was a 15px box with a 1px gutter. */
 .bteam .rows .pc.it .kit .it{background-color:transparent;border:0;
   -webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;
   -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;
-  /* THE ART WE NOW CARRY IS 64px, 22-26px boxes show it, and nothing about it may be cropped: `contain` on both the
+  /* THE ART WE NOW CARRY IS 64px, a 20px box shows it, and nothing about it may be cropped: `contain` on both the
      img path and the `<i>` background path, centred, so a wide mask and a square webp both sit whole in the box.
      The rounded corner is there because these are game icons, not swatches. */
   object-fit:contain;object-position:center;background-size:contain;background-position:center;border-radius:3px}
 .bteam .rows .pc.it .kit .sold{opacity:.32}
 .bteam .rows .pc.it .kit .none{display:none}
-/* the three columns: glyph, figure, glyph, figure — a section of its own, so it reads as one block at the line's end */
+/* the three columns: glyph, figure, glyph, figure — a section of its own, so it reads as one block between the strip
+   and the awards rather than as three loose numbers */
 .bteam .rows .pc.it .d3{display:flex;flex:0 0 auto;align-items:center;gap:5px;overflow:hidden}
 .bteam .rows .pc.it .d3 .tk{display:flex;align-items:center;gap:2px;flex:0 0 auto;color:var(--ink67)}
 .bteam .rows .pc.it .d3 .tk .ic{width:10px;height:10px;flex:0 0 10px;display:block}
 .bteam .rows .pc.it .d3 .tk b{font-family:var(--f-block);font-size:calc(8px*var(--grow));letter-spacing:.4px;font-weight:400;
   color:var(--ink67);font-variant-numeric:tabular-nums;white-space:nowrap}
-.bteam .rows .pc.it .marks{margin-left:6px;flex:0 0 auto}
+/* the awards are the third block on the line: their gutter is the line's own `gap`, so the three blocks are evenly
+   spaced and the awards sit at the OUTER end of the strip's line, never against the seam */
+.bteam .rows .pc.it .marks{margin-inline-start:0;flex:0 0 auto}
 /* A NARROWER PANEL SHRINKS THE BLOCK BEFORE THE BUILD DISAPPEARS. The strip is what truncates, but a 10px glyph and an
    8px figure are generous at 1400px and below, where the rail takes 306px and the two team columns split the rest — on
    the in-game panel this buys the three columns room for about two more item slots. Measured nowhere but the geometry
    is arithmetic: 3 cells x (glyph + gap + 3 characters) + 2 gaps. */
+/* A NARROWER PANEL SHRINKS THE BLOCK BEFORE THE BUILD DISAPPEARS. The strip is what truncates, but a 10px glyph and an
+   8px figure are generous at 1400px and below, where the rail takes 306px and the two team columns split the rest — on
+   the in-game panel this buys the three columns room for about two more item slots. Measured nowhere but the geometry
+   is arithmetic: 3 cells x (glyph + gap + 3 characters) + 2 gaps. Every value here is a GAP: nothing in this block is
+   side-specific, so both halves shrink by the same amount. */
 @media (max-width: 1400px){
   .bteam .rows .pc.it .line2{gap:5px}
   .bteam .rows .pc.it .d3{gap:3px}
   .bteam .rows .pc.it .d3 .tk{gap:1px}
   .bteam .rows .pc.it .d3 .tk .ic{width:9px;height:9px;flex:0 0 9px}
-  .bteam .rows .pc.it .marks{margin-left:3px}
 }
 .pc{display:grid;grid-template-columns:var(--pcol) minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;gap:2px 9px;
   align-content:center;align-items:center;width:100%;flex:0 0 auto;min-height:0;overflow:hidden;
-  text-align:left;padding:4px 10px;border:0;
+  text-align:start;padding:4px 10px;border:0;
   border-bottom:1px solid var(--ink03);background:transparent;color:var(--ink67);cursor:pointer;font-family:var(--f-sans)}
 .pc:hover{background:var(--ink03);color:var(--ink)}
 .pc .face{grid-row:1 / span 2;width:var(--face);height:var(--face);border-radius:50%;display:block;object-fit:cover;
@@ -903,7 +910,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .who i{font-family:var(--f-block);font-size:8.5px;letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
   font-style:normal;white-space:nowrap}
 .pc .kda{font-family:var(--f-block);font-size:9.5px;letter-spacing:.6px;color:var(--ink67);white-space:nowrap}
-.pc .net{font-family:var(--f-display);font-size:14px;letter-spacing:.4px;color:var(--ink);white-space:nowrap;text-align:right}
+.pc .net{font-family:var(--f-display);font-size:14px;letter-spacing:.4px;color:var(--ink);white-space:nowrap;text-align:start}
 .pc .line2{grid-column:2 / -1;display:flex;align-items:center;gap:8px;min-width:0}
 .pc .nums{font-family:var(--f-block);font-size:calc(8px*var(--grow));letter-spacing:1px;text-transform:uppercase;color:var(--ink27);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -933,7 +940,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .krow.ab .sold{opacity:.24}
 /* an empty row keeps its height so the two panels' icon rows sit on one line all the way down */
 .pc .krow .bk .none{font-family:var(--f-block);font-size:8px;color:var(--ink20)}
-.pc .marks{display:flex;gap:4px;margin-left:auto}
+.pc .marks{display:flex;gap:4px;margin-inline-start:auto}
 
 /* The other two things a row can show: one stacked bar and one line of labels, in the row's own grammar.
    A slice is a source of souls, or a type of damage, and the whole of it is in the row's title. */
@@ -945,7 +952,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   color:var(--ink44);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc .mnum{flex:0 0 auto;font-family:var(--f-display);font-size:12px;letter-spacing:.4px;color:var(--ink);white-space:nowrap}
 .pc .mnum small{display:block;font-family:var(--f-block);font-size:6.5px;letter-spacing:1.1px;text-transform:uppercase;
-  color:var(--ink20);text-align:right}
+  color:var(--ink20);text-align:end}
 .pc /* a season bar row: name, share, count, win rate, line */
 .dhead .mvp,.dcard .mvp{font-family:var(--f-block);font-size:7.5px;letter-spacing:1.2px;border:1px solid var(--ink11);
   padding:1px 4px;color:var(--gold)}
