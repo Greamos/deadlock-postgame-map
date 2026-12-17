@@ -170,6 +170,7 @@
         var g = document.getElementById(LAYERS[sw.dataset.layer]);
         if (g) g.style.display = want ? "" : "none";
       });
+      paintCampKey();                           // the camps layer may have been on last time
       if (u.layers.season) seasonEnsure();      // it was on last time, so build it again
     }
     if (typeof u.heat === "boolean"){
@@ -251,6 +252,74 @@
       return false;
     }).catch(function(){ return false; });
     return iconsAsked;
+  }
+
+  /* ---------------- what a neutral camp is worth ----------------
+     /v1/assets/map publishes 51 camp slots with a `kind` (vault 11, strong 11, medium 25, weak 4) and a position, and
+     nothing anywhere on this page says what one is worth. /v1/assets/npc-units does: 97 units, 48 with `gold_reward`,
+     and the tier is named in `neutral_type` (measured 2026-12-17: NEUTRAL_NPC_WEAK "Gutter Ghoul I" 142 HP / 43 gold,
+     NORMAL 354 / 85, STRONG 1 246 / 189, NEUTRAL_SINNERS_SACRIFICE 500 / 155).
+     THE TIER IS THE JOIN, AND ONLY THE TIER. Fifteen units carry each of the three types — the same camp in three
+     creature families (trooper, drain creature, rooftop pigeon) prices identically — so a camp is priced by its kind
+     and never by a name this page would have to invent. `vault` is NOT mapped: no unit carries a vault type and
+     `neutral_base` (89 gold, no type, no name) is not evidence, so a vault camp shows no price rather than a wrong one.
+     Same shape as the item-icon manifest: one same-origin file, fetched once, no retry, and a miss leaves the page
+     exactly as it was — circles, no price. */
+  var NPC_UNITS = null, npcAsked = null;
+  var CAMP_TIER = { weak: "weak", medium: "medium", strong: "strong" };
+  function campPrice(kind){
+    if (!NPC_UNITS || !NPC_UNITS.tiers) return null;
+    var t = CAMP_TIER[kind];
+    return t && NPC_UNITS.tiers[t] ? NPC_UNITS.tiers[t] : null;
+  }
+  function ensureNpcUnits(){
+    if (npcAsked) return npcAsked;
+    npcAsked = Promise.resolve().then(function(){
+      return fetchIn(VENDORED.npc, {}, 6000, "the page's own camp prices");
+    }).then(function(r){ return r.ok ? r.json() : null; }).then(function(doc){
+      if (doc && doc.tiers && typeof doc.tiers === "object"){
+        NPC_UNITS = doc;
+        if (ASSET && ASSET.neutral_camps) drawCamps(ASSET.neutral_camps);   // the titles can be filled in now
+        paintCampKey();
+        return true;
+      }
+      return false;
+    }).catch(function(){ return false; });
+    return npcAsked;
+  }
+  /* WHAT A CAMP IS WORTH, IN WORDS. One sentence per tier, used for the circle's own <title> (which is also its
+     accessible name) and for the key under the map — so hover, screen reader and legend cannot say different things. */
+  function campWords(kind){
+    var p = campPrice(kind);
+    if (!p) return "";
+    return p.name + " camp \u00b7 " + p.gold_reward + " gold \u00b7 " + thousands(p.max_health) + " HP";
+  }
+  /* THE KEY IS ONE LINE AND ONLY WHILE THE CAMPS LAYER IS ON, because the default map is not the place to price 51
+     dots. It says the three tiers in the order the map's own kinds run, and its title spells them out. */
+  function paintCampKey(){
+    var el = document.getElementById("legendCamps");
+    if (!el) return;
+    /* ONE LINE, AND ONLY WHILE THE CAMPS LAYER IS ON: the prices are a property of the layer being drawn, and printed
+       under a map with the layer off they would be a legend for nothing. The switch below calls this on every toggle. */
+    var layer = document.querySelector('.sw[data-layer="camps"]');
+    var kinds = ["weak", "medium", "strong"], bits = [], words = [];
+    for (var i = 0; i < kinds.length; i++){
+      var p = campPrice(kinds[i]);
+      if (!p) continue;
+      bits.push(p.gold_reward);
+      words.push(campWords(kinds[i]));
+    }
+    if (!bits.length || !(layer && layer.classList.contains("on"))){
+      el.classList.add("off");            // the same idiom the trooper and zip keys use: a legend entry that is not drawn
+      el.textContent = "";
+      el.title = "";
+      return;
+    }
+    el.classList.remove("off");
+    el.textContent = "Camps " + bits.join(" \u00b7 ") + " g";
+    el.title = "What a neutral camp is worth, from /v1/assets/npc-units: " + words.join("; ") +
+      ". A camp's tier comes from the map asset's own kind, and a vault camp is not priced because that route " +
+      "publishes no vault unit.";
   }
 
   /* The item table, on first use. A kill row that resolves to a real ability needs it; nothing else does. It is one
@@ -724,16 +793,33 @@
 
   /* And the same question for the item slots: how many the two tables resolved, how many slots drew the page's own
      coloured file, how many fell back to the provider's mask, and how many are a bare placeholder. Three numbers, in
-     that order, because "the icons do not render" has three different causes and only the split says which one. */
+     that order, because "the icons do not render" has three different causes and only the split says which one.
+     WHERE THE SLOTS ARE NOW. The build used to live in `.bk` under its own labelled row on the card; since the row
+     change it lives in the scoreboard row's second line (`.pc.it .line2 .kit`) and the Player tab still has its own
+     `.dkit`. The counters were left pointing at `.bk`, which existed nowhere, so `?art=1` reported 0/0/0 over a map
+     full of icons — a diagnostic that says "nothing drawn" about every page is worse than no diagnostic. So both
+     homes are counted, and the two that matter separately: the row is what the owner looks at, the card is the big
+     view. `ph` counts the lettered box too (`kitPh` is a `.ph`), which is the case "the table knows this item and the
+     file did not arrive" — the third number is "neither art nor a name", so it is counted on its own. */
   setTimeout(function(){
     var note = artLog;
-    function slots(){
-      return document.querySelectorAll(".bk img.it").length + "/" + document.querySelectorAll(".bk i.it").length +
-        "/" + document.querySelectorAll(".bk .ph").length;
+    function slots(sel){
+      var host = document.querySelectorAll(sel);
+      var img = 0, mask = 0, none = 0, letter = 0;
+      for (var i = 0; i < host.length; i++){
+        img += host[i].querySelectorAll("img.it").length;
+        mask += host[i].querySelectorAll("i.it").length;
+        var ph = host[i].querySelectorAll(".ph");
+        for (var j = 0; j < ph.length; j++){ if (ph[j].getAttribute("style")) letter++; else none++; }
+      }
+      return img + "/" + mask + "/" + none + (letter ? " (+" + letter + " lettered)" : "");
+    }
+    function slotsAll(){
+      return "row " + slots(".pc.it .line2 .kit") + " \u00b7 card " + slots(".dkit");
     }
     try {
       note("items: before keys=" + Object.keys(ITEM_BY_ID).length + " asked=" + (itemsAsked ? "yes" : "no") +
-        " local=" + (ICON_TABLE ? Object.keys(ICON_TABLE).length : "none") + " img/mask/ph=" + slots());
+        " local=" + (ICON_TABLE ? Object.keys(ICON_TABLE).length : "none") + " img/mask/ph=" + slotsAll());
     } catch (e) { return; }
     // THE LOAD ITSELF, REPORTED. If it resolves true and the table is still empty, absorbItems is the bug; if it
     // resolves false, the request is; and if the slots do not change, the repaint is.
@@ -746,7 +832,7 @@
       note("items: shape=" + shape + " keys0=" + head + " id0=" + id0 + " table=" + Object.keys(ITEM_BY_ID).length);
       absorbItems(list);
       note("items: after absorb table=" + Object.keys(ITEM_BY_ID).length + " local=" +
-        (ICON_TABLE ? Object.keys(ICON_TABLE).length : "none") + " img/mask/ph=" + slots());
+        (ICON_TABLE ? Object.keys(ICON_TABLE).length : "none") + " img/mask/ph=" + slotsAll());
     }).catch(function(e){ note("items: fetch threw " + e); });
   }, 8000);
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0, store: 0 };
@@ -757,9 +843,14 @@
   // max-age: a table refreshed on the origin is invisible to a panel that fetched it a minute ago, which is how a
   // published fix looked exactly like the bug it fixed. Moving this number with the scripts is what makes a
   // release a release.
-  var ASSET_V = "194";   // 194: the item-icon manifest joins the three tables, so the bust moves with it
+  var ASSET_V = "195";   // 195: the camp prices and the rank tiers join the tables beside the page
   var VENDORED = { map: "assets/map.json?v=" + ASSET_V, heroes: "assets/heroes.json?v=" + ASSET_V,
-                   items: "assets/items.json?v=" + ASSET_V, icons: "assets/item_icons.json?v=" + ASSET_V };
+                   items: "assets/items.json?v=" + ASSET_V, icons: "assets/item_icons.json?v=" + ASSET_V,
+                   npc: "assets/npc_units.json?v=" + ASSET_V,
+                   /* THE RANK TIERS COME FROM THE SAME PLACE, so `getJSON(API + "/assets/ranks")` — which bundledPath
+                      answers before it ever probes the companion — reads a file beside the page and the provider is
+                      never asked for a document of twelve names. */
+                   ranks: "assets/ranks.json?v=" + ASSET_V };
   function bundledPath(url){
     if (url.indexOf(API + "/assets/") !== 0) return "";
     return VENDORED[url.slice((API + "/assets/").length)] || "";
@@ -1926,9 +2017,21 @@
     (camps || []).forEach(function(camp){
       if (camp.left_relative === undefined) return;
       var vault = camp.kind === "vault";
-      gCamps.appendChild(svgEl("circle", { cx: camp.left_relative * 1000, cy: camp.top_relative * 1000,
-        r: vault ? 6 : 4, fill: "rgba(174,170,148,.45)" }));
+      var dot = svgEl("circle", { cx: camp.left_relative * 1000, cy: camp.top_relative * 1000,
+        r: vault ? 6 : 4, fill: "rgba(174,170,148,.45)" });
+      /* WHAT THIS DOT IS WORTH, on the dot itself and nowhere else: an SVG <title> is the browser's own tooltip AND the
+         element's accessible name, so hover and a screen reader get the same sentence and the default map gains no
+         text. A camp whose tier carries no price (a vault) keeps the title it always had — its kind — rather than a
+         number nobody published. */
+      var words = campWords(camp.kind);
+      if (words){
+        var t = document.createElementNS("http://www.w3.org/2000/svg", "title");
+        t.textContent = words;
+        dot.appendChild(t);
+      }
+      gCamps.appendChild(dot);
     });
+    paintCampKey();
   }
 
   /* WHICH MATCH THIS DOCUMENT IS, said where the game's panel can hear it.
@@ -2320,18 +2423,16 @@
         if (fams[i].id === "heroDamage") damage = fams[i];
       }
       if (!board) throw new Error("the replay's index lists no board family for this match");
-      var store = src.mode === "store";
+      /* THE SAME SEAM THE LAYERS USE (demoFamilyBytes): the container when the match names one, the family's own file
+         otherwise — so the record and the layers cannot disagree about where a byte came from. */
       var take = function(f, optional){
         if (!f) return Promise.resolve(null);
-        // the base that answered owns these bytes; a path of the other source's shape is a miss, not a fetch
-        var url = demoArtifactUrl(src, src.id, f.artifact);
-        if (!url) return Promise.reject(new Error(f.id + " names a path the source that answered cannot serve"));
-        var ask = store ? fetchIn(url, { mode: "cors" }, STORE_DOC_MS, "the " + f.id + " artifact")
-                        : localAnswer(url, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "the " + f.id + " artifact");
-        return ask.then(function(r){
-          if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
-          return r.arrayBuffer();
-        }).then(function(buf){ return { id: f.id, buf: buf, optional: optional !== false }; });
+        return demoFamilyBytes(src, f).then(function(got){
+          // a path of the other source's shape is a miss, not a fetch — demoFamilyBytes says so with no bytes at all
+          if (got.buf === null || got.buf === undefined)
+            throw new Error(f.id + " names a path the source that answered cannot serve");
+          return { id: f.id, buf: got.buf, optional: optional !== false };
+        });
       };
       // The board is the record and its absence is fatal; the build, the deaths, the result and the damage are optional
       // parts of it, because a match whose item stream, death feed, result row or damage family is missing is still a
@@ -2535,6 +2636,9 @@
       drawStructures(assets.objective_positions);
       drawZiplines(assets.zipline_paths);
       drawCamps(assets.neutral_camps);
+      /* THE PRICES ARE A FILE BESIDE THE PAGE, NOT A PROVIDER CALL: asked for here, once, and the circles are redrawn
+         with their titles when it lands (ensureNpcUnits). Until then the camps are exactly the circles they were. */
+      ensureNpcUnits();
       buildLanes(assets.objective_positions);
       buildObjectives(info, assets.objective_positions);
       MID_BOSS = (info.mid_boss || []).slice();
@@ -3226,24 +3330,155 @@
     });
   }
 
+  /* ---------------- ONE BODY INSTEAD OF THIRTEEN: `demo.bin` ----------------
+     THE BOX'S OTHER HALF. A new box publishes `/match/<id>/demo.bin` and names it from `demo.json` as
+     `"bin": {"artifact": "/match/<id>/demo.bin", "b": "db1"}`; the file is
+
+         [0..4]          u32 BIG-endian: the header's own length in bytes
+         [4..4+hlen]     the header, UTF-8 JSON
+         [4+hlen..]      the family payloads, concatenated in the header's `families` order
+
+     and the header is the match's own demo.json with `bin` REMOVED, `"b": "db1"` ADDED, and every family given `off`
+     (bytes from the first payload byte) and `len`. `bytes` keeps its old meaning, so the two documents agree about what
+     a family weighs. For the archived 44-minute match that is 3 242 100 B in one round trip against 3 240 430 B in
+     thirteen — the same bytes, one request, which is the latency half of what the owner asked for.
+
+     THE PREFIX IS WHY THIS PARSE IS FOUR BYTES AND NOT A JSON SCANNER. The payloads are parquet and contain `}` bytes,
+     so "read until the document balances" is a parser sitting on a container, and one a payload could in principle
+     confuse. A length is a length. `tests/demo_bin.test.js` builds a body whose first payload contains braces and a
+     quoted `"q": 9` to prove nothing here scans for the end of the JSON.
+
+     WHAT IS REFUSED, AND WHAT HAPPENS THEN. Three states are a MISS and each falls back to the per-family files, which
+     are unchanged and still present: a `demo.json` with no `bin` at all (every archive entry published before this file
+     existed, and every picked file set), a `bin.b` this page does not know (a future layout), and a body that does not
+     hold up — a 404, a header that will not parse or whose own `b` disagrees, a family with no `off`/`len`, or a slice
+     that runs past the end of the body. A truncated body is worse than no body, because its offsets still decode.
+
+     NOTHING ABOUT DECODING CHANGES. A slice is an ArrayBuffer and goes to `decodeEach` → `parquetRows` exactly as a
+     per-family download did, which is the property that lets both paths be served from one folder at once. */
+  var BIN_STAMP = "db1";
+  var BIN_CACHE = {};          // mode|base|id -> the one promise for that container, shared by both byte readers
+  function demoBinNamed(src){
+    var b = src && src.man && src.man.bin;
+    return !!(b && b.artifact && String(b.b || "") === BIN_STAMP);
+  }
+  /* THE WHOLE CONTAINER, ONCE. `{ ok: true, at, slices }` or `{ ok: false, why }`; never a half-read. Both readers of
+     demo bytes (demoArtifacts for the layers, boardDocument for the record) call this, and it is memoised per source and
+     match so they share one request rather than making two. */
+  function demoBinOpen(src){
+    if (!demoBinNamed(src)) return Promise.resolve({ ok: false, why: "no bin named" });
+    var key = String(src.mode) + "|" + String(src.base) + "|" + String(src.id);
+    if (BIN_CACHE[key]) return BIN_CACHE[key];
+    var url = demoArtifactUrl(src, src.id, src.man.bin.artifact);
+    if (!url){
+      BIN_CACHE[key] = Promise.resolve({ ok: false, why: "the bin's path is the other source's shape" });
+      return BIN_CACHE[key];
+    }
+    var ask = src.mode === "store"
+      ? fetchIn(url, { mode: "cors" }, STORE_DOC_MS, "demo.bin")
+      : localAnswer(url, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "demo.bin");
+    BIN_CACHE[key] = ask.then(function(r){
+      if (!r.ok) throw new Error("demo.bin HTTP " + r.status);
+      return r.arrayBuffer();
+    }).then(function(buf){
+      return demoBinSay(demoBinSplit(buf), buf.byteLength);
+    }).catch(function(e){
+      return demoBinSay({ ok: false, why: String((e && e.message) || e) }, 0);
+    });
+    return BIN_CACHE[key];
+  }
+  /* ONE LINE IN THE CHANNEL THE PANEL LOGS (console.log reaches the game's own log), so a reader can tell a
+     one-request open from a fallback without opening a devtools window: the byte count and the family count when it
+     worked, and the sentence that says which rule bit when it did not. Said on both paths, because "the box served a
+     404" is exactly the case a reader needs named. */
+  function demoBinSay(open, bytes){
+    try {
+      if (window.console && console.log) console.log(open.ok
+        ? "demo.bin: one request, " + bytes + " B, " + Object.keys(open.slices).length + " families"
+        : "demo.bin refused (" + open.why + "): reading the per-family files");
+    } catch (e) { /* no console */ }
+    return open;
+  }
+  /* THE SPLIT, AS A PURE FUNCTION OF THE BYTES, so the test can drive it without a network or a DOM. */
+  function demoBinSplit(buf){
+    var all = new Uint8Array(buf);
+    if (all.length < 4) return { ok: false, why: all.length + " bytes is shorter than the prefix" };
+    var hlen = ((all[0] << 24) | (all[1] << 16) | (all[2] << 8) | all[3]) >>> 0;
+    var end = 4 + hlen;
+    if (all.length < end) return { ok: false, why: "the header says " + hlen + " bytes and the body carries " +
+      (all.length - 4) };
+    var head = null;
+    try {
+      /* THE HEADER IS UTF-8, AND IT CARRIES PLAYER NAMES, which are not ASCII. `String.fromCharCode` over the raw bytes
+         would mangle a multi-byte name and could fail the parse on a file whose only fault is a nick with an accent, so
+         a real decoder does the job and the byte-wise read is only the fallback. */
+      var text;
+      if (typeof TextDecoder !== "undefined"){
+        text = new TextDecoder("utf-8").decode(all.subarray(4, end));
+      } else {
+        var bytes = all.subarray(4, end), parts = [];
+        for (var b0 = 0; b0 < bytes.length; b0 += 8192)
+          parts.push(String.fromCharCode.apply(null, bytes.subarray(b0, b0 + 8192)));
+        text = parts.join("");
+      }
+      head = JSON.parse(text);
+    }
+    catch (e) { return { ok: false, why: "the header is not JSON (" + ((e && e.message) || e) + ")" }; }
+    if (!head || String(head.b || "") !== BIN_STAMP)
+      return { ok: false, why: "the header's stamp is " + String((head && head.b) || "missing") + ", not " + BIN_STAMP };
+    var fams = head.families;
+    if (!fams || !fams.length) return { ok: false, why: "the header names no families" };
+    /* THE OFFSETS MUST ACCOUNT FOR THE WHOLE BODY. A family with no `off`/`len`, or one that runs past the end, means
+       the header and the bytes disagree — and a body short by one family is exactly that (its file is a 404, so the
+       box streamed fewer payloads than the header describes). */
+    var slices = {}, reach = 0;
+    for (var i = 0; i < fams.length; i++){
+      var f = fams[i];
+      var off = Number(f && f.off), len = Number(f && f.len);
+      if (!f || !f.id || !isFinite(off) || !isFinite(len) || off < 0 || len < 0)
+        return { ok: false, why: "family " + (i + 1) + " of " + fams.length + " has no usable off/len" };
+      if (end + off + len > all.length)
+        return { ok: false, why: "family " + f.id + " runs to " + (end + off + len) + " and the body is " + all.length };
+      slices[f.id] = { from: end + off, to: end + off + len };
+      if (end + off + len > reach) reach = end + off + len;
+    }
+    return { ok: true, head: head, at: end, slices: slices, body: all, used: reach };
+  }
+  function demoBinFamily(open, id){
+    var s = open.slices[id];
+    if (!s) return null;
+    return open.body.subarray(s.from, s.to);
+  }
+  /* WHICH BYTES FOR ONE FAMILY, IN ONE PLACE. The container when the match names one this page can read and its body
+     holds up; the family's own file otherwise, exactly as before. Both readers below ask here, so the two paths cannot
+     drift about which one they use. */
+  function demoFamilyBytes(src, f){
+    var store = src && src.mode === "store";
+    return demoBinOpen(src).then(function(open){
+      if (open.ok){
+        var slice = demoBinFamily(open, f.id);
+        if (slice) return { buf: slice, from: "bin" };
+      }
+      var url = demoArtifactUrl(src, src && src.id, f.artifact);
+      if (!url) return { buf: null, from: "none" };
+      // the seam, not the network: a picked file set answers these two paths out of memory, and the archive is its own
+      // origin so it is asked directly rather than through a join meant for loopback
+      var ask = store ? fetchIn(url, { mode: "cors" }, STORE_DOC_MS, "the " + f.id + " artifact")
+                      : localAnswer(url, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "the " + f.id + " artifact");
+      return ask.then(function(r){
+        if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
+        return r.arrayBuffer();
+      }).then(function(buf){ return { buf: buf, from: "file" }; });
+    });
+  }
   function demoArtifacts(fams, src){
     // The bytes come first, in parallel, because that is I/O; the decode follows one artifact per turn (decodeEach),
     // because that is the quarter second which used to block the first paint.
     // `src` is the index that named these families: its own join decides where their bytes live, and a family whose
     // path is the other source's shape answers "" and is simply absent rather than fetched from the wrong host.
-    var store = src && src.mode === "store";
     var jobs = fams.map(function(f){
-      var url = demoArtifactUrl(src, src && src.id, f.artifact);
-      if (!url) return Promise.resolve({ id: f.id, buf: null, optional: true });
-      // the seam, not the network: a picked file set answers these two paths out of memory, and the archive is its own
-      // origin so it is asked directly rather than through a join meant for loopback
-      var ask = store ? fetchIn(url, { mode: "cors" }, STORE_DOC_MS, "the " + f.id + " artifact")
-                      : localAnswer(url, { mode: "cors", cache: "no-store" }, PROVIDER_TIMEOUT_MS, "the " + f.id + " artifact");
-      var read = ask.then(function(r){
-        if (!r.ok) throw new Error(f.id + " HTTP " + r.status);
-        return r.arrayBuffer();
-      }).then(function(buf){
-        return { id: f.id, buf: buf, optional: !!DEMO_LOCAL[f.id] };
+      var read = demoFamilyBytes(src, f).then(function(got){
+        return { id: f.id, buf: got.buf, optional: !!DEMO_LOCAL[f.id] };
       });
       if (!DEMO_LOCAL[f.id]) return read;
       return read.catch(function(){ return { id: f.id, buf: null, optional: true }; });
@@ -6234,6 +6469,8 @@
       var g = document.getElementById(LAYERS[sw.dataset.layer]);
       if (g) g.style.display = on ? "" : "none";
       if (sw.dataset.layer === "trails" || sw.dataset.layer === "deaths") paintAll();
+      // the camps key is a legend for a layer: it appears with the dots and leaves with them
+      if (sw.dataset.layer === "camps") paintCampKey();
       // the season layer is the whole tier's deaths, fetched the first time it is asked for and then kept
       if (sw.dataset.layer === "season"){ if (on) seasonEnsure(); else paintSeason(); }
     });
@@ -9662,6 +9899,8 @@
     // one ask per half hour, in parallel, and it paints itself when it answers; a career whose local record is empty
     // still gets a page from it, which is the whole point of asking the provider at all
     careerEnsure();
+    /* WHERE ONE AVERAGE SITS AGAINST EVERYONE'S MEDIAN: two calls an hour, and nothing at all if either refuses. */
+    ensureMedians(CAREER.id || String(YOU_ID || ""));
     var list = sxFiltered(all);
     var sum = document.getElementById("sxSummary");
     if (!sum) return;
@@ -9793,10 +10032,9 @@
         var ups = ranked.filter(function(x){ return (x.rank.delta || 0) > 0; }).length;
         var downs = ranked.filter(function(x){ return (x.rank.delta || 0) < 0; }).length;
         el.innerHTML = '<div class="rankrow">' +
-            '<div class="badge" title="the badge you went into that match with \u00b7 the live badge and its picture come ' +
-              'from the provider, which this record does not ask yet">' +
-              "<b>" + esc(String(last.rank.d || "\u2014")) + "</b><span>" +
-              esc(rankLabel(last.rank.d)) + "</span></div>" +
+            '<div class="badge" title="' + esc(badgeTitle(last.rank.d, "the rank this account held at that match")) + '">' +
+              "<b>" + esc(rankLabel(last.rank.d)) + "</b><span>" +
+              esc(last.rank.d ? "badge " + last.rank.d : "no badge") + "</span></div>" +
             '<div class="rpts"><b>' + thousands(last.rank.rp) + "</b><span>rank points</span></div>" +
             '<div class="rtot ' + (total >= 0 ? "up" : "down") + '"><b>' + (total >= 0 ? "+" : "") + thousands(total) +
               "</b><span>across " + ranked.length + " ranked</span></div>" +
@@ -10223,6 +10461,160 @@
       if (lcap) lcap.textContent = Math.min(12, rows.length) + " of " + rows.length + " ranked, newest first";
     }
   }
+  /* ---------------- one honest percentile ----------------
+     /v1/analytics/player-stats/metrics with `account_ids` computes its percentiles over the FILTERED set, which is that
+     player's own matches — so on its own it says "you are better than yourself". Measured 2026-12-17: on account
+     898512070 the account-scoped call answers player_damage avg 42 023 with percentile50 39 168 (his own median),
+     while the unfiltered call answers percentile50 30 720 for the population. Two calls, one hour each, and the only
+     sentence the pair supports: where one average sits against the population's median.
+     `min_matches=0` IS NOT OPTIONAL on the account-scoped call: the route's default of 20 empties the answer for an
+     account with fewer than 20 recorded matches, which is the trap that cost this project 780 MB once.
+     A FAILURE SHOWS NOTHING. No placeholder, no "no data", no guess — the caller prints nothing and the tab is the tab
+     it was. */
+  var MEDIAN = { mine: null, all: null, at: 0, id: "", pending: null };
+  var MEDIAN_TTL = 3600 * 1000;
+  var MEDIAN_METRICS = [
+    { k: "healing", label: "healing", pct: false },
+    { k: "player_damage", label: "player damage", pct: false },
+    { k: "net_worth", label: "net worth", pct: false },
+    { k: "accuracy", label: "accuracy", pct: true }
+  ];
+  function medianUrl(id){
+    return API + "/analytics/player-stats/metrics?" + (id ? "account_ids=" + encodeURIComponent(id) + "&" : "") +
+      "min_matches=0";
+  }
+  function medianFmt(v, pct){
+    if (pct) return Math.round(Number(v) * 100) + "%";
+    return thousands(Math.round(Number(v)));
+  }
+  function medianPaint(){
+    var host = document.getElementById("sxMedian");
+    if (!host) return;
+    var mine = MEDIAN.mine, all = MEDIAN.all;
+    if (!mine || !all){ host.innerHTML = ""; return; }
+    var rows = [];
+    MEDIAN_METRICS.forEach(function(m){
+      var a = mine[m.k], b = all[m.k];
+      if (!a || !b) return;
+      var av = Number(a.avg), med = Number(b.percentile50);
+      if (!isFinite(av) || !isFinite(med)) return;
+      var over = av >= med;
+      // a plain span, not an award chip: these are comparisons, and `.mk` is a gold badge
+      rows.push('<span title="' + esc(m.label + ": this account's average per match is " +
+        medianFmt(av, m.pct) + ", and the median of every recorded match at the provider is " + medianFmt(med, m.pct) +
+        " (" + (over ? "above" : "below") + " it). /v1/analytics/player-stats/metrics, min_matches=0, one hour cached") +
+        '">' + (over ? "above" : "below") + " the median in " + esc(m.label) + " \u00b7 " +
+        '<b>' + esc(medianFmt(av, m.pct)) + "</b> vs " + esc(medianFmt(med, m.pct)) + "</span>");
+    });
+    host.innerHTML = rows.length ? '<div class="sxlegend">' + rows.join(" \u00b7 ") + "</div>" : "";
+  }
+  /* ONE ASK PER HOUR FOR EACH, and the population half is the same answer for every account, so it is cached under one
+     key. Both are read through careerJSON, which is where the provider key and the failure counting already live. */
+  function ensureMedians(id){
+    id = String(id || "");
+    var keyAll = CACHE_PREFIX + "median:all", keyMine = CACHE_PREFIX + "median:" + (id || "-");
+    var all = cacheGet(keyAll, MEDIAN_TTL), mine = id ? cacheGet(keyMine, MEDIAN_TTL) : null;
+    if (all && mine){ MEDIAN.all = all; MEDIAN.mine = mine; medianPaint(); return; }
+    if (!id || MEDIAN.pending === id) return;
+    MEDIAN.pending = id;
+    // careerJSON answers the parsed document, so this is two documents and not two responses
+    return Promise.all([
+      all || careerJSON(medianUrl("")),
+      careerJSON(medianUrl(id))
+    ]).then(function(pair){
+      if (MEDIAN.pending !== id) return;
+      MEDIAN.pending = null;
+      if (pair[0] && typeof pair[0] === "object"){ MEDIAN.all = pair[0]; cachePut(keyAll, pair[0]); }
+      if (pair[1] && typeof pair[1] === "object"){ MEDIAN.mine = pair[1]; cachePut(keyMine, pair[1]); }
+      medianPaint();
+    }, function(){
+      MEDIAN.pending = null;      // a refusal shows nothing: no line is better than a guessed one
+    });
+  }
+
+  /* ---------------- the ladder: the climb, from the rows this tab already holds ----------------
+     NOT ONE REQUEST. `/players/{id}/match-history` is fetched for the match list anyway and every row carries
+     `ranked_display_badge` and `ranked_delta`; `/players/{id}/rank` is fetched for the badge in the plate and its
+     `last_match` carries the flat-progress step. So the climb, the tally per tier and the last step are arithmetic on
+     two documents the tab has already read — nothing here asks the provider for a summary of what it can count.
+
+     WHAT IS NOT DRAWN, BECAUSE IT IS NOT PUBLISHED: a "15 350 of 20 000 into Acolyte III" bar needs the points a tier
+     ends at, and the route does not publish that ceiling — `player_rank_desired_progress_change` is the step the LAST
+     match was aiming for, not the width of the tier. Measured on this account 2026-12-17: badge 33, initial 15 000,
+     final 15 350, desired change 350. So the step is shown as a step ("15 000 -> 15 350, +350 of the 350 it asked")
+     and no bar is invented. Eternus (tier 11) has no subrank for the same reason: its cuts are recomputed daily. */
+  function ladderTiers(){
+    var rows = sxRankRows(), out = [], by = {};
+    rows.forEach(function(r){
+      var b = Number(r.ranked_display_badge) || 0;
+      if (!b) return;
+      var tier = Math.floor(b / 10), k = String(tier);
+      var e = by[k];
+      if (!e){
+        e = by[k] = { tier: tier, n: 0, won: 0, moved: 0, lo: b, hi: b };
+        out.push(e);
+      }
+      var dl = Number(r.ranked_delta) || 0;
+      e.n++; e.moved += dl;
+      if (Number(r.player_match_outcome) === 1) e.won++;
+      if (b < e.lo) e.lo = b;
+      if (b > e.hi) e.hi = b;
+    });
+    out.sort(function(a, b){ return b.tier - a.tier; });
+    return out;
+  }
+  function careerPaintLadder(){
+    var host = document.getElementById("sxLadder");
+    if (!host) return;
+    var cap = document.getElementById("sxLadderCap");
+    var rows = sxRankRows();
+    if (!rows.length){
+      host.innerHTML = '<div class="dempty">' + (CAREER.hist
+        ? "no ranked match in this window \u00b7 the climb is counted from this account\u2019s own matches"
+        : "ranked history comes from the provider and has not answered yet") + "</div>";
+      if (cap) cap.textContent = CAREER.hist ? "nothing in this window" : "from the provider";
+      return;
+    }
+    var first = rows[0], last = rows[rows.length - 1];
+    var moved = 0;
+    rows.forEach(function(r){ moved += Number(r.ranked_delta) || 0; });
+    var now = rankLabel(last.ranked_display_badge);
+    var out = '<div class="sxlegend" title="' + esc("counted from this account's own ranked matches in this window: " +
+      rows.length + " of them, and the points the provider says each one moved") + '"><b>' + esc(now) + "</b> now" +
+      '<span class="sp"></span>' + thousands(moved >= 0 ? moved : moved) + (moved >= 0 ? " points gained" : " points lost") +
+      " \u00b7 " + rows.length + " ranked" +
+      (first !== last && first.ranked_display_badge !== last.ranked_display_badge
+        ? " \u00b7 from " + esc(rankLabel(first.ranked_display_badge)) : "") +
+      "</div>";
+    /* THE LAST STEP, from the rank document the plate already read: what the newest ranked match did inside the tier. */
+    var lm = CAREER.rank && CAREER.rank.last_match;
+    if (lm){
+      var i0 = Number(lm.player_rank_initial_flat_progress), i1 = Number(lm.player_rank_final_flat_progress);
+      var want = Number(lm.player_rank_desired_progress_change);
+      if (isFinite(i0) && isFinite(i1)){
+        var got = i1 - i0;
+        out += '<div class="drow" title="' + esc("from the provider's own last_match block: the flat progress this " +
+          "account held when its newest ranked match started, and what it held after it. The change the match was " +
+          "aiming for was " + (isFinite(want) ? want : "not published") + " points") + '">' +
+          '<span class="tx">last ranked step</span><span class="ttk ' + (got > 0 ? "up" : got < 0 ? "down" : "") + '">' +
+          thousands(i0) + " \u2192 " + thousands(i1) + " (" + (got > 0 ? "+" : "") + thousands(got) +
+          (isFinite(want) && want ? " of " + thousands(want) + " asked" : "") + ")</span></div>";
+      }
+    }
+    /* THE TALLY, TIER BY TIER: what a climb is actually made of. */
+    var tiers = ladderTiers();
+    tiers.slice(0, 6).forEach(function(e){
+      var range = e.lo === e.hi ? rankLabel(e.lo) : rankRange(e.lo, e.hi);
+      out += '<div class="drow" title="' + esc(e.n + " ranked matches at " + range + ", " + e.won + " won, " +
+        (e.moved >= 0 ? "+" : "") + e.moved + " rank points across them") + '">' +
+        '<span class="tx">' + esc(RANK_NAME[String(e.tier)] || "rank " + e.tier) + "</span>" +
+        '<span class="ttk">' + e.n + " \u00b7 " + e.won + " won \u00b7 " +
+        (e.moved >= 0 ? "+" : "") + thousands(e.moved) + "</span></div>";
+    });
+    host.innerHTML = out;
+    if (cap) cap.textContent = rows.length + " ranked \u00b7 counted here";
+  }
+
   /* ---------------- the match list: the provider's history, one row a match, a way to its map ---------------- */
   function careerPaintMatches(){
     var host = document.getElementById("sxMatches");
@@ -10793,7 +11185,7 @@
   }
   function focusBracketLabel(){
     var br = focusBracket();
-    return SX_FILTER.mode === "ranked" && br[0] ? "badge " + br[0] + "-" + br[1] : "everyone";
+    return SX_FILTER.mode === "ranked" && br[0] ? rankRange(br[0], br[1]) : "everyone";
   }
   /* WHAT THE BRACKET BUYS, and which ability it maxes first. Two aggregates over the same crowd as the table above, so a
      reader can put "my souls are p25" next to "these are the items the p75 player has". The win rate is confounded and
@@ -11025,7 +11417,9 @@
     var br = focusBracket();
     var rankedMode = SX_FILTER.mode === "ranked";
     var head = '<div class="fxrow head"><span class="m">metric</span><span class="v">me</span>' +
-      '<span class="v">' + (rankedMode ? "badge " + (br[0] || "?") + "-" + (br[1] || "?") : "everyone") + '</span>' +
+      '<span class="v" title="' + esc(rankedMode ? badgeTitle(br[0], "the bracket this table is filtered to, by average " +
+        "lobby badge") + " — " + rankRange(br[0], br[1]) : "no badge filter") + '">' +
+        (rankedMode ? esc(rankRange(br[0], br[1])) : "everyone") + '</span>' +
       '<span class="v" title="matches whose LOBBY average badge is 105 or more, which is the top one per cent of ranked ' +
         'players; the bucket is small, so treat a wild number here as a small sample">top 1%</span>' +
       '<span class="v" style="text-align:left">' +
@@ -11338,6 +11732,7 @@
   function careerPaint(){
     careerPaintPlate();
     careerPaintHistory();
+    careerPaintLadder();
     careerPaintMatches();
     careerPaintMath();
     careerPaintDay();
@@ -12227,7 +12622,11 @@
     if (rankAsked) return;
     rankAsked = true;
     getJSON(API + "/assets/ranks", TTL_ASSET).then(function(list){
-      (Array.isArray(list) ? list : []).forEach(function(r){
+      /* TWO SHAPES, ONE READER. The provider answers an array of tiers; the copy beside the page
+         (assets/ranks.json) is an object that carries its own provenance in `src`/`badge` and the tiers under `tiers`.
+         A stale cache of either shape reads the same, so this never has to guess which build wrote it. */
+      var rows = Array.isArray(list) ? list : (list && Array.isArray(list.tiers) ? list.tiers : []);
+      rows.forEach(function(r){
         if (!r) return;
         var nm = r.name || r.rank_name || "";
         if (!nm) return;
@@ -12254,6 +12653,29 @@
     // match being played; printing "Eternus IV" would claim a standing the data cannot support. The tier is the fact.
     if (tier === 11) return nm;
     return nm + (SUBRANK[sub] ? " " + SUBRANK[sub] : "");
+  }
+  /* A BRACKET IS TWO BADGES, AND ITS TEXT SHOULD NOT BE TWO NUMBERS. The provider filters on `min_average_badge` and
+     `max_average_badge` — 31 and 36 for an Acolyte III lobby — and the page printed "badge 31-36", which is a query
+     parameter shown to a reader. Inside one tier it reads "Acolyte I\u2013IV"; across two it names both ends. */
+  function rankRange(lo, hi){
+    var a = Number(lo) || 0, b = Number(hi) || 0;
+    if (!a && !b) return "everyone";
+    if (!a || !b) return rankLabel(a || b);
+    if (a === b) return rankLabel(a);          // one badge is not a range
+    var ta = Math.floor(a / 10), tb = Math.floor(b / 10);
+    if (ta === tb && ta !== 11){
+      var sa = SUBRANK[a % 10], sb = SUBRANK[b % 10];
+      if (sa && sb) return (RANK_NAME[String(ta)] || "rank " + ta) + " " + sa + "\u2013" + sb;
+    }
+    return rankLabel(a) + " \u2013 " + rankLabel(b);
+  }
+  /* THE NUMBER STAYS, IN THE ONE PLACE IT IS USEFUL: a title. Every chip that used to print a bare badge prints the
+     name and keeps "badge 33" in its tooltip, so a reader who knows the numbers still has them and a reader who does
+     not is no longer told that their rank is thirty-three. */
+  function badgeTitle(n, lead){
+    var b = Number(n) || 0;
+    return (lead ? lead + " \u00b7 " : "") + (b ? "the provider's badge is " + b + " (tier " + Math.floor(b / 10) +
+      ", subrank " + (b % 10) + "), which is " + rankLabel(b) : "no badge in this record");
   }
   /* a small line in the page's own ink: one point per ranked match, area under it, a dot per result */
   function sparkline(points, w, h, colour){
@@ -12615,7 +13037,8 @@
       bits.push('<span class="sc" data-team="' + team + '">' + (score === null || score === undefined || score === ""
         ? thousands(teamKillsAt(team, clockT)) + " <small>kills</small>"
         : esc(score) + " <small>score</small>") + "</span>");
-      if (badge > 0) bits.push('<span class="nm">avg badge ' + badge + "</span>");
+      if (badge > 0) bits.push('<span class="nm" title="' + esc(badgeTitle(badge, "the record's own average badge for " +
+        teamLabel(team) + " (an average, so it can fall between two badges)")) + '">avg ' + esc(rankLabel(badge)) + "</span>");
       if (win === team) bits.push('<span class="win">winner</span>');
       out.push('<div class="side t' + team + (team === 2 ? " r" : "") + '">' + bits.join("") + "</div>");
     });
@@ -12785,6 +13208,11 @@
     RECORD.pending = "";
     DEMO_LISTED = {};
     DEMO_LATE = { pending: null };
+    /* AND THE CONTAINER GOES WITH THE MATCH. A demo.bin is held whole (3.2 MB for a 44-minute match) because its
+       families are slices of it; keeping that across a match switch would hold every match the reader has opened. The
+       key carries the id, so one match's entry is all that is ever needed — and both readers of it are inside one
+       load, which is what makes the single-request promise above hold. */
+    BIN_CACHE = {};
     DEMO = { ok: false, why: "not asked", id: "", rows: null };
     DEMO_SRC = { mode: "", id: "", why: "not asked" };
     demoClusters = null; demoClustersId = "";

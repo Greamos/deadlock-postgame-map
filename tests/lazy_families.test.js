@@ -101,6 +101,14 @@ const STUBS = `
     return "https://x/" + artifact;
   }
   function demoGrammar(){ return "g"; }
+  /* THE BYTE SEAM, STUBBED TO THE PER-FAMILY PATH. This file is about WHICH families are asked for, and it observes
+     them through demoArtifactUrl; where the bytes come from (demo.bin or the family's own file) is
+     tests/demo_bin.test.js's subject, on this same seam. */
+  function demoFamilyBytes(src, f){
+    var url = demoArtifactUrl(src, src.id, f.artifact);
+    if (!url) return Promise.resolve({ buf: null, from: "none" });
+    return fetchIn(url).then(function(){ return { buf: new ArrayBuffer(8), from: "file" }; });
+  }
   var BOXW = { st: null };
   function cacheGet(){ return null; }
   function cachePut(){}

@@ -18,7 +18,12 @@ GET  /match/<id>/status             state, waits, pulls — for a waiting card
 GET  /match/<id>/metadata.json      the provider document (1.0-1.8 MB)
 GET  /match/<id>/demo.json          the replay's manifest: families + players (~2 KB)
 GET  /match/<id>/demo/<n>.parquet   one family's rows (~2.2 MB for all thirteen)
+GET  /match/<id>/demo.bin           the same thirteen in ONE body, when demo.json names it (see §3a)
 ```
+
+`demo.bin` is new and optional: a box that publishes it names it from `demo.json`, and a box (or an archive, or a
+provider) that does not is read exactly as before. **One request instead of thirteen is the whole of it** — the bytes
+are the family files, concatenated, not a second encoding.
 
 ### `POST /salt` — why a page owes the helper this one call
 
@@ -100,11 +105,43 @@ the header can still work, it just cannot tell "cached" from "fetching" and will
 {"mid": 154432237, "q": "dm3", "v": 1, "cell": 512, "radius": 10752,
  "off": <artifact frame offset>, "shift": [-1075.394, 1075.188],
  "players": [{"slot": 0, "account": 123456, "name": "Someone"}],
- "families": [{"id": "minions", "s": 1, "bytes": 894937, "est": 68085, "artifact": "/match/154432237/demo/5.parquet"}]}
+ "families": [{"id": "minions", "s": 1, "bytes": 894937, "est": 68085, "artifact": "/match/154432237/demo/5.parquet"}],
+ "bin": {"artifact": "/match/154432237/demo.bin", "b": "db1"}}
 ```
 
 `artifact` is a path on the helper; prefix it with whichever base answered. `s` is the family's bucket width in seconds —
 **the same number the rows are grouped by**, so a page can name its own buckets without guessing.
+
+`bin` is **optional and additive**: present when the box published the one-body form (§3a), absent on every archive
+entry written before it existed and on any store without it. A reader that does not know `bin` ignores it and reads the
+per-family files, which are still in the folder and still complete — so the field can never make an older reader worse.
+
+## 3a. `demo.bin` — the thirteen in one body
+
+```
+[0 .. 4]        u32, BIG-endian: the header's own length in bytes
+[4 .. 4+hlen]   the header, UTF-8 JSON
+[4+hlen ..]     the family payloads, concatenated in the header's `families` order
+```
+
+The header is this document — `v`, `q`, `mid`, `cell`, `off`, `radius`, `shift`, `families`, `players` — with `bin`
+removed, `"b": "db1"` added, and every family given `off` (bytes from the first payload byte) and `len`. `bytes` keeps
+its old meaning, so this document and §3's agree about what a family weighs.
+
+Four rules, and they are the contract:
+
+1. **Prefer it only when this document names it.** No `bin`, or a `bin.b` other than `db1` → the per-family files,
+   unchanged. That is the state of every archive entry today, and it has to keep working forever.
+2. **Refuse a whole file rather than half-read it.** A header whose own `b` is not `db1` is not this format; a reader
+   that knows only `db1` stops and falls back.
+3. **A body that does not hold up is a MISS, not a decode.** A missing family file is a 404, so a body short by one
+   family has offsets that still point somewhere: a family with no `off`/`len`, a slice that runs past the end, a header
+   prefix longer than the body, a header that will not parse → per-family files.
+4. **Slice by `off`/`len` and decode what comes out as if it had been downloaded.** No re-framing, no re-encoding: a
+   sliced family is byte for byte the file `/match/<id>/demo/<n>.parquet` would have served.
+
+`q` stays `dm3`: no family's bytes changed, so bumping the query stamp would invalidate every cached parse for a
+difference of zero. The version that moves is the container's (`b`), and it moves only if the layout does.
 
 ## 4. The thirteen families, with their columns
 
@@ -130,6 +167,12 @@ Two shapes of row, and they are not interchangeable: a **bucket** row (`b` = buc
 bucket; a **time** row (`t` = seconds into the match) is an observation. `ziplines` and `items` are **changes**, not
 series — a row means "this became true at `t`", so a reader holds the last row per node/slot at or before the playhead.
 
+**These thirteen come from one body or thirteen files, and a reader must not care which.** When the document names a
+`bin` (§3a) the same bytes arrive in one request: 3 242 100 B in one round trip against 3 240 430 B in thirteen for the
+archived 44-minute match — measured, and the difference is framing and one header. The columns above describe the rows
+either way. A reader that only knows the per-family files is not behind; a reader that only knows `demo.bin` is, because
+every entry published before it existed has no `bin`.
+
 ## 5. The stamp, and what adding a family costs
 
 `stamp` (`dm3` today) is part of the path: `matches/<id>/dm3/`. It exists so a reader can never decode one grammar's
@@ -142,6 +185,12 @@ rows with another's. **A new family means a new stamp**, which means:
 
 So: a design that uses only the thirteen above works on the box today. A design that needs a fourteenth works against a
 local companion immediately, and for strangers only after a deploy.
+
+**A container is not a family, and it has its own stamp.** `demo.bin` carries `b: "db1"`; a layout change there bumps
+`b` and nothing else, and because a reader that does not know a stamp falls back to the per-family files, that bump can
+never turn into a half-read. Publish order, for a box that wants both: write the family files first, then `demo.json`
+carrying both `families` and `bin`, because a reader may ask for the container the instant the document names it. The
+archive can lag indefinitely — a `demo.json` without `bin` is a first-class state, not a missing half.
 
 ## 6. Coordinates — the one trap
 
