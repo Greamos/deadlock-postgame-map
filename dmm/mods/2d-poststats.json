@@ -1,38 +1,38 @@
 {
- "id": "2d-poststats",
- "title": "2D-POSTSTATS \u2014 post-game map and career",
- "availability": "available",
- "isNsfw": false,
- "description": "A 2D map, a scoreboard and a career view for Deadlock's post-game screen, drawn by a hosted HTML page.\n\nThis file is the pak that owns the post-game page and opens the map, and it is the whole install: there is nothing else to download and nothing to run. The page reads api.deadlock-api.com, and the layers only a replay can produce (trooper positions, fog, ziplines, per-hit damage) come from a box this project hosts, so a match fills in on its own.\n\nThe page: https://greamos.github.io/deadlock-postgame-map/replay.html",
- "author": "Greamos",
- "contentType": "hud",
- "tags": [
-  "postgame",
-  "stats",
-  "map",
-  "career",
-  "html"
- ],
- "release": {
-  "id": "release-182",
-  "contentRevision": "cc395c99dc80d0e9",
-  "version": "182",
-  "artifacts": [
-   {
-    "id": "2d-poststats-vpk",
-    "filename": "2dpoststats.vpk",
-    "format": "vpk",
-    "download": {
-     "url": "../files/2dpoststats.vpk"
-    },
-    "size": 104225,
-    "hashes": {
-     "sha256": "cc395c99dc80d0e94ea807a8c83da125fac6a37e7fc4d01c1f6dc9bc6b5ef159"
-    }
-   }
+  "id": "2d-poststats",
+  "title": "2D-POSTSTATS — post-game map and career",
+  "availability": "available",
+  "isNsfw": false,
+  "description": "A 2D map, a scoreboard and a career view for Deadlock's post-game screen, drawn by a hosted HTML page.\n\nThis file is the pak that owns the post-game page and opens the map, and it is the whole install: there is nothing else to download and nothing to run. The page reads api.deadlock-api.com, and the layers only a replay can produce (trooper positions, fog, ziplines, per-hit damage) come from a box this project hosts, so a match fills in on its own.\n\nThe page: https://greamos.github.io/deadlock-postgame-map/replay.html",
+  "author": "Greamos",
+  "contentType": "hud",
+  "tags": [
+    "postgame",
+    "stats",
+    "map",
+    "career",
+    "html"
   ],
-  "installation": {
-   "mode": "manual"
+  "release": {
+    "id": "release-184",
+    "contentRevision": "945782e941656374",
+    "version": "184",
+    "artifacts": [
+      {
+        "id": "2d-poststats-vpk",
+        "filename": "2dpoststats.vpk",
+        "format": "vpk",
+        "download": {
+          "url": "../files/2dpoststats.vpk"
+        },
+        "size": 197954,
+        "hashes": {
+          "sha256": "945782e941656374e1803715db5304363acd02b5faeafd00726fc895de7eed35"
+        }
+      }
+    ],
+    "installation": {
+      "mode": "manual"
+    }
   }
- }
 }

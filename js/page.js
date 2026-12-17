@@ -7233,9 +7233,30 @@
      browser that does draw native tooltips does not draw both. Nothing is added to the markup: every explanation the
      page already has works here, and it works inside the game's panel, which is the point. */
   var tipEl = null, tipOwner = null, tipSaved = "", tipSavedNode = null;
+  /* NO HOVER TEXT ON THE MAP, AND NONE ON THE VIEW SWITCH. The owner's call, 2026-12-17: a tooltip over a dot covers
+     the very thing being looked at, and inside the game's panel it lands wherever the engine thinks the pointer is —
+     one was seen hanging over empty space beside the map. Anything worth saying about a map element belongs in a
+     panel (`docs/FINDINGS.md` in the mods repo has the geometry rule). The titles are REMOVED here rather than only
+     ignored, so the browser cannot answer the hover with its own native tooltip either, and this is one place instead
+     of the six that create map titles — so a layer added tomorrow is covered without anyone remembering to. A player's
+     own marker is the one thing that may earn a hover later; it is not excluded today because nothing draws one yet. */
+  function hoverOff(el){
+    if (!el || !el.closest) return false;
+    if (el.closest("#views")) return true;
+    var svg = el.closest("svg");
+    return !!(svg && svg.closest("#plot"));
+  }
+  function dropTitle(el){
+    if (el.removeAttribute && el.getAttribute && el.getAttribute("title")) el.removeAttribute("title");
+    if (el.querySelector){
+      var kid = el.querySelector("title");
+      if (kid && kid.parentNode) kid.parentNode.removeChild(kid);
+    }
+  }
   function tipShow(el, x, y){
     if (!tipEl) tipEl = document.getElementById("tip");
     if (!tipEl || !el) return;
+    if (hoverOff(el)){ dropTitle(el); tipHide(); return; }
     var text = "";
     if (el.getAttribute){
       var t = el.getAttribute("title");
@@ -7281,7 +7302,18 @@
     tipShow(el, ev.clientX, ev.clientY);
   });
   document.addEventListener("mousemove", function(ev){
-    if (tipEl && tipEl.classList.contains("on")) tipPlace(ev.clientX, ev.clientY);
+    if (tipEl && tipEl.classList.contains("on")){
+      tipPlace(ev.clientX, ev.clientY);
+      /* THE ELEMENT CAN GO AWAY UNDER THE POINTER, AND THEN NOBODY WILL EVER TELL US. Every map layer is rebuilt on
+         its own refresh (`gCamps.innerHTML = ""` and the rest), so a hovered dot is destroyed and replaced without a
+         mouseout: the tip stayed up over empty space, pointing at a dot that no longer exists — seen live in the game's
+         panel on 2026-12-17, a title hanging in the black area to the right of the map. So ask the document what is
+         actually under the pointer instead of trusting an event that will not arrive. */
+      var under = document.elementFromPoint ? document.elementFromPoint(ev.clientX, ev.clientY) : null;
+      if (under && tipOwner &&
+          !(under === tipOwner || (tipOwner.contains && tipOwner.contains(under)) ||
+            (under.closest && under.closest("#tip")))) tipHide();
+    }
   });
   document.addEventListener("mouseout", tipHide);
   window.addEventListener("blur", tipHide);
@@ -7733,8 +7765,19 @@
      A focused button, select or field keeps its own keys, so the speed menu and the switches still work. */
   document.addEventListener("keydown", function(ev){
     if (ev.key === "Escape"){
-      document.getElementById("drawer").classList.remove("on");
+      /* AND WHEN THERE IS NOTHING LEFT OF OURS TO CLOSE, THE PRESS BELONGS TO THE GAME. The page is a browser inside a
+         Panorama panel, so every key lands here first: `return` without doing anything swallowed Escape for as long as
+         the map was up, and the only way back was the footer's own button — reported as "sometimes escape doesn't work"
+         on 2026-12-17, and "sometimes" because the first press closed a drawer or the menu and the second one died.
+         The title is the pak's close channel (the same one the page's Close button uses), and the host script deletes
+         the panel on it. Two presses: one for whatever is open here, one to leave. */
+      var drawerEl = document.getElementById("drawer");
+      var hadDrawer = !!(drawerEl && drawerEl.classList.contains("on"));
+      var hadHub = !!(typeof hub !== "undefined" && hub && hub.classList.contains("on"));
+      var hadMenu = !!(typeof menu !== "undefined" && menu && menu.classList.contains("on"));
+      if (drawerEl) drawerEl.classList.remove("on");
       hubOpen(false);
+      if (!hadDrawer && !hadHub && !hadMenu) document.title = "2DPS:CLOSE";
       return;
     }
     var tag = (ev.target && ev.target.tagName) || "";
