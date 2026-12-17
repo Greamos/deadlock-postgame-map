@@ -106,7 +106,7 @@ not one.
 | `js/core.js` | the projection and small helpers |
 | `js/page.js` | the page (one IIFE); loaded behind `?v` so a re-open costs the 64 KB document, not this |
 | `replay.css` | the stylesheet; four base64 fonts dominate it |
-| `assets/` | the map, hero and item tables, pruned to the fields the page reads, so it draws with no network |
+| `assets/` | the map, hero and item tables, pruned to the fields the page reads, so it draws with no network — and `item_icons/`, one coloured icon per item id cut from the game install (`assets/item_icons.json` is the manifest and says where from) |
 | `CONTRACT.md` | the five calls and thirteen families a page must answer to be a design here — how the second board joined, and how a third would |
 | `tools/store-join.mjs` | the two URL joinings a match's demo has (companion absolute, public archive relative), proven by `node tools/store-join.mjs`; `--live` runs the real archive branch against the real store |
 | `tools/tile-match.mjs` | the tile text a press leaves behind (`&t=hero\|duration\|souls\|date\|result`) turned into an id — parsing, gates, scoring and ties, proven by `node tools/tile-match.mjs`; `--live <account>` runs the whole path against that account's real history (one provider request) |

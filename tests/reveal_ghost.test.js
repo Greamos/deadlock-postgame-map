@@ -153,9 +153,14 @@ function harness(opts = {}) {
   const factory = new Function(
     "document", "getComputedStyle", "Image", "window", "console", "artLog",
     CODE + "\nreturn { REVEAL: REVEAL, GHOST: GHOST, revealSnapshot: revealSnapshot, revealPlay: revealPlay," +
-      " revealNodes: revealNodes, revealGhostClear: revealGhostClear, revealLayer: revealLayer };"
+      " revealNodes: revealNodes, revealGhostClear: revealGhostClear, revealLayer: revealLayer," +
+      " setWash: function(v){ SWAP_WASH = v; }, getWash: function(){ return SWAP_WASH; } };"
   );
-  class DeadImage { set src(_v) { /* never loads: the mask falls back to left-of-centre */ } }
+  let images = 0;
+  class DeadImage {
+    constructor() { images += 1; }
+    set src(_v) { /* never loads: the mask falls back to left-of-centre */ }
+  }
   const api = factory(
     doc,
     (el) => ({ getPropertyValue: (k) => el.look[k] || "" }),
@@ -165,7 +170,11 @@ function harness(opts = {}) {
     () => {}
   );
   api.REVEAL.FADE_MS = 600;              // a 300 ms half: three observations inside one reveal
-  return { api, doc, body, left, right, hidden, lines };
+  /* THE WASH IS OFF BY DEFAULT NOW (`SWAP_WASH` false: the owner asked for a plain fade), so the tests that are about
+     the wash turn it back on — that is the same one-edit switch the page exposes, and keeping them is what proves the
+     old behaviour is still reachable. `{ wash: false }` is the shipped default. */
+  api.setWash(opts.wash === false ? false : true);
+  return { api, doc, body, left, right, hidden, lines, images: () => images };
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -279,6 +288,32 @@ test("nothing to take away: the answers fade in, they do not blink out", async (
   assert.equal(h.right.style.opacity, "1", "both of them, in the wave the split gave them");
 });
 
+test("the shipped default is one crossfade: everything out, then everything in, and no mark", async () => {
+  /* `SWAP_WASH` is false in js/page.js: the owner's "the heightmap removed … so it's a normal fade". This is that
+     default, and it is the one case the wash tests above do not cover. */
+  const h = harness({ wash: false });
+  assert.equal(h.api.getWash(), false, "the file ships with the wash off");
+  const out = h.api.revealSnapshot();
+  assert.deepEqual(out.wave, [2, 0], "the mask does not split anything: both nodes are one wave");
+  assert.equal(h.images(), 0, "and the mark is never even fetched");
+
+  const ghosts = h.api.GHOST.layer.kids.slice();
+  h.left.textContent = "2345";
+  h.right.textContent = "net worth";
+  assert.equal(h.api.revealPlay(), 2, "both ghosts are taken away in the same beat");
+
+  assert.equal(h.doc.documentElement.classList.contains("ps2d-wash"), false, "no held rule is armed");
+  assert.equal(h.doc.head, null, "and no stylesheet is written");
+  await wait(40);
+  assert.equal(ghosts[0].style.opacity, "0", "the first ghost is going");
+  assert.equal(ghosts[1].style.opacity, "0", "and so is the second: one beat, not two");
+
+  await wait(600);
+  assert.equal(h.left.style.opacity, "1", "the first value is back");
+  assert.equal(h.right.style.opacity, "1", "and the second is back with it, not after it");
+  assert.match(h.lines.join("\n"), /reveal: plain crossfade, 2 ghosts out, 3 values in, one beat each/,
+    "the page says which swap it played");
+});
 test("a page with no body or no document is not a crash", () => {
   const noBody = harness({ noBody: true });
   assert.deepEqual(noBody.api.revealSnapshot(), { ghosts: 0, wave: [0, 0] }, "no body: nothing is held still");

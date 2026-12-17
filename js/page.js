@@ -217,7 +217,41 @@
   var HERO_SQ = {}, HERO_MED = {}, FACE_FB = {}, HERO_ID = {};   // FACE_FB: square url -> the 128px square to fall back to
   // /v1/assets/items, keyed by the class_name the damage matrix uses: the damage sources that resolve to a real
   // item or ability (125 of the 165 names in a real match do) get their own icon; the generic ones do not.
-  var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, DMG = null, MID_BOSS = [];
+  // ALSO KEYED BY ITEM ID, because a match's builds and its damage rows name items by NUMBER and never by class_name:
+  // one table, two keys, so the damage rows' chips and a purchase slot read the same art.
+  var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, ITEM_ID_OF = {}, DMG = null, MID_BOSS = [];
+  /* THE ART BESIDE THE PAGE, BY ITEM ID. `assets/item_icons.json` is a manifest written once from the game install
+     (`assets/item_icons/<item_id>.webp`, the game's own mask painted in the slot's colour), and this is the table the
+     page reads it into: an id in here has a coloured, same-origin file and is drawn as an <img>; an id that is not
+     falls back to the provider's url, which is a greyscale mask and is drawn as a CSS mask. Same-origin matters: the
+     art is then one fetch the page already knows how to make, with no second origin and no mask that can fail
+     silently. */
+  var ICON_TABLE = null, iconsAsked = null;
+  function itemLocal(id){
+    if (!ICON_TABLE || id === undefined || id === null) return "";
+    var url = ICON_TABLE[String(id)];
+    return url || "";
+  }
+  /* One request, beside the page, once. It is not an API url, so it does not go through getJSON: that path exists to
+     answer provider urls from three shelves, and this file has exactly one home. A miss leaves ICON_TABLE null, which
+     is the state the page was in before the file existed — every slot falls back — and it never retries. */
+  function ensureItemIcons(){
+    if (iconsAsked) return iconsAsked;
+    iconsAsked = Promise.resolve().then(function(){
+      return fetchIn(VENDORED.icons, {}, 6000, "the page's own item-icon manifest");
+    }).then(function(r){ return r.ok ? r.json() : null; }).then(function(man){
+      var icons = man && man.icons;
+      if (icons && typeof icons === "object"){
+        ICON_TABLE = icons;
+        panesDirty();
+        paintEvents();
+        renderActiveView();          // every panel that draws an item, exactly as the item table repaints them
+        return true;
+      }
+      return false;
+    }).catch(function(){ return false; });
+    return iconsAsked;
+  }
 
   /* The item table, on first use. A kill row that resolves to a real ability needs it; nothing else does. It is one
      request through the same cached path as the other assets (so the local companion serves it too, and it is held for
@@ -237,7 +271,7 @@
     return type === "ability" ? "#FFEFD7" : "rgba(255,239,215,.72)";
   }
   function absorbItems(items){
-    ITEM_ICON = {}; ITEM_NAME = {}; ITEM_BY_ID = {};
+    ITEM_ICON = {}; ITEM_NAME = {}; ITEM_BY_ID = {}; ITEM_ID_OF = {};
     /* TWO SHAPES, AND A STALE COPY IS THE LIKELY ONE. The table is a list today; a copy cached before that was an object
        keyed by id, and forEach on an object throws — which is silent, because ensureItems catches, and then every build
        row draws invisible placeholders and looks broken. Accept both, and if neither yields anything, drop the cache so
@@ -254,9 +288,13 @@
       if (!it) return;
       if (it.class_name && it.image_webp) ITEM_ICON[it.class_name] = imgSrc(it.image_webp);
       if (it.class_name && it.name) ITEM_NAME[it.class_name] = it.name;
+      // and the other way round: a damage source carries only a class_name, and the coloured art is keyed by the number
+      if (it.class_name && it.id !== undefined && it.id !== null) ITEM_ID_OF[it.class_name] = it.id;
       // a match's builds and its ability_stats name items by NUMBER, not by class_name: this is the only way to put a
       // name or an icon on one
       if (it.id !== undefined && it.id !== null){
+        // the same url under the number as under the class name, so one lookup answers both ways round
+        if (it.image_webp) ITEM_ICON[String(it.id)] = imgSrc(it.image_webp);
         // the type comes along because a card splits its purchases: an "ability" is an ability upgrade bought at a
         // time, an "upgrade" (and a "weapon", if a patch ever puts one in a build) is an item in the build
         var icon = imgSrc(it.image || it.image_webp || "");
@@ -271,6 +309,9 @@
   }
   var itemsAsked2 = false;
   function ensureItems(){
+    // the two tables are asked for together and repaint themselves: the names and the fallback art come from the
+    // provider, the coloured art comes from beside the page, and either can land first
+    ensureItemIcons();
     if (itemsAsked) return itemsAsked;
     // One macrotask later, so the frame that first asked is drawn with the glyphs it already had and the request never
     // stands between the reader and the map. The order is what matters: three documents for a cold open, then this.
@@ -681,13 +722,18 @@
     }, 1500);
   }, 4000);
 
-  /* And the same question for the item slots, which are masks rather than pictures: how many the table resolved, how
-     many slots drew a mask and how many fell back to an empty placeholder, and what the first mask actually says. */
+  /* And the same question for the item slots: how many the two tables resolved, how many slots drew the page's own
+     coloured file, how many fell back to the provider's mask, and how many are a bare placeholder. Three numbers, in
+     that order, because "the icons do not render" has three different causes and only the split says which one. */
   setTimeout(function(){
     var note = artLog;
-    function slots(){ return document.querySelectorAll(".bk .it").length + "/" + document.querySelectorAll(".bk .ph").length; }
+    function slots(){
+      return document.querySelectorAll(".bk img.it").length + "/" + document.querySelectorAll(".bk i.it").length +
+        "/" + document.querySelectorAll(".bk .ph").length;
+    }
     try {
-      note("items: before keys=" + Object.keys(ITEM_BY_ID).length + " asked=" + (itemsAsked ? "yes" : "no") + " masks/placeholders=" + slots());
+      note("items: before keys=" + Object.keys(ITEM_BY_ID).length + " asked=" + (itemsAsked ? "yes" : "no") +
+        " local=" + (ICON_TABLE ? Object.keys(ICON_TABLE).length : "none") + " img/mask/ph=" + slots());
     } catch (e) { return; }
     // THE LOAD ITSELF, REPORTED. If it resolves true and the table is still empty, absorbItems is the bug; if it
     // resolves false, the request is; and if the slots do not change, the repaint is.
@@ -699,7 +745,8 @@
       var id0 = (Array.isArray(list) && list[0]) ? String(list[0].id) : "-";
       note("items: shape=" + shape + " keys0=" + head + " id0=" + id0 + " table=" + Object.keys(ITEM_BY_ID).length);
       absorbItems(list);
-      note("items: after absorb table=" + Object.keys(ITEM_BY_ID).length + " masks/placeholders=" + slots());
+      note("items: after absorb table=" + Object.keys(ITEM_BY_ID).length + " local=" +
+        (ICON_TABLE ? Object.keys(ICON_TABLE).length : "none") + " img/mask/ph=" + slots());
     }).catch(function(e){ note("items: fetch threw " + e); });
   }, 8000);
   var SOURCE = { local: 0, api: 0, browser: 0, bundled: 0, store: 0 };
@@ -710,9 +757,9 @@
   // max-age: a table refreshed on the origin is invisible to a panel that fetched it a minute ago, which is how a
   // published fix looked exactly like the bug it fixed. Moving this number with the scripts is what makes a
   // release a release.
-  var ASSET_V = "193";   // 193: the bundled heroes table carries in_development/disabled, which the wheel filters on
+  var ASSET_V = "194";   // 194: the item-icon manifest joins the three tables, so the bust moves with it
   var VENDORED = { map: "assets/map.json?v=" + ASSET_V, heroes: "assets/heroes.json?v=" + ASSET_V,
-                   items: "assets/items.json?v=" + ASSET_V };
+                   items: "assets/items.json?v=" + ASSET_V, icons: "assets/item_icons.json?v=" + ASSET_V };
   function bundledPath(url){
     if (url.indexOf(API + "/assets/") !== 0) return "";
     return VENDORED[url.slice((API + "/assets/").length)] || "";
@@ -3643,12 +3690,14 @@
       if (!pane || pane.className.indexOf("on") >= 0) ensureItems();
     }
     if (s && s.share >= 0.4 && ITEM_ICON[s.name]){
+      /* the page's own coloured file when it has one for this class, the provider's mask otherwise */
+      var art = itemLocal(ITEM_ID_OF[s.name]) || ITEM_ICON[s.name];
       var share = Math.round(s.share * 100);
       var title = "~ " + (ITEM_NAME[s.name] || s.name) + " \u2014 " + share + "% of the damage " +
         (e.who ? e.who.name : "the killer") + " dealt to " + (e.whom ? e.whom.name : "the victim") +
         " in the 3-minute damage sample ending " + fmt(s.sampleT) + ", the last one before this death. " +
         "Inferred from 3-minute damage samples; the exact killing ability needs the demo route.";
-      return '<span class="icw" title="' + esc(title) + '"><img src="' + esc(ITEM_ICON[s.name]) + '" alt=""></span>';
+      return '<span class="icw" title="' + esc(title) + '"><img src="' + esc(art) + '" alt=""></span>';
     }
     var glyphTitle = "~ " + (s ? s.name : "no damage source for this pair") +
       " \u2014 coarse class only, so this glyph is a damage TYPE and not the ability. The killing ability is inferred " +
@@ -7083,7 +7132,10 @@
     askPak("BAND", id);
   }
 
-  /* ---------------- the reveal: two waves, shaped by the mark ----------------
+  /* ---------------- the reveal: one crossfade, or two waves shaped by the mark (`SWAP_WASH`) ----------------
+     WHAT RUNS NOW, in the owner's words of 2026-12-17, is "the heightmap removed … so it's a normal fade": the old data
+     leaves in one beat and the new arrives in the next. The mask below is still here, and still the same code, because
+     `SWAP_WASH` is one edit away from turning it back on.
      A data swap should read as one deliberate transition, not a page restart. The Deadlock mark is loaded ONCE and
      NEVER DRAWN: it is sampled into a coarse lattice and used only to decide which of two waves each piece of text
      belongs to — the text over the green mass goes first, everything else follows when the first wave has faded back
@@ -7100,6 +7152,17 @@
      waves dissolve the GHOSTS in mark order, and the matching new text comes up in their place over the same window —
      old out, new in, offset by the same wave delay. */
   var REVEAL = { on: true, FADE_MS: 700, HOLD_MS: 160, GW: 24, GH: 24, img: "img/brand/deadlock-logo.png", grid: null };
+  /* THE SWAP'S SHAPE, AS ONE SWITCH — the owner asked for the heightmap to be off and the swap to be "a normal fade",
+     so this is the edit that does it and the edit that undoes it.
+       true  = THREE BEATS, shaped by the mark: `revealMask` samples the Deadlock logo into a 24x24 lattice and
+               `revealWaves` uses it to split every piece of text into two waves; the old values leave in wave order, the
+               answers are held behind the `html.ps2d-wash` rule for HOLD_MS, and the same two waves come back in the
+               same order. Nothing else in the page reads the lattice, so with this false the logo is never fetched.
+       false = A PLAIN CROSSFADE: everything that was readable leaves together over one beat, and the answers come back
+               together over the next. No lattice, no waves, no held rule.
+     The grandfather clause is deliberate: the mask is the only part of the swap that is a *picture*, and the owner's
+     word for it was the heightmap. */
+  var SWAP_WASH = false;
   function revealMask(){
     if (REVEAL.grid) return REVEAL.grid;
     REVEAL.grid = { on: [] };
@@ -7122,6 +7185,10 @@
     return REVEAL.grid;
   }
   function revealWaves(nodes){
+    /* ONE WAVE, WHEN THE WASH IS OFF. The split is the mark's lattice and nothing else uses it, so a plain crossfade
+       never loads the image and never asks the canvas for a pixel: everything goes out together and comes back
+       together, which is the fade the owner asked for. */
+    if (!SWAP_WASH) return [nodes.slice ? nodes.slice() : Array.prototype.slice.call(nodes), []];
     var grid = revealMask(), a = [], b = [];
     var W = Math.max(1, document.documentElement.clientWidth), H = Math.max(1, document.documentElement.clientHeight);
     var n = REVEAL.GW * REVEAL.GH, ready = grid.on && grid.on.length === n;
@@ -7385,7 +7452,8 @@
     try { if (typeof console !== "undefined" && console && console.log) console.log(text); } catch (e) {}
     try { artLog(text); } catch (e) { /* no reporter */ }
   }
-  /* THE REVEAL, AFTER THE PAINT — three beats, in this order, and the order is the whole point:
+  /* THE WASH, AFTER THE PAINT — three beats, in this order, and the order is the whole point. It is what `SWAP_WASH`
+     true runs; with it false the swap is `revealFade` below and none of this happens.
        1. EVERY PIECE OF TEXT LEAVES, in the mark's two waves: the values over the green mass go first, the rest follow
           one wave later. What fades is the GHOST LAYER, because the real nodes were wiped by `resetForMatch` before the
           fetch — the ghosts are the only copy of what the reader was reading, and holding them through the load is
@@ -7401,9 +7469,38 @@
      cross-dissolve, two half-visible numbers in one box). A sequential wash is the answer to both.
      WITHOUT GHOSTS — the first load of a document, a page whose fetch finished before anything was drawn — there is
      nothing to take away, so it is beat three only. */
+  /* A PLAIN CROSSFADE — out, then in, one beat each, nothing in between (`SWAP_WASH` false).
+     The old values are the ghost layer and the new ones are the real nodes, exactly as in the wash: the ghosts leave
+     over one `half`, the answers are held invisible from the paint until they are gone, and then they come up over the
+     next `half`. What is gone is the lattice, the second wave, and the held rule — so there is no window in which the
+     page is blank and no order for the eye to follow, which is what "a normal fade" means. */
+  function revealFade(half, gen){
+    var have = GHOST.live && (GHOST.wave[0].length || GHOST.wave[1].length);
+    var nodes = revealNodes(), live = (nodes && nodes.length) ? nodes : [];
+    if (!live.length && !have){ return 0; }
+    if (!have){
+      // nothing was on screen to take away (a first load): the answers simply arrive
+      revealHold(live);
+      revealUp(live, 0, half);
+      setTimeout(function(){ if (GHOST.gen === gen) revealGhostClear(); }, half + 80);
+      revealNote("reveal: plain crossfade, nothing to take away, " + live.length + " values in over " + half + "ms");
+      return live.length;
+    }
+    var old = GHOST.wave[0].concat(GHOST.wave[1]);
+    revealGhostOut(old, 0, half);          // OUT: every ghost at once, no wave order
+    revealHold(live);                      // and the answers are invisible from this paint until they have gone
+    setTimeout(function(){
+      if (GHOST.gen !== gen) return;
+      revealUp(live, 0, half);             // IN: the same beat for every value
+      revealNote("reveal: plain crossfade, " + old.length + " ghosts out, " + live.length + " values in, one beat each");
+    }, half);
+    setTimeout(function(){ if (GHOST.gen === gen) revealGhostClear(); }, half + half + 80);
+    return old.length;
+  }
   function revealPlay(){
     if (!REVEAL.on) return 0;
     var half = Math.max(120, REVEAL.FADE_MS / 2), gen = GHOST.gen;
+    if (!SWAP_WASH) return revealFade(half, gen);
     var back = REVEAL.FADE_MS + half + REVEAL.HOLD_MS;      // the instant the last ghost is gone, plus the held beat
     if (GHOST.live && (GHOST.wave[0].length || GHOST.wave[1].length)){
       try {
@@ -10526,8 +10623,12 @@
     list.forEach(function(x){ if (x.matches > max) max = x.matches; });
     host.innerHTML = list.slice(0, 14).map(function(x){
       var known = ITEM_BY_ID[x.id] || null;
+      /* THE PAGE'S OWN FILE FIRST, the provider's mask second — the same rule the build rows use. These rows were
+         drawing the provider's mask as an <img>, which is a white silhouette on a dark row: the "old ones without
+         colour" the owner means, and not what the game shows. */
+      var art = itemLocal(x.id) || (known && known.icon) || "";
       return '<div class="sxrow"><span class="h">' +
-          (known && known.icon ? '<img src="' + esc(known.icon) + '" alt="">' : "") +
+          (art ? '<img src="' + esc(art) + '" alt="">' : "") +
           esc(known ? known.name : "item " + x.id) + "</span>" +
         '<span class="b"><i style="width:' + Math.round((x.matches / (max || 1)) * 100) + '%"></i></span>' +
         '<span class="n" title="matches this item was bought in">' + thousands(x.matches) + "</span>" +
@@ -11720,8 +11821,11 @@
       esc(letter) + "</span>";
   }
   /* Only the cards' item rows are rebuilt, never the board: a repaint that redrew the board would reset the panels'
-     scroll position for an icon that failed somewhere off screen. */
+     scroll position for an icon that failed somewhere off screen. The dossier's own kit row (`#pvKit`, the final build)
+     is drawn by the same function, so it is repainted here too — it used to be left with whatever it was painted with
+     before an icon failed, which on the Player tab is a row of empty boxes for a file that was never there. */
   function repaintKits(){
+    if (VIEW === "player"){ try { renderDossier(); } catch (e) { /* the pane is gone: nothing to repaint */ } return; }
     if (VIEW !== "board" || BVIEW !== "items") return;
     players.forEach(function(p){
       var el = p._el;
@@ -11733,6 +11837,15 @@
   /* One row AS OWNED at clockT: something bought later is not on the card yet, and something sold by then stays on it,
      dimmed, because it was part of the build and the record says when it left. At the end of the clock this is the
      final row the card has always shown. */
+  /* A SLOT IS AN <img> WHEN THE PAGE HAS THE FILE, AND A MASK ONLY WHEN IT DOES NOT.
+     The game's own icon for an item is a white mask that the client paints in the item's shop colour, and the provider
+     still serves that mask — which is why a build row was drawn as a CSS mask over an inline background. A mask is the
+     one picture in this page with no element to fail on: a 404, a refused image or a mask the renderer does not apply
+     all paint *nothing*, silently, which is exactly the empty box the owner reported, and the page's own `onerror`
+     reporter cannot see it because there is no element to report. So the art beside the page (`assets/item_icons.json`,
+     written once from the game install with the slot's colour already in the file) is drawn as a real <img>: it has
+     intrinsic size, it paints anywhere, its `iconFailed` probe covers a missing file, and it is same-origin so there is
+     no second origin in the path at all. An id with no local file keeps the old mask, unchanged. */
   function kitIcons(p, t, kind){
     var items = p.items || [], out = [];
     for (var i = 0; i < items.length && out.length < 14; i++){
@@ -11744,7 +11857,14 @@
       var known = ITEM_BY_ID[it.item_id] || null;
       var title = (known ? known.name : "item " + it.item_id) + " \u00b7 bought " + fmt(bought) +
         (soldAt > 0 ? " \u00b7 sold " + fmt(soldAt) : "");
-      if (known && known.icon && !iconFailed(known.icon)){
+      var local = itemLocal(it.item_id);
+      if (local && !iconFailed(local)){
+        out.push('<img class="it' + (sold ? " sold" : "") + '" src="' + esc(local) + '" alt="" title="' +
+          esc(title) + '">');
+      } else if (local){
+        // the manifest lists this id and the file did not arrive: the same lettered box a failed mask gets
+        out.push(kitPh(sold, title, String((known && known.name) || "?").charAt(0).toUpperCase()));
+      } else if (known && known.icon && !iconFailed(known.icon)){
         out.push('<i class="it' + (sold ? " sold" : "") + '" title="' + esc(title) + '" style="background:' +
           esc(known.tint || "rgba(255,239,215,.72)") + ";-webkit-mask-image:url(" + esc(known.icon) +
           ");mask-image:url(" + esc(known.icon) + ')"></i>');
