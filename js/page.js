@@ -5761,7 +5761,7 @@
     try { was = String(document.title || ""); } catch (e) { was = ""; }
     try { document.title = line; } catch (e) { /* the document is the casualty */ }
     if (was.indexOf("2DPS:MATCH") === 0 || was.indexOf("2DPS:CLOSE") === 0 ||
-        was.indexOf("2DPS:WANT:BAND") === 0){
+        was.indexOf("2DPS:WANT:") === 0){
       setTimeout(function(){ try { document.title = was; } catch (e) {} }, 100);
     }
   }, 5000);
@@ -7005,17 +7005,32 @@
       timeline_columns: band.length, note: "Read from the game's own post-game scoreboard by the pak, and carried in this URL." };
     return { id: id, at: Number(p[6]) || 0, doc: doc, spent: false, band: band, sources: sources, v: version };
   })();
-  /* A BAND THE FIRST URL COULD NOT CARRY. The pak reads the graphs after the board — a column's numbers exist only in
-     the tooltip its hover opens, so it is ~40 hovers and finishes later than the press that opened this page. When the
-     band did not make it, this says so once on the one channel the pak reads, its title, and the pak reopens the panel
-     once with the complete payload. Not for v1 (which has no band to send), not twice for the same match (a loop of
-     reloads is worse than a missing band), and not when a band is already here. */
-  var BAND_ASKED = {};
+  /* ASKING THE PAK FOR WHAT ITS URL COULD NOT CARRY. The page's only channel back is its title, so a request is a
+     title: `2DPS:WANT:<THING> <match id>`. Two things are worth asking for, and both are one-shot per match so a pak
+     that cannot answer can never turn this into a reload loop.
+       BOARD — the pak reads the game's scoreboard a second or two AFTER the press on the Career path (the panel opens
+               at the press, the panels fill after it), so the URL that opened this page carried no `&g=` and the page
+               fell through to the box for a match it could have drawn instantly. Measured 2026-12-17: press at
+               00:59:26 with `g 0 chars`, board readable at 00:59:27.
+       BAND  — the graphs pass finishes later still, because a column's numbers only exist in the tooltip its hover
+               opens. Worth asking for only when the URL carried a board but no band. */
+  var ASKED = {};
+  function askPak(kind, id){
+    id = String(id || "");
+    if (!id) return;
+    if (ASKED[kind + ":" + id]) return;
+    ASKED[kind + ":" + id] = 1;
+    try { document.title = "2DPS:WANT:" + kind + " " + id; } catch (e) { /* the document is the casualty */ }
+  }
+  function askBoardOnce(id){
+    id = String(id || "");
+    if (!id || (GAME && GAME.id === id)) return;    // the URL already carried this match's board
+    askPak("BOARD", id);
+  }
   function askBandOnce(id){
     id = String(id || "");
-    if (!GAME || GAME.v !== "2" || !id || (GAME.band && GAME.band.length) || BAND_ASKED[id]) return;
-    BAND_ASKED[id] = 1;
-    try { document.title = "2DPS:WANT:BAND " + id; } catch (e) { /* the document is the casualty */ }
+    if (!GAME || GAME.v !== "2" || !id || (GAME.band && GAME.band.length)) return;
+    askPak("BAND", id);
   }
   /* Has this page been handed the game's own board for this match, and has it not drawn it yet. */
   function gameHave(id){ return !!(GAME && GAME.id === String(id) && !GAME.spent); }
@@ -12632,6 +12647,7 @@
   /* The load itself, once we know the match is worth asking for. `mine` is the generation: if a newer load has started
      in the meantime, this one finishes its request and paints nothing. */
   function startLoad(id, mine, partial){
+    askBoardOnce(id);       // once per match: the pak reopens this panel if its board was not in the URL we were given
     loadMatch(id).then(function(){
       if (mine !== LOAD_GEN) return;
       /* A MATCH THAT IS ON SCREEN IS A MATCH THAT MUST NOT BE COVERED BY A LATER FAILURE. One entry per id, kept for
