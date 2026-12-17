@@ -977,16 +977,31 @@
      A refusal here changes nothing: `/seen` still asks the provider exactly as it did before. */
   function saltHandover(id){
     var url = API + "/matches/" + id + "/salts";
-    return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url))
+    /* THE BOX SAYS WHETHER IT ALREADY HOLDS ONE, AND ASKING IT COSTS THE READER NOTHING. `/match/{id}/status` carries
+       `salt: {held, metadata, replay}` for exactly this — its own comment says "so a page need not spend its own
+       provider window asking for one this box holds" — and this page asked the provider anyway. Measured on the live
+       box 2026-12-17: match 155839699 was handed over three times in an hour, 144979884 twice, and 155897435 twice
+       inside one second, each one a request from a window of two an hour that belongs to the reader and not to us.
+       One GET of `/status` is same-origin, quoteless and tiny; a salt already on the box's disk cannot be improved by
+       sending it again. A box too old to answer the field, or a refusal, changes nothing: the provider is asked as
+       before. */
+    return fetchIn(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status",
+                   { mode: "cors", cache: "no-store" }, LOCAL_TIMEOUT_MS, "the local companion")
       .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(s){
-        if (!s || !s.match_id || !s.cluster_id) return false;
-        return fetch(LOCAL_BASE + "/salt", {
-          method: "POST", mode: "cors", cache: "no-store",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ match_id: s.match_id, cluster_id: s.cluster_id,
-                                 metadata_salt: s.metadata_salt, replay_salt: s.replay_salt })
-        }).then(function(){ return true; }).catch(function(){ return false; });
+      .catch(function(){ return null; })
+      .then(function(st){
+        if (st && st.salt && st.salt.held) return true;      // already there: nothing to spend, nothing to send
+        return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url))
+          .then(function(r){ return r.ok ? r.json() : null; })
+          .then(function(s){
+            if (!s || !s.match_id || !s.cluster_id) return false;
+            return fetch(LOCAL_BASE + "/salt", {
+              method: "POST", mode: "cors", cache: "no-store",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ match_id: s.match_id, cluster_id: s.cluster_id,
+                                     metadata_salt: s.metadata_salt, replay_salt: s.replay_salt })
+            }).then(function(){ return true; }).catch(function(){ return false; });
+          });
       })
       .catch(function(){ return false; });
   }
@@ -9062,7 +9077,13 @@
        three-an-hour on the provider, be told 429, and show "the provider asked us to wait" over a match that arrives
        by itself a minute later. */
     "rate-limited": "held by the provider's window", "api-error": "unable to reach the provider",
-    stale: "re-reading a copy in an older format" };
+    stale: "re-reading a copy in an older format",
+    /* AND A MATCH WITH NO REPLAY HAS NOTHING TO PREPARE. `no-demo` was missing from this map, so a match the box could
+       not see fell straight through to the load and ended on a failure card with no reason on it — while
+       `waitTitle` and `paintWaitBar` already had a shape waiting for it (no bar, "cannot get this one yet"). The truth
+       it lives with is two-sided: a match played a minute ago is only waiting for the books, and one Valve has dropped
+       will never appear, which is why the body says both and the plate has a stop button. */
+    "no-demo": "waiting for Valve to publish a replay of it" };
 
   /* THE INVARIANT: if the match record exists for this id, the map draws. Only the demo layers need the parsed demo,
      so a failure card is for "no record", never for "no demo". A HEAD on the companion's copy answers this without a
@@ -9509,6 +9530,20 @@
       if (isFinite(+st.retry_after) && +st.retry_after > 0 && wait <= 0) bits.push("The provider asked us to wait.");
       var pulls = Number(st.pulls);
       if (isFinite(pulls) && pulls > 0) bits.push("It has asked " + pulls + (pulls === 1 ? " time so far." : " times so far."));
+    } else if (state === "no-demo"){
+      /* NO REPLAY IS A DIFFERENT FACT FROM A SLOW PARSE, and the generic sentence below ("its replay is 200-400 MB and
+         the parse is a few seconds") is a promise the box cannot keep here: there is nothing to download. `detail` is
+         the box's own words for why — today the provider's 404 — so it is printed rather than interpreted. No time is
+         promised in either direction: a match that just ended appears in minutes, and one Valve has dropped never
+         appears at all. */
+      bits.push(companionTitle() + " cannot see this match yet" +
+        (st && st.detail ? " — " + st.detail : "") + ".");
+      bits.push("Valve publishes a replay 2.5 to 5 minutes after the bell and keeps it for about a month, so a match " +
+        "this fresh will appear by itself. One older than that, or one the book has already dropped, will not appear " +
+        "however long this waits.");
+      if (wait > 0) bits.push("The next try is in about " + waitWord(wait) + ".");
+      var tried = Number(st.pulls);
+      if (isFinite(tried) && tried > 0) bits.push("It has asked " + tried + (tried === 1 ? " time so far." : " times so far."));
     } else {
       bits.push("This match is being prepared: " + companionName() + " is " + (PENDING_STEP[state] || "working on it") +
         ". Its replay is 200\u2013400 MB and the parse is a few seconds \u2014 measured on the box that answers for " +
