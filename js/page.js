@@ -3214,8 +3214,15 @@
   var RECORD = { want: false, pending: "", asked: "" };   // pending: the match whose record waits for a view
   var DEMO_LISTED = {};                            // family id -> true, for the index that answered this match
   var DEMO_LATE = { pending: null };               // the one late fetch in flight, if any
+  /* A SWITCH KEY IS NOT A FAMILY ID, and `DEMO_LISTED` is keyed by the id. Every switch but one has a key identical to
+     its only family (`minions`, `ziplines`), so the equality held by accident until the one switch that covers four
+     families (`stages` = urn + rift + breakables + sinnersSacrifice) asked a question about "stages" that no index can
+     answer: not listed, therefore not deferred, therefore `disabled` — a control nobody could ever press, and the four
+     layers unreachable behind it. So the key is resolved to its families here, where every caller already passes a key. */
   function demoDeferred(id){
-    return !!(DEMO_LISTED[id] && !demoHas(id));
+    var fams = DEMO_KEY_FAM[id] || [id];
+    for (var i = 0; i < fams.length; i++) if (DEMO_LISTED[fams[i]]) return !demoHas(id);
+    return false;
   }
   /* THE LAYER SET, AS ASKED FOR. One rule: a family that is off the screen is not on the wire. Only `minions` is
      deferred among the layers; every other one is fetched as it always was, so the map a reader lands on is the map
@@ -3272,7 +3279,14 @@
     if (!id || !ids || !ids.length) return Promise.resolve(false);
     if (DEMO_LATE.pending) return DEMO_LATE.pending;         // one at a time, whatever it was for
     DEMO_LATE.pending = demoIndex(id).then(function(src){
-      var want = demoWanted(demoManifestFams(src.man)).filter(function(f){ return ids.indexOf(f.id) >= 0; });
+      /* THE SAME KEY-TO-FAMILY RESOLUTION AS `demoDeferred`: `ids` arrives as switch keys, and a manifest's families are
+         matched by id, so `["stages"]` matched nothing and the switch fetched nothing. */
+      var wantIds = [];
+      for (var wi = 0; wi < ids.length; wi++){
+        var wf = DEMO_KEY_FAM[ids[wi]] || [ids[wi]];
+        for (var wj = 0; wj < wf.length; wj++) wantIds.push(wf[wj]);
+      }
+      var want = demoWanted(demoManifestFams(src.man)).filter(function(f){ return wantIds.indexOf(f.id) >= 0; });
       if (!want.length) return false;
       return demoArtifacts(want, src).then(function(rows){
         DEMO.rows = DEMO.rows || {};
@@ -9025,41 +9039,111 @@
     if (!have) return "";
     return total ? have + " of " + total : have;
   }
-  /* One line of what the helper is doing, from its own fields. `st` may be null (no answer at all), which is a state
-     of its own and says so rather than leaving the last sentence up as if it were still true. */
+  /* ---------------- THE MAGIC BOX: what it says while it works ----------------
+     The box has a name and a voice, and three rules keep the voice honest:
+       1. A LINE IS ONLY EVER USED FOR THE STATE IT WAS WRITTEN FOR. Nothing says "sniffing" over a finished match, and
+          a state with no line of its own gets a plain sentence rather than somebody else's cheerful one.
+       2. EVERY NUMBER IN IT IS THE BOX'S. The bytes come from `replay.bytes` / `replay.total_bytes`, the countdown from
+          its own retry fields. The page contributes the wording and never a figure.
+       3. THE CHOICE IS MADE ONCE PER STATE, NOT ONCE PER POLL. `pickBoxLine` remembers the state it chose for, so the
+          sentence does not change under a reader every four seconds — variety between matches, not a flicker within one. */
+  var BOX_NAME = "The Magic Box";
+  var BOX_LINES = {
+    asked: [
+      "{{box}} has your match and is looking it up.",
+      "{{box}} is checking whether it already holds this match.",
+      "{{box}} has taken the request."
+    ],
+    noted: [
+      "{{box}} found the door to this match (salt received); Valve has not published the replay yet.",
+      "{{box}} knows which replay to fetch and is waiting for Valve to publish it.",
+      "{{box}} has the salt for this match \u2014 the replay itself is not up yet."
+    ],
+    metadata: [
+      "{{box}} is reading the match sheet.",
+      "{{box}} is opening the match's own record.",
+      "{{box}} is checking who was in this one."
+    ],
+    demo: [
+      "{{box}} is sniffing out the replay{{size}}.",
+      "{{box}} is pulling in the replay{{size}}.",
+      "{{box}} is working through the replay{{size}}.",
+      "{{box}} is reading the replay second by second{{size}}."
+    ],
+    partial: [
+      "{{box}} is filing the last of it.",
+      "{{box}} is finishing the remaining tables.",
+      "{{box}} has nearly all of it."
+    ],
+    done: [
+      "{{box}} is pleased with your match! The last layers are still arriving.",
+      "{{box}} has your match and is pleased with it. The last layers are on their way.",
+      "{{box}} approves of this match. The last layers are nearly here."
+    ],
+    silent: [
+      "{{box}} has not answered yet. Still asking.",
+      "{{box}} is quiet \u2014 the page keeps asking.",
+      "{{box}} has not replied yet; trying again."
+    ],
+    refused: [
+      "{{box}} cannot reach this match yet. It keeps trying.",
+      "{{box}} cannot get this one yet \u2014 Valve has not published it. Still trying.",
+      "{{box}} is being refused this match for now. It will try again."
+    ],
+    exhausted: [
+      "{{box}} is out of requests for the moment.",
+      "{{box}} has spent its requests and is resting them."
+    ],
+    stale: [
+      "{{box}} is re-reading this match in a newer format.",
+      "{{box}} holds an older copy of this match and is reading it again."
+    ]
+  };
+  var PICK = { state: "", line: "" };
+  function pickBoxLine(state){
+    var pool = BOX_LINES[state], i;
+    if (!pool || !pool.length) return BOX_NAME + " is working on it.";
+    if (PICK.state === state && PICK.line) return PICK.line;      // rule 3: stable within one state
+    i = Math.floor(Math.random() * pool.length);
+    if (pool.length > 1 && pool[i] === PICK.line) i = (i + 1) % pool.length;
+    PICK.state = state;
+    PICK.line = pool[i];
+    return PICK.line;
+  }
+  /* One sentence of what the box is doing, in its own voice, from its own fields. `st` may be null — nothing answered —
+     which is a state of its own and says so rather than leaving the last sentence up as if it were still true. */
   function noteWord(id, st){
     var state = String((st && st.state) || "");
-    var stage = noteStage(state), bits = [];
-    if (!st){
-      bits.push("the helper did not answer; this page keeps asking");
-    } else if (state === "rate-limited"){
-      bits.push("the box is holding its own requests" + (st.detail ? " — " + st.detail : ""));
-    } else if (state === "api-error" || state === "no-demo"){
-      bits.push("the box could not get this one" + (st.detail ? " — " + st.detail : "") + "; it will try again");
-    } else if (state === "stale"){
-      bits.push("the box's copy is from an older format and will be re-read" + (st.detail ? " — " + st.detail : ""));
-    } else if (stage){
-      bits.push(stage.word);
-      if (st.detail) bits.push(st.detail);
-    } else {
-      bits.push("the box has nothing for this id yet; it has been asked");
+    var spent = (BOXW.id === id && BOXW.start) ? Math.round((Date.now() - BOXW.start) / 1000) : 0;
+    var line, size = "";
+    function fill(text){
+      var bytes = replayBytesWord(st);
+      size = bytes ? " \u2014 " + bytes : "";
+      return String(text).replace(/\{\{box\}\}/g, BOX_NAME).replace(/\{\{size\}\}/g, size);
     }
-    /* A COMPLETE RECORD WITH NO REPLAY LAYERS IS NOT "READY" TO THE PERSON LOOKING AT IT. The box's word describes the
-       document it holds; the reader is looking at a page whose troopers and ziplines are absent, so the sentence has to
-       name the thing that is actually missing or the note reads as a finished state. */
-    if (state === "ready" || (st && st.cached && !state)) bits.push("the whole match is here");
-    if (demoMissing()) bits.push("its replay layers are still coming");
-    var part = replayBytesWord(st);
-    if (part) bits.push("replay " + part);
-    var wait = statusWait(st);
-    if (wait > 0 && state !== "demo") bits.push("next try in " + waitWord(wait));
-    return bits.join(" · ");
+    if (!st){
+      line = pickBoxLine("silent");
+      return fill(line) + (spent > 45 ? " (asking for " + waitWord(spent) + ")" : "");
+    }
+    if (state === "rate-limited"){
+      var back = statusWait(st);
+      return fill(pickBoxLine("exhausted")) + (back > 0 ? " Back in " + waitWord(back) + "." : "");
+    }
+    if (state === "api-error" || state === "no-demo"){
+      return fill(pickBoxLine("refused")) +
+        (spent > 45 ? " (still trying, " + waitWord(spent) + ")" : "");
+    }
+    if (state === "stale") return fill(pickBoxLine("stale"));
+    /* A COMPLETE RECORD WITH NO REPLAY LAYERS IS NOT "DONE" TO THE PERSON LOOKING AT IT: the box's word describes the
+       document it holds, and the page's troopers and ziplines are still absent, so this is where "pleased with your
+       match" belongs. */
+    if (state === "ready" || (st && st.cached)) return fill(pickBoxLine("done"));
+    return fill(pickBoxLine(noteStage(state) ? state : "asked"));
   }
   function paintNote(id, st){
     var el = document.getElementById("psnote");
     if (!el || !id || NOTE.off[id]) return;
     var state = String((st && st.state) || "");
-    var stage = noteStage(state);
     var warn = state === "rate-limited" || state === "api-error" || state === "no-demo" || state === "stale";
     /* IN AND OUT, NOT ON AND OFF: the plate is absolutely positioned over the map, so showing it costs no layout —
        but a plate that appears instantly still reads as a glitch. One class carries the transition (see .psnote.on). */
@@ -9067,45 +9151,44 @@
     void el.offsetWidth;                 // one reflow, so the transition has a start to animate from
     el.classList.add("on");
     el.classList.toggle("warn", !!warn);
-    var word = document.getElementById("pnState"), bar = document.getElementById("pnBar"),
-        fill = document.getElementById("pnFill"), line = document.getElementById("pnWord"),
-        meta = document.getElementById("pnMeta");
-    /* the state word says what the PAGE is waiting for, which is the box's own word unless the box is done and the
-       layers behind troopers and ziplines are not here yet — "ready" over an empty trooper layer is the wrong answer
-       to the question the reader is asking. */
-    var label = state || (st ? "asked" : "no answer");
-    if ((state === "ready" || !!(st && st.cached)) && demoMissing()) label = "layers";
-    if (word) word.textContent = label;
-    if (bar && fill){
-      var frac = warn ? null : replayFraction(st);
-      if (frac !== null){
-        bar.classList.remove("unk");
-        fill.style.width = Math.round(frac * 100) + "%";
-      } else if (stage && !warn){
-        bar.classList.remove("unk");
-        fill.style.width = (Math.max(4, Math.round(stage.i / 5 * 100))) + "%";
-      } else if (warn){
-        // NOTHING IS MOVING, so nothing is drawn moving: an empty track with the state word in the warning ink and the
-        // box's own countdown in the meta. A pulsing bar over "the provider window is spent" is the animation that made
-        // forty minutes of nothing look like work.
-        bar.classList.remove("unk");
-        fill.style.width = "0";
-      } else {
-        bar.classList.add("unk");
-        fill.style.width = "";
-      }
-    }
+    var bar = document.getElementById("pnBar"), fill = document.getElementById("pnFill"),
+        line = document.getElementById("pnWord");
     if (line){
-      line.textContent = noteWord(id, st);
-      line.title = line.textContent;
+      var text = noteWord(id, st);
+      line.textContent = text;
+      line.title = text;
     }
-    if (meta){
-      var bits = [], spent = BOXW.id === id && BOXW.start ? Math.round((Date.now() - BOXW.start) / 1000) : 0;
-      if (spent > 2) bits.push("asking for " + waitWord(spent));
-      if (GAME && GAME.id === String(id) && GAME.at) bits.push("board " + agoWord(GAME.at));
-      meta.textContent = bits.join(" · ");
+    /* THE BAR IS ONLY EVER A REAL FRACTION. `replayFraction` returns null unless the box itself reports both the bytes
+       it has and the bytes it was told to expect, so the bar appears during a download and is ABSENT the rest of the
+       time rather than pulsing over work nobody can measure. A stage counter dressed as a progress bar is the thing the
+       owner asked to have removed. */
+    var frac = warn ? null : replayFraction(st);
+    if (bar && fill){
+      bar.hidden = frac === null;
+      if (frac !== null) fill.style.width = Math.round(frac * 100) + "%";
     }
     NOTE.id = String(id);
+  }
+  /* A LAST LINE, THEN OUT. The plate used to vanish the instant the final family landed, which is a window closing
+     without a word; the box is pleased with the match, says so, and leaves 2.6 s later. `PICK` is reset so the
+     celebration is its own line rather than whatever "ready" happened to say. */
+  function noteDone(id){
+    var el = document.getElementById("psnote");
+    if (!el || !id || NOTE.off[id]) return;
+    PICK.state = "";
+    var line = document.getElementById("pnWord"), bar = document.getElementById("pnBar"), fill = document.getElementById("pnFill");
+    if (line){
+      var text = String(pickBoxLine("done")).replace(/\{\{box\}\}/g, BOX_NAME).replace(/\{\{size\}\}/g, "");
+      line.textContent = text;
+      line.title = text;
+    }
+    if (bar) bar.hidden = true;
+    if (fill) fill.style.width = "0";
+    el.hidden = false;
+    el.classList.add("on");
+    el.classList.remove("warn");
+    NOTE.id = String(id);
+    setTimeout(function(){ if (NOTE.id === String(id)) hideNote(); }, 2600);
   }
   function hideNote(){
     var el = document.getElementById("psnote");
@@ -9139,8 +9222,8 @@
       demoApplyOn();
       paintDemo(); paintCreeps(); renderDemoMenu();
       var all = !demoMissing();
-      paintNote(id, BOXW.st);
-      if (all) hideNote();                 // nothing the reader wanted is missing any more
+      if (all) noteDone(id);               // the last line, then out — nothing the reader wanted is missing
+      else paintNote(id, BOXW.st);
       return all;
     }, function(){ return false; });
   }
@@ -9264,10 +9347,10 @@
      difference is worth a word: "the local companion" about a box in Frankfurt is the sentence that makes a reader
      give up looking for something to install. */
   function companionName(){
-    return LOCAL.home ? "the local helper" : "the box";
+    return LOCAL.home ? "the local helper" : BOX_NAME;
   }
   function companionTitle(){
-    return LOCAL.home ? "The local helper" : "The box";
+    return LOCAL.home ? "The local helper" : BOX_NAME;
   }
   /* THE STAGES, SHORT. One dot per stage the helper reports, so the card says where in the fetch it is at a glance; the
      words are the helper's own states, shortened to fit a card. */
@@ -9297,10 +9380,10 @@
   }
   function waitTitle(state){
     if (state === "noted") return "Waiting for Valve to publish the replay";
-    if (state === "rate-limited") return "The box's provider window is spent";
-    if (state === "api-error" || state === "no-demo") return "The box could not get this one";
-    if (state === "ready") return "The box has the whole match";
-    return (LOCAL.home ? "The local helper" : "The box") + " is preparing this match";
+    if (state === "rate-limited") return companionTitle() + " has spent its requests for now";
+    if (state === "api-error" || state === "no-demo") return companionTitle() + " cannot get this one yet";
+    if (state === "ready") return companionTitle() + " has the whole match";
+    return companionTitle() + " is preparing this match";
   }
   /* Everything the waiting plate shows, in one place: called on the first paint and on every poll, so the steps, the
      bar, the title and the paragraph can never disagree with each other. */

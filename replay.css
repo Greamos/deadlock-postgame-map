@@ -289,27 +289,26 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    and the helper's numbers in 8px `--ink27`. It is ABSOLUTELY positioned inside `.viewwrap` and it animates in and out:
    a band in the page flow would push the map down twice per match, which reads as the panel resizing itself, and the
    design has no room for that on a 2560 x 1440 surface. Hidden the moment the record is whole. */
-.psnote{position:absolute;left:10px;top:10px;z-index:22;display:flex;align-items:center;gap:10px;
-  height:26px;padding:0 8px 0 9px;max-width:min(780px,calc(100% - 20px));
+.psnote{position:absolute;left:10px;top:10px;z-index:22;display:flex;align-items:center;gap:9px;
+  height:26px;padding:0 5px 0 9px;max-width:min(460px,calc(100% - 20px));
   border:1px solid var(--ink11);background:linear-gradient(180deg,rgba(13,16,11,.97),rgba(8,10,7,.97));
   box-shadow:0 6px 18px rgba(0,0,0,.5);
   opacity:0;transform:translateY(-5px);transition:opacity .18s ease,transform .18s ease}
 .psnote.on{opacity:1;transform:none}
 .psnote[hidden]{display:none}
-.psnote .pnstate{font-family:var(--f-block);font-size:8px;letter-spacing:2px;text-transform:uppercase;
-  color:var(--brand);flex:0 0 auto;min-width:92px}
-.psnote.warn .pnstate{color:var(--warn)}
-.psnote .pnbar{position:relative;flex:0 0 150px;height:6px;background:var(--ink06);overflow:hidden}
+.psnote .pndot{flex:0 0 6px;width:6px;height:6px;border-radius:50%;background:var(--brand);
+  box-shadow:0 0 6px rgba(95,230,158,.55);animation:pnPulse 1.6s ease-in-out infinite}
+.psnote.warn .pndot{background:var(--warn);box-shadow:0 0 6px rgba(232,146,12,.55);animation:none}
+@keyframes pnPulse{0%,100%{opacity:.4}50%{opacity:1}}
+@media (prefers-reduced-motion: reduce){.psnote{transition:none}.psnote .pndot{animation:none}}
+.psnote .pnword{font-size:12px;color:var(--ink44);line-height:1;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;min-width:0;flex:1 1 auto}
+/* THE BAR IS A REAL FRACTION OR IT IS NOT THERE: `paintNote` unhides it only while the box reports both the bytes it
+   has and the bytes it expects, which is the one window where a bar says something true. */
+.psnote .pnbar{position:relative;flex:0 0 84px;height:4px;background:var(--ink06);overflow:hidden}
 .psnote .pnbar i{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(95,230,158,.55);
   transition:width .45s ease}
 .psnote.warn .pnbar i{background:rgba(232,146,12,.65)}
-.psnote .pnbar.unk i{width:30%;animation:noteSlide 1.4s ease-in-out infinite}
-@keyframes noteSlide{0%{left:-30%}100%{left:100%}}
-@media (prefers-reduced-motion: reduce){.psnote{transition:none}.psnote .pnbar.unk i{animation:none;left:0;width:100%;opacity:.45}}
-.psnote .pnword{font-size:12px;color:var(--ink44);line-height:1;white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis;min-width:0;flex:1 1 auto}
-.psnote .pnmeta{font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase;
-  color:var(--ink27);flex:0 0 auto;white-space:nowrap}
 .psnote .pnx{background:transparent;border:0;color:var(--ink27);cursor:pointer;font-family:var(--f-block);
   font-size:12px;line-height:1;padding:0 2px;flex:0 0 auto}
 .psnote .pnx:hover{color:var(--ink)}

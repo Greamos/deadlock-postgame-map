@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=215">
+<link rel="stylesheet" href="replay.css?v=216">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -407,16 +407,16 @@
   </div>
 
   <!-- ============ THE WAITING NOTE: a small plate over the map, top left ============
-       It says what is still being fetched, in the helper's own words and numbers, and it leaves the moment the match is
-       whole. It FLOATS over the view rather than taking a line of the page: a 24px band that appears and disappears
-       moved the whole map twice per match, which reads as the panel resizing itself. Small, top left, out of the way of
-       the playhead and the header, and it slides away rather than vanishing. -->
+       ONE SENTENCE, AND NO PROGRESS BAR. The bar counted stages it could not really measure and the line beside it was a
+       run-on of the box's own field names; a reader wanted to know what is happening and how long it might take. A dot
+       carries "working" against "stuck", the sentence carries the rest, and it leaves the moment the match is whole.
+       It FLOATS over the view rather than taking a line of the page: a band in the flow moved the whole map twice per
+       match, which reads as the panel resizing itself, and it slides away rather than vanishing. -->
   <div class="psnote" id="psnote" hidden>
-    <span class="pnstate" id="pnState">asked</span>
-    <span class="pnbar" id="pnBar" title="How far the fetch has got, counted in stages the helper reports, or the replay's own bytes when it reports them. Never a percentage the page invented."><i id="pnFill"></i></span>
+    <span class="pndot" aria-hidden="true"></span>
     <span class="pnword" id="pnWord"></span>
-    <span class="pnmeta" id="pnMeta"></span>
-    <button class="pnx" id="pnClose" title="Hide this note. The page keeps asking, and the header still says where the record came from.">&times;</button>
+    <span class="pnbar" id="pnBar" hidden title="The replay's own bytes, as the box reports them. It appears only while a download is actually in flight, and nothing here is a percentage the page invented."><i id="pnFill"></i></span>
+    <button class="pnx" id="pnClose" title="Hide this note. The box keeps working, and the header still says where the record came from.">&times;</button>
   </div>
 
 </div>
@@ -918,6 +918,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=245"></script>
+<script src="js/page.js?v=247"></script>
 </body>
 </html>
