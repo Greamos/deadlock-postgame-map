@@ -5785,12 +5785,34 @@
      `announced` (out, nobody has it) is a hollow ring, `captured` is a filled diamond, and `gone` (past expiry) is
      nothing again. */
   var RIFT_STATE = { pending: "pending", announced: "announced", captured: "captured", gone: "gone" };
+  /* A CAPTURE IS THE END OF A RIFT, EVEN WHEN THE RECORD CARRIES NO EXPIRY. Measured on match 155839699: all four rows
+     have `capture_t` and `expire_t: null`, so treating the absence of an expiry as "still there" left four filled
+     diamonds on the map for the remaining half hour — the static look the owner reported. The capture is drawn for
+     `RIFT_CAPTURED_S` so the hand-off is visible, and then the rift is off the map. A rift with an expiry but no capture
+     still goes at the expiry; one with neither is kept, because the record genuinely does not say. */
+  var RIFT_CAPTURED_S = 8;
   function riftState(r, t){
-    var ann = Number(r.announce_t), cap = Number(r.capture_t), exp = r.expire_t === null ? null : Number(r.expire_t);
+    var ann = Number(r.announce_t), cap = Number(r.capture_t), exp = r.expire_t === null || r.expire_t === undefined ? null : Number(r.expire_t);
     if (isFinite(ann) && t < ann) return RIFT_STATE.pending;        // nothing is on the map yet
     if (exp !== null && isFinite(exp) && t >= exp) return RIFT_STATE.gone;
-    if (isFinite(cap) && t < cap) return RIFT_STATE.announced;      // out, not yet taken
-    return RIFT_STATE.captured;
+    if (isFinite(cap) && t >= cap + RIFT_CAPTURED_S) return RIFT_STATE.gone;
+    if (isFinite(cap) && t >= cap) return RIFT_STATE.captured;      // taken, and shown for the beat that says so
+    return RIFT_STATE.announced;
+  }
+  /* IS THE GOLDEN IDOL ON THE MAP AT THIS CLOCK, AND HOW SOLID. The family sends one row per second per hold and NOTHING
+     while the idol lies on the ground, so "where is it" has an answer only inside a hold: ten holds of 20-60 s against
+     2 483 s of match on the one measured here, with 250-310 s gaps between them. `demoFade` returns a 0.12 floor over ten
+     minutes, so a head drawn with it never left the map — that is why five idol marks stood at once. An ended hold
+     lingers `URN_FADE_S` and then stops being drawn at all; the record carries no position for a grounded idol, and
+     inventing one would be inventing the one fact this family cannot say. */
+  var URN_LIVE_S = 2.5;      // one row a second, plus a second of slack: this recent means somebody is carrying it now
+  var URN_FADE_S = 15;       // an ended hold lingers this long, so the hand-off is followable, then it is gone
+  function urnOpacity(t, lastRowT){
+    var age = Number(t) - Number(lastRowT);
+    if (!isFinite(age) || age < -0.001) return 0;
+    if (age <= URN_LIVE_S) return 1;
+    var op = 1 - (age - URN_LIVE_S) / URN_FADE_S;
+    return op > 0 ? op : 0;
   }
   /* The rows of one family at or before the clock, grouped by an index column, keeping the latest row per group. The same
      reading the camps use, and the only one that is true for a re-arming shrine: the value now is the last one said. */
@@ -5838,19 +5860,21 @@
       holds[uk].push(ur);
     }
     for (var oi = 0; oi < order.length; oi++){
-      var run = holds[order[oi]], head = run[run.length - 1], age = demoFade(Number(head.t));
+      var run = holds[order[oi]], head = run[run.length - 1], age = urnOpacity(t, head.t);
+      if (age <= 0) continue;                 // the hold ended a while ago: the idol is off the map, not faded to nothing
+      var live = (t - Number(head.t)) <= URN_LIVE_S;
       if (run.length > 1){
         var d = "";
         for (var p2 = 0; p2 < run.length; p2++){
           d += (p2 ? "L" : "M") + plotX(Number(run[p2].x)).toFixed(1) + " " + plotY(Number(run[p2].y)).toFixed(1);
         }
-        host.appendChild(svgEl("path", { d: d, fill: "none", stroke: zipColour(Number(head.team), (0.5 * age).toFixed(3)),
+        host.appendChild(svgEl("path", { d: d, fill: "none", stroke: zipColour(Number(head.team), (0.55 * age).toFixed(3)),
           "stroke-width": "2.4", "stroke-linejoin": "round", "stroke-linecap": "round" }));
       }
-      stageDot(host, { cx: plotX(Number(head.x)).toFixed(1), cy: plotY(Number(head.y)).toFixed(1), r: 5,
+      stageDot(host, { cx: plotX(Number(head.x)).toFixed(1), cy: plotY(Number(head.y)).toFixed(1), r: live ? 5 : 3.4,
         fill: zipColour(Number(head.team), age.toFixed(3)), stroke: "rgba(6,8,5,.85)", "stroke-width": "1.2" },
-        "Golden Idol carried by slot " + esc(String(head.slot)) + " · held " +
-        Number(head.held_s || 0).toFixed(1) + " s · last seen " + fmtClock(head.t));
+        "Golden Idol " + (live ? "carried" : "last carried") + " by slot " + esc(String(head.slot)) + " · held " +
+        Number(head.held_s || 0).toFixed(1) + " s · " + (live ? "now" : "ended " + fmtClock(head.t)));
     }
 
     /* THE RIFTS: three a match. A row with no position is absent, not at (0,0); a rift whose window has closed is gone. */
@@ -5863,6 +5887,11 @@
       if (state === RIFT_STATE.gone || state === RIFT_STATE.pending) continue;
       var cx = plotX(rx).toFixed(1), cy = plotY(ry).toFixed(1);
       var col = zipColour(Number(rf.team), state === RIFT_STATE.captured ? "0.9" : "0.4");
+      /* A SOFT HALO, BECAUSE A RIFT IS AT THE EDGE OF THE ART: measured on match 155839699, all four sit on the centre
+         line at plot x 144 or 856 — the far left and far right — and a 7 px diamond there is invisible until you know
+         to look. The halo is a mark, not a claim: it says "something is here", the ring or diamond says which state. */
+      host.appendChild(svgEl("circle", { cx: cx, cy: cy, r: 13, fill: "none", stroke: col, "stroke-width": "6",
+        opacity: "0.16" }));
       // announced = a hollow ring (out, nobody has it); captured = a filled diamond in the team's colour
       if (state === RIFT_STATE.announced){
         host.appendChild(svgEl("circle", { cx: cx, cy: cy, r: 8, fill: "none", stroke: col, "stroke-width": "1.6",
