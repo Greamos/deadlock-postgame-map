@@ -228,8 +228,16 @@
      art is then one fetch the page already knows how to make, with no second origin and no mask that can fail
      silently. */
   var ICON_TABLE = null, iconsAsked = null;
+  /* THE COLOURED ART, WHEN IT IS THERE, COMES FIRST. `assets/item_art.json` is the same shape as the icon manifest
+     above but holds the game's own artwork — 200x200, thousands of colours — where `item_icons.json` holds the white
+     masks those icons were painted from. The owner's words, 2026-12-17: "the images should not have a tint ... just use
+     the files that the game uses". So this table wins when it exists and the mask table is the fallback, which is why
+     nothing had to be deleted to adopt it: a page whose art table is missing behaves exactly as it did before. */
+  var ART_TABLE = null, artAsked = null;
   function itemLocal(id){
-    if (!ICON_TABLE || id === undefined || id === null) return "";
+    if (id === undefined || id === null) return "";
+    if (ART_TABLE && ART_TABLE[String(id)]) return ART_TABLE[String(id)];
+    if (!ICON_TABLE) return "";
     var url = ICON_TABLE[String(id)];
     return url || "";
   }
@@ -251,7 +259,26 @@
       }
       return false;
     }).catch(function(){ return false; });
+    /* AND THE COLOURED SET BEHIND IT. A separate request rather than a second key in one file, because the art is
+       allowed to land later than the masks and a page must never wait on the better table to draw with the worse one. */
+    iconsAsked.then(function(){ ensureItemArt(); });
     return iconsAsked;
+  }
+  function ensureItemArt(){
+    if (artAsked) return artAsked;
+    artAsked = fetchIn("assets/item_art.json?v=" + ASSET_V, {}, 6000, "the page's own item art")
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(man){
+        var icons = man && man.icons;
+        if (!icons || typeof icons !== "object") return false;
+        ART_TABLE = icons;
+        panesDirty();
+        paintEvents();
+        renderActiveView();
+        return true;
+      })
+      .catch(function(){ return false; });
+    return artAsked;
   }
 
   /* ---------------- what a neutral camp is worth ----------------
