@@ -9845,6 +9845,13 @@
       if (typeof renderActiveView === "function") renderActiveView();
     }).catch(function(){ /* the mark stays */ });
   }
+  /* ONE READER IS ONE OF THE TWELVE. Wherever a row is drawn, the account that matches the page's own gets a chip — the
+     page already knows it (`?you=`, then `ps2d:you`), and a scoreboard you cannot find yourself in is one you read twice. */
+  function youBadge(account){
+    var a = String(account === undefined || account === null ? "" : account);
+    if (!a || !YOU_ID) return "";
+    return a === String(YOU_ID) ? '<i class="you">you</i>' : "";
+  }
   function steamChip(account, cls){
     var id = String(account || "");
     if (!id) return "";
@@ -10060,7 +10067,7 @@
         SB_COLS.map(function(c){
           if (c.k === "hero"){
             return '<td class="l bar"><span class="wid">' + avatar(p) + '<span><span class="hname">' +
-              esc(p.name) + "</span>" + (nameOf(p) ? '<span class="acct">' + esc(nameOf(p)) + "</span>" : "") +
+              esc(p.name) + youBadge(p.account) + "</span>" + (nameOf(p) ? '<span class="acct">' + esc(nameOf(p)) + "</span>" : "") +
               (teamMvps()[p.team] === p.i ? '<span class="mvph" title="mvp_rank ' + esc(String(p.mvp)) + '">MVP</span>' : "") +
               "</span></span></td>";
           }
@@ -12696,7 +12703,7 @@
       if (!p) return '<div class="vsside" data-side="' + side + '"><div class="who"><b>pick a player</b>' +
         '<span>' + cls + "</span></div></div>";
       return '<div class="vsside ' + side + (sel === p.i ? " on" : "") + (Number(p.team) === 2 ? " t2" : " t1") + '" data-side="' + side +
-        '" data-i="' + p.i + '">' + avatar(p) + '<div class="who"><b>' + esc(p.name) + "</b><span>" +
+        '" data-i="' + p.i + '">' + avatar(p) + '<div class="who"><b>' + esc(p.name) + youBadge(p.account) + "</b><span>" +
         esc(teamLabel(p.team)) + (nameOf(p) ? " \u00b7 " + esc(nameOf(p)) : "") + '</span></div>' +
         '<div class="souls' + (ahead ? " win" : "") + '">' +
         (worthAt(p, clockT) === null ? "\u2014" : thousands(worthAt(p, clockT))) + "</div></div>";

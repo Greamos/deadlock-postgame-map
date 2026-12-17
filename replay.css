@@ -48,6 +48,12 @@ body{background:radial-gradient(1200px 700px at 20% -10%,#1c2a1a 0%,#10140e 45%,
 body::before{content:"";position:fixed;inset:0;background-image:var(--grain);background-size:200px 200px;opacity:.07;pointer-events:none;z-index:0}
 .wrap{position:relative;z-index:1;height:100vh;--z:1;display:flex;flex-direction:column;padding:10px 14px;gap:9px}
 
+/* ONE READER IS ONE OF THE TWELVE. A `you` chip marks their own row wherever a row is drawn, because a scoreboard a
+   player cannot find themselves in is a scoreboard they read twice. Small, gold, and never the loudest thing in a row. */
+.you{display:inline-block;margin-left:5px;padding:0 4px;font-family:var(--f-block);font-size:9px;letter-spacing:1.1px;
+  text-transform:uppercase;color:#0b0d09;background:var(--gold);border-radius:2px;vertical-align:middle;line-height:14px}
+.sbt .you{font-size:8.5px;line-height:13px;margin-left:4px}
+.vsside .you,.vsrow .you{margin-left:4px}
 /* app header */
 .top{display:flex;align-items:center;gap:12px;flex:0 0 auto;height:34px}
 .top .brand{font-family:var(--f-display);font-size:19px;letter-spacing:1.8px;text-transform:uppercase;line-height:1}
@@ -813,7 +819,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    damage. The build and the abilities are one press away in the Player tab, which shows them at a size that can be read.
    `.kit` and `.mode` are still rendered (the Player tab and the legend use them); they are simply not drawn in these
    rows. */
-.bteam .rows .pc{grid-template-rows:auto auto;overflow:hidden}
+.bteam .rows .pc{grid-template-rows:auto auto;overflow:hidden;row-gap:2px}
+.bteam .rows .pc .line2{margin-top:2px}
 .bteam .rows .pc .kit,.bteam .rows .pc .mode{display:none}
 /* ---------------- THE ITEMS VIEW DRAWS ON THE SECOND LINE ----------------
    The owner asked for the build in the scoreboard and for "dmg heal taken" as "a small 3 column section … with a logo
@@ -835,7 +842,11 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    without being cropped — "the images are cut off" was a 15px box with a 1px gutter between neighbours. */
 .bteam .rows .pc.it .kit .it{background-color:transparent;border:0;
   -webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;
-  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
+  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;
+  /* THE ART WE NOW CARRY IS 64px, 22-26px boxes show it, and nothing about it may be cropped: `contain` on both the
+     img path and the `<i>` background path, centred, so a wide mask and a square webp both sit whole in the box.
+     The rounded corner is there because these are game icons, not swatches. */
+  object-fit:contain;object-position:center;background-size:contain;background-position:center;border-radius:3px}
 .bteam .rows .pc.it .kit .sold{opacity:.32}
 .bteam .rows .pc.it .kit .none{display:none}
 /* the three columns: glyph, figure, glyph, figure — a section of its own, so it reads as one block at the line's end */
@@ -967,6 +978,13 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
    markers and the pings all compute from a 1000 x 1000 user space or from a percentage of that square, so nothing
    re-projects when the box changes and nothing can drift out of alignment with anything else. */
 .viewwrap{flex:1 1 auto;min-height:0;min-width:0;display:flex;gap:9px;position:relative}
+/* THE FOOTER IS NOT THE THING THAT GIVES WAY. The board's six rows have a `min-content` floor (deliberately: a shaved
+   row is worse than a scrolled one), so a panel shorter than six of them made the COLUMN taller than `.wrap` and the
+   timeline — the last `flex:0 0 auto` child — was pushed off the bottom edge. The middle panes scroll instead, which
+   is the only arrangement where the strip is always on screen and the rows are never cut in half. */
+.board,.stage{min-height:0;min-width:0}
+#board{overflow-y:auto;overflow-x:hidden}
+.panev{min-height:0;overflow-y:auto}
 .viewwrap > .stage{flex:1 1 auto;min-width:0}
 .wrap[data-view="board"] .board,
 .wrap[data-view="player"] #pvPlayer,
