@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=237">
+<link rel="stylesheet" href="replay.css?v=238">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -226,8 +226,9 @@
       </span>
   <!-- In the game the page sits in a CEF panel that Panorama draws; this is how it gives the screen back, over the
        title channel (no Panorama chrome on top of the page, so nothing can overlap the header). In a plain browser
-       the button is inert and the title simply changes. -->
-  <button class="btn" id="btnBack" title="Back to the post-game page">Close</button>
+       the button is inert and the title simply changes. The visible label is a small × (the owner's redesign);
+       the id, the title and the 2DPS:CLOSE channel are unchanged, so the pak's close path is untouched. -->
+  <button class="btn" id="btnBack" title="Back to the post-game page">&times;</button>
 </header>
 
 <div class="viewwrap" id="viewwrap">
@@ -690,6 +691,13 @@
       </div>
       <div class="mid">
         <div class="graph" id="graph" tabindex="0" title="Click or drag to seek. Arrow keys step 5 s, space plays.">
+          <!-- THE STRIPS SIT UNDER THE SVG, NOT OVER IT (the pointer-space fix): the column strips are now the hit
+               targets for the band hover, and the engine's own hit test is the ground truth for which column the
+               cursor is over — immune to any disagreement between event coordinates and getBoundingClientRect
+               inside the zoomed .wrap. The svg paints on top of them and carries pointer-events:none except for
+               its .bmk bookmarks, so a bookmark still wins the hit where one is drawn. Visually the only change is
+               that the hover tint paints under the chart lines instead of over them. -->
+          <div class="strips" id="strips"></div>
           <!-- The viewBox is rewritten to this box's own pixel size by buildBandFrame() on every build, so one unit
                is one pixel and nothing drawn on the chart is stretched. What is here is only what a first paint
                before the measurement draws with. -->
@@ -706,7 +714,6 @@
             <g id="bandKills"></g>
             <g id="bandObjs"></g>
           </svg>
-          <div class="strips" id="strips"></div>
           <div class="ph" id="playhead"></div>
           <div class="cursor" id="cursor"></div>
           <div class="cursordot" id="cursordot"></div>
@@ -923,6 +930,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=262"></script>
+<script src="js/page.js?v=263"></script>
 </body>
 </html>

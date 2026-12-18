@@ -331,13 +331,15 @@ test("the result band is one line tall, and the tab bar is not paying for it", (
      height of its own. `height` + `min-height` + `overflow:hidden` + `align-items:center` is what finally held it at one
      line, and this test is why it stays there. */
   assert.equal(value(".rb", "flex"), "0 0 auto", "the band never grows into the column");
-  assert.equal(value(".rb", "height"), "27px", "one line: 19px of score through 0 padding and the two hairlines");
-  assert.equal(value(".rb", "min-height"), "27px", "and the same floor, so no content can open it up again");
+  /* 27px -> 24px and 34px -> 28px are the owner's squeeze (the band redesign): the pin is what this asserts, and the
+     pin moved, so the assertion moves with it — a height coming back above these is still the same bug and fails. */
+  assert.equal(value(".rb", "height"), "24px", "one line: 18px of score through 0 padding and the two hairlines");
+  assert.equal(value(".rb", "min-height"), "24px", "and the same floor, so no content can open it up again");
   assert.equal(value(".rb", "align-items"), "center", "content centred in the band, never stretched");
   assert.equal(value(".rb", "overflow"), "hidden", "with the clip as the last resort");
   /* the tab bar on the board is thinner than the shared one, and it is the board's alone */
   assert.equal(value(".wrap[data-view=\"board\"] .top", "height"), "20px", "the board's tab bar");
-  assert.equal(value(".top", "height"), "34px", "the shared bar, untouched for the other views");
+  assert.equal(value(".top", "height"), "28px", "the shared bar, squeezed from 34px in the same redesign");
 });
 
 /* ── 10. The board has ONE control row, and it is the tab bar ─────────────────────────────────────────────────── */
@@ -393,7 +395,7 @@ test("the band has three blocks, the sides mirror each other, and nothing in it 
   assert.equal(value(".rb", "display"), "grid", "three tracks, one per block");
   assert.equal(value(".rb", "grid-template-columns"), "minmax(0,1fr) auto minmax(0,1fr)",
     "side · clock · side: the sides take the slack, the middle is its own content");
-  assert.equal(value(".rb", "height"), "27px", "and the band is still one line tall");
+  assert.equal(value(".rb", "height"), "24px", "and the band is still one line tall (squeezed from 27px)");
   assert.equal(value(".rb", "align-items"), "center", "with its content centred in it");
 
   /* THE SIDES ARE MIRRORS: same box, same gutter, same vertical centring; `row` and `row-reverse` between them. */
@@ -403,7 +405,7 @@ test("the band has three blocks, the sides mirror each other, and nothing in it 
   assert.equal(value(".rb .side.r", "justify-self"), "end", "and the right block hugs the other");
   assert.equal(value(".rb .side", "align-items"), value(".rb .side.r", "align-items"),
     "one vertical alignment for both sides — a per-side `align-items` is how the halves drift apart");
-  assert.equal(value(".rb .side", "padding"), "0 10px", "one horizontal padding, declared once");
+  assert.equal(value(".rb .side", "padding"), "0 8px", "one horizontal padding, declared once (tightened from 0 10px)");
   assert.equal(value(".rb .side.r", "padding"), undefined,
     "and the mirrored side inherits it — a per-side padding is the same drift in the inline axis");
 

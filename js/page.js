@@ -6815,19 +6815,91 @@
   function colAtX(clientX){ return Math.round(bandFraction(clientX) * (COLUMNS - 1)); }
   function tAtX(clientX){ return bandFraction(clientX) * DURATION; }
 
+  /* THE COLUMN UNDER THE CURSOR, FROM THE ENGINE'S OWN HIT TEST (the pointer-space fix). bandFraction above mixes
+     the event's clientX with the band's getBoundingClientRect — two coordinate spaces that agree in a current
+     desktop browser but can disagree inside the game's CEF panel, where .wrap carries a CSS zoom (the panel
+     reports 1518px wide, so zoom:1.28 applies; replay.css). When they disagree the fraction inflates and the
+     hover chip, the cursor ring and the seek all land to the RIGHT of the pointer — the owner's report. The
+     engine's hit test has no such ambiguity: the element an event targets IS the element under the cursor, in
+     every engine, zoomed or not. The column strips are the hit targets now (replay.css), so the column is read
+     from the strip the event landed on; elementFromPoint is the second opinion for captured drags, which
+     retarget every move to the band itself. The clientX math stays as the fallback (over a bookmark, past the
+     last strip, or anywhere no strip was hit) and as the within-column fine position for the seek. */
+  function stripColOf(el){
+    var strips = document.getElementById("strips");
+    while (el && el !== strips){
+      if (el.parentNode === strips && el.dataset && el.dataset.c !== undefined) return el;
+      el = el.parentNode;
+    }
+    return null;
+  }
+  function bandStripFromEvent(ev){
+    var s = stripColOf(ev.target);
+    if (s) return s;
+    if (document.elementFromPoint){
+      /* a captured drag retargets every move to the band itself: ask the document what is under the pointer.
+         (If clientX itself were the broken quantity this would name the wrong element — the one-shot probe below
+         records both sides, so the next in-game session settles which space is off.) */
+      var under = null;
+      try { under = document.elementFromPoint(ev.clientX, ev.clientY); } catch (e) { under = null; }
+      if (under) s = stripColOf(under);
+    }
+    return s;
+  }
+  /* THE SEEK, CLAMPED TO THE STRIP THE ENGINE SAYS THE CURSOR IS OVER. The clamp span is read from the strip's own
+     layout box as a ratio of the strips row — layout-local quantities, so the ratio is invariant to zoom and to
+     any viewport scaling. On a desktop browser the clientX math already lands inside that box wherever a strip
+     was hit, so the clamp is a no-op and the scrub is identical to before; where the spaces have diverged it
+     keeps the seek inside the column under the pointer instead of jumping right with the inflated fraction. */
+  function bandSeekTime(ev, strip){
+    var t = tAtX(ev.clientX);
+    if (!strip) return t;
+    var row = document.getElementById("strips");
+    var w = row ? row.clientWidth : 0;
+    if (!w) return t;
+    var lo = strip.offsetLeft / w, hi = (strip.offsetLeft + strip.offsetWidth) / w;
+    return Math.max(lo * DURATION, Math.min(hi * DURATION, t));
+  }
+  /* PROBE (pointer space): remove once the numbers are recorded. The owner's report — the timeline hover readout
+     sits to the right of the cursor in the game's panel — is a coordinate-space question, and the panel has no
+     devtools. The first pointer move over the band writes one title line with every number that decides it: the
+     event's clientX and offsetX, the element the engine hit-tested, the band's rect against its layout width
+     (their ratio is the zoom adjustment, if any), what elementFromPoint names under the same clientX (if that is
+     a different element than the event target, clientX itself lives in a different space than the hit test), the
+     viewport, the dpr, and whether the zoom media query is active. Borrowed and handed back like the other probes. */
+  var bandProbeDone = false;
+  function bandProbe(ev){
+    if (bandProbeDone) return;
+    bandProbeDone = true;
+    try {
+      var r = band.getBoundingClientRect();
+      var under = document.elementFromPoint ? document.elementFromPoint(ev.clientX, ev.clientY) : null;
+      var name = function(el){ return el ? (el.id || el.getAttribute("class") || el.tagName) : "null"; };
+      noteLine("band probe clientX=" + Math.round(ev.clientX) + " offsetX=" + Math.round(ev.offsetX) +
+        " target=" + name(ev.target) + " efp=" + name(under) +
+        " rect=" + Math.round(r.left) + "+" + Math.round(r.width) + " layoutW=" + band.offsetWidth +
+        " win=" + window.innerWidth + "x" + window.innerHeight + " dpr=" + window.devicePixelRatio +
+        " zoom=" + (window.matchMedia && window.matchMedia("(min-width:1440px)").matches ? "1.28" :
+          (window.matchMedia && window.matchMedia("(min-width:1200px)").matches ? "1.16" : "1")));
+    } catch (e) { /* the probe is a nicety, not the mechanism */ }
+  }
+
   function bandPress(ev){
     bandDrag = true;
     if (band.setPointerCapture && ev.pointerId !== undefined){
       try { band.setPointerCapture(ev.pointerId); } catch (e) { /* capture is a nicety, not the mechanism */ }
     }
-    setHover(colAtX(ev.clientX));
-    seekTo(tAtX(ev.clientX));
+    var strip = bandStripFromEvent(ev);
+    setHover(strip ? Number(strip.dataset.c) : colAtX(ev.clientX));
+    seekTo(bandSeekTime(ev, strip));
   }
   // one handler for hover and for drag: the press starts the scrub, pointer capture keeps it alive outside the band
   function bandMove(ev){
     if (!ev || ev.clientX === undefined) return;
-    setHover(colAtX(ev.clientX));
-    if (bandDrag) seekTo(tAtX(ev.clientX));
+    bandProbe(ev);
+    var strip = bandStripFromEvent(ev);
+    setHover(strip ? Number(strip.dataset.c) : colAtX(ev.clientX));
+    if (bandDrag) seekTo(bandSeekTime(ev, strip));
   }
   function bandRelease(){ bandDrag = false; }
 
@@ -6839,7 +6911,7 @@
   band.addEventListener("mousemove", bandMove);
   band.addEventListener("mouseup", bandRelease);
   band.addEventListener("mouseleave", function(){ bandRelease(); setHover(-1); });
-  band.addEventListener("click", function(ev){ seekTo(tAtX(ev.clientX)); });
+  band.addEventListener("click", function(ev){ seekTo(bandSeekTime(ev, bandStripFromEvent(ev))); });
   window.addEventListener("pointerup", bandRelease);
   window.addEventListener("mouseup", bandRelease);
 
@@ -9822,6 +9894,11 @@
      nobody has seen yet; over an upgrade it is a curtain drawn in front of the one thing worth watching, which is the
      values being replaced in place. So an upgrade never plays it — see `sawOpening` in `startLoad`. */
   var UPGRADE = false;
+  /* ONE-SHOT, READ BY THE PAINTERS. True only while the load that set UPGRADE is in flight and through its first
+     paint: `renderBoard` then takes the in-place path (the layout must not move under a same-match upgrade) and
+     the footer is swapped under a fade. Cleared when that load settles — success or failure — so every later
+     repaint (a view switch, a sort change, a late item table) behaves exactly as it did before. */
+  var UPGRADE_SWAP = false;
   var BOXW = { id: "", timer: 0, polls: 0, start: 0, st: null };
   function boxStop(){
     if (BOXW.timer){ clearTimeout(BOXW.timer); BOXW.timer = 0; }
@@ -14033,31 +14110,43 @@
     [1, 2].forEach(function(team){
       var score = (MI && MI.team_score && MI.team_score.length) ? MI.team_score[team === 1 ? 0 : 1] : null;
       var badge = MI ? Number(team === 1 ? MI.average_badge_team0 : MI.average_badge_team1) : 0;
-      var bits = ['<span class="nm"><i></i>' + esc(teamLabel(team)) + "</span>"];
+      /* THE WINNER WEARS A SMALL LABEL ABOVE ITS NAME (the owner's band redesign). The old strip said the winner
+         twice — "won by X" in the middle and a "winner" chip inline on the side — and the owner asked for one
+         quiet marker instead: a small WON label stacked above the winning team's title, in that team's own ink
+         (amber for The Hidden King, sapphire for The Archmother, the same two variables the name dot and the old
+         chip already used). The label keeps the class `win`, so the reveal's subject list and the parity test's
+         winner-mark extraction still find it. The losing side keeps the flat one-line name. */
+      var name = win === team
+        ? '<span class="nm haswin"><span class="win">won</span><span class="nmrow"><i></i>' + esc(teamLabel(team)) + '</span></span>'
+        : '<span class="nm"><i></i>' + esc(teamLabel(team)) + '</span>';
+      var bits = [name];
       bits.push('<span class="sc" data-team="' + team + '">' + (score === null || score === undefined || score === ""
         ? thousands(teamKillsAt(team, clockT)) + " <small>kills</small>"
         : esc(score) + " <small>score</small>") + "</span>");
       if (badge > 0) bits.push('<span class="nm" title="' + esc(badgeTitle(badge, "the record's own average badge for " +
         teamLabel(team) + " (an average, so it can fall between two badges)")) + '">avg ' + esc(rankLabel(badge)) + "</span>");
-      if (win === team) bits.push('<span class="win">winner</span>');
       out.push('<div class="side t' + team + (team === 2 ? " r" : "") + '">' + bits.join("") + "</div>");
     });
     // The raw enums stay in the title and out of the strip: "game 1 · match 4 · outcome 11" is a decoder ring, not a
     // fact, and on screen it reads as a broken stat. What the record actually supports is a length, a winner and a
     // kill tally, and all three are computed here rather than mapped by guesswork.
-    var w = winnerTeam();
     var enums = [];
     if (MI && MI.game_mode !== undefined) enums.push("game_mode " + MI.game_mode);
     if (MI && MI.match_mode !== undefined) enums.push("match_mode " + MI.match_mode);
     if (MI && MI.match_outcome !== undefined) enums.push("match_outcome " + MI.match_outcome);
-    /* THE CLOCK IS THE MIDDLE ELEMENT of the band: won-by on its left, kills on its right, so the time itself
-       lands on the band's centre line (the owner's arrows, kiosk screen 2026-12-18) instead of at the left edge
-       of a centred group. The .mid grid in replay.css keeps the two side columns equal, so the clock stays
-       centred whatever the texts' widths. */
-    var mid = ['<span title="' + esc("the record's own enums, unmapped: " + (enums.join(", ") || "none")) + '">' +
-      (w ? "won by " + esc(teamLabel(w)) : "no winner in the record") + "</span>",
-      '<b>' + fmt(DURATION) + "</b>",
-      "<span>kills " + teamKillsAt(1, DURATION) + " / " + teamKillsAt(2, DURATION) + "</span>"];
+    /* THE CLOCK STAYS THE MIDDLE ELEMENT (the owner's arrows, kiosk screen 2026-12-18; HISTORY 2026-12-18 03:30):
+       the .mid grid keeps its equal 1fr side columns, the clock sits in the auto centre column and the kills tally
+       in the right-hand column, so the time lands on the band's centre line whatever the texts' widths. The won-by
+       sentence is GONE from the middle — the winner is now the label above the team's name — and the kills numbers
+       stay exactly where they were (the owner did not ask to move them). The left column is empty when there is a
+       winner; when the record genuinely has none, the honest absence keeps its old wording in that column rather
+       than inventing a winner. The enums title moved onto the kills span: the clock <b> must stay attribute-free
+       because the board test matches its literal markup. */
+    var mid = [];
+    if (!win) mid.push('<span class="nowin">no winner in the record</span>');
+    mid.push('<b>' + fmt(DURATION) + "</b>");
+    mid.push('<span title="' + esc("the record's own enums, unmapped: " + (enums.join(", ") || "none")) + '">kills ' +
+      teamKillsAt(1, DURATION) + " / " + teamKillsAt(2, DURATION) + "</span>");
     out.splice(1, 0, '<div class="mid">' + mid.join("") + "</div>");
     host.innerHTML = out.join("");
   }
@@ -14167,6 +14256,11 @@
     var rb = document.getElementById("rb"), cols = document.getElementById("bcols");
     if (!rb || !cols) return;
     if (!MATCH.loaded || !players.length){
+      /* AN UPGRADE IN FLIGHT KEEPS THE BOARD IT HAS. The state was reset (resetForMatch) but the nodes were not
+         (keepDom), so what is on screen is still the readable old board; a landing paint due mid-fetch (PAINT_DUE)
+         must not wipe it with the empty state. The load's own success or failure path clears UPGRADE_SWAP and
+         paints what it means. */
+      if (UPGRADE_SWAP) return;
       // three states, three sentences: a match being read, a match with no roster, and no match at all
       var why = recordPending() ? "reading this match\u2019s record"
         : MATCH.loaded ? "no roster in this record" : "no match loaded";
@@ -14178,8 +14272,11 @@
       return;
     }
     try {
-      renderResult(rb);
-      renderTeams(cols);
+      if (UPGRADE_SWAP) renderBoardUpgrade(rb, cols);
+      else {
+        renderResult(rb);
+        renderTeams(cols);
+      }
       // the item table is what gives a purchase its icon and its name: the feed asks for it when it needs one, and
       // the board asks for it here, so a row is never a box of empty squares. ensureItems is idempotent and repaints
       // the board itself when the table lands.
@@ -14192,13 +14289,107 @@
     }
   }
 
+  /* ---------------- the same match, better data: the layout must not move ----------------
+     AN UPGRADE IS NOT A NEW MATCH. The scoreboard's board and the full record name the same players in the same
+     slots, so the rows, the cards and the strip already have the right SHAPE — what changes is the values inside
+     them. Rebuilding the hosts (the old path) tore every node down and laid the new ones out from scratch: rows,
+     cards, borders and images snapped to a new layout while only the words crossfaded, and the ghosts hung at the
+     old pixel positions over it. So on an upgrade the painters render into a detached template and the real hosts
+     are updated IN PLACE: text nodes take the new words, a small set of attributes is synced, and no node is
+     added, removed or re-positioned. The reveal (revealSnapshot/revealHold/revealFade) is untouched and does what
+     it always did — except that now the ghosts sit exactly on the nodes they replace, because the layout never
+     moved. First loads (UPGRADE_SWAP false) keep the ordinary rebuild path, byte for byte. */
+  /* STRUCTURE, NOT CONTENT: same tag, same class, same child count, all the way down. Text and attribute values
+     are deliberately ignored — they are what the upgrade changes. */
+  function sameDomStructure(a, b){
+    var ac = a.childNodes, bc = b.childNodes;
+    if (ac.length !== bc.length) return false;
+    for (var i = 0; i < ac.length; i++){
+      var x = ac[i], y = bc[i];
+      if (x.nodeType !== y.nodeType) return false;
+      if (x.nodeType !== 1) continue;                    // text nodes: same shape by definition
+      if (x.tagName !== y.tagName) return false;
+      if (String(x.className) !== String(y.className)) return false;
+      if (!sameDomStructure(x, y)) return false;
+    }
+    return true;
+  }
+  /* THE ATTRIBUTES AN UPGRADE MAY CHANGE WITHOUT MOVING ANYTHING. Everything else (class, style, event hooks) is
+     either identical on a same-match upgrade or part of the structure compared above. */
+  var INPLACE_ATTRS = ["src", "href", "title", "alt", "data-i", "data-team", "data-k", "data-t"];
+  /* THE SWAP ITSELF, IN THE NODES THAT ARE ALREADY ON SCREEN. Assumes sameDomStructure passed. */
+  function updateDomInPlace(a, b){
+    var ac = a.childNodes, bc = b.childNodes;
+    for (var i = 0; i < ac.length; i++){
+      var x = ac[i], y = bc[i];
+      if (x.nodeType === 3 && y.nodeType === 3){
+        if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue;   // the words change; the node does not
+        continue;
+      }
+      if (x.nodeType !== 1 || y.nodeType !== 1) continue;
+      for (var k = 0; k < INPLACE_ATTRS.length; k++){
+        var at = INPLACE_ATTRS[k], v = y.getAttribute(at);
+        if (v === null){ if (x.hasAttribute(at)) x.removeAttribute(at); }
+        else if (x.getAttribute(at) !== v) x.setAttribute(at, v);
+      }
+      updateDomInPlace(x, y);
+    }
+  }
+  /* A STRUCTURAL CHANGE UNDER A FADE — the residual case. When the shape genuinely differs (a different player
+     count, a block the old record did not have), the host is rebuilt, but behind a fade of the container, so the
+     change reads as a dissolve and not a snap. apply runs once the container is at zero. */
+  function fadeSwap(host, apply){
+    try { host.classList.add("ps2d-swapout"); } catch (e) { /* no classList: swap unwrapped */ }
+    setTimeout(function(){
+      try { apply(); } catch (e) { /* a failed swap leaves the old nodes up */ }
+      try { host.classList.remove("ps2d-swapout"); } catch (e) {}
+    }, 190);
+  }
+  /* RELEASE A PRE-HIDDEN HOST (ps2d-swapin). changed=true fades the new content in on the base transition;
+     changed=false releases it with the transition suppressed, so a host whose markup did not actually change
+     does not blink. */
+  function swapFadeRelease(host, changed){
+    try {
+      if (changed){ void host.offsetWidth; host.classList.remove("ps2d-swapin"); }
+      else {
+        host.style.transition = "none";
+        host.classList.remove("ps2d-swapin");
+        void host.offsetWidth;
+        host.style.transition = "";
+      }
+    } catch (e) { try { host.classList.remove("ps2d-swapin"); } catch (e2) { /* gone */ } }
+  }
+  function swapHostInPlace(host, template, afterApply){
+    if (sameDomStructure(host, template)){
+      updateDomInPlace(host, template);
+      if (afterApply) afterApply();
+      return true;
+    }
+    fadeSwap(host, function(){
+      host.innerHTML = template.innerHTML;
+      if (afterApply) afterApply();
+    });
+    return false;
+  }
+  /* THE BOARD, REPAINTED WITHOUT MOVING. Both renderers write innerHTML, so they render into detached templates
+     first; the real hosts then take the template's values in place when the shape matches, or under a fade when
+     it does not. bindCards runs after either path so `p._el` points at the nodes actually on screen —
+     paintBoardClock keeps updating the kept cards on every clock tick, exactly as it does today. */
+  function renderBoardUpgrade(rb, cols){
+    var rbT = document.createElement("div"), colsT = document.createElement("div");
+    renderResult(rbT);
+    renderTeams(colsT);          // binds p._el to the TEMPLATE cards; re-bound to the real ones below
+    swapHostInPlace(rb, rbT, null);
+    swapHostInPlace(cols, colsT, function(){ bindCards(cols); });
+  }
+
   /* ---------------- one reset, one loop ----------------
      Switching matches used to leave the last one on screen: the markers host and the ink groups kept its contents, the
      panes kept its rows, the signature caches kept saying "nothing changed" so no repaint happened, and every load
      started ANOTHER requestAnimationFrame chain, so two clocks advanced the same clockT. All of that is here. */
   var LOOP = { raf: 0, gen: 0, frames: 0 };
 
-  function resetForMatch(){
+  function resetForMatch(keepDom){
     players = []; deaths = []; EVENTS = []; OBJECTIVES = [];
     OBJ_OFFMAP = []; OBJ_BY_KEY = {}; STRUCT_KEYS = { 1: [], 2: [] };
     COL_T = []; SERIES = { w1: [], w2: [], lead: [], k1: [], k2: [], d1: [], d2: [] };
@@ -14226,42 +14417,50 @@
     zipSortedCache = null; zipSortedRows = null; zipSig = "";
     sel = null; hoverCol = -1; clockT = 0; VS = { a: null, b: null };
     setMapReady(false);
-    ["rb", "bcols"].forEach(function(id){
-      var el = document.getElementById(id);
-      if (el) el.innerHTML = "";
-    });
+    /* THE DOM STAYS UP ON AN UPGRADE. keepDom is true only when this load is the same match already on screen
+       (UPGRADE, set in loadInto): the scoreboard's board and the full record are one match, so the rows, cards,
+       band and header keep their nodes and the painters replace the VALUES in them (renderBoardUpgrade) instead of
+       the page being emptied and rebuilt — that teardown was the layout jump. Every piece of JS state above is
+       still reset exactly as for a new match; only the nodes stay. The paint caches are cleared either way, so
+       the first paint after the load redraws everything. */
     // the caches that decide whether a paint happens at all: a stale one is a blank frame, not a slow one
     heatSig = ""; structSig = ""; demoSig = ""; blocksSig = "";
     panesDirty();               // every pane key is per match: a new match rebuilds all of them
-    // every host that holds per-match ink, emptied rather than overwritten
-    ["gHeat", "gTrails", "gDeaths", "gStructures", "gZiplines", "gCamps", "gObjectives", "gFrame",
-     "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemZips", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
-     "markers", "pings", "tb1Heroes", "tb2Heroes", "pickList",
-     "pane-events", "pane-objectives", "pane-creeps", "pane-damage", "pane-kills", "pane-stats", "pane-net",
-     "sbWrap", "pvHead", "pvPick", "pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "vsPick", "vsRows"
-    ].forEach(function(id){
-      var el = document.getElementById(id);
-      if (el) el.innerHTML = "";
-    });
-    ["leadUp", "leadDn", "fillUp", "fillDn"].forEach(function(id){
-      var el = document.getElementById(id);
-      if (el) el.setAttribute("d", "");
-    });
-    [["tb1Souls", "\u2014"], ["tb2Souls", "\u2014"], ["tb1KD", "\u2014"], ["tb2KD", "\u2014"],
-     ["tb1St", "\u2014"], ["tb2St", "\u2014"], ["tb1Never", ""], ["tb2Never", ""]].forEach(function(pair){
-      var el = document.getElementById(pair[0]);
-      if (el) el.textContent = pair[1];
-    });
-    var tl = document.getElementById("tl");
-    if (tl) tl.classList.add("nomatch");
-    var clock = document.getElementById("clock");
-    if (clock) clock.textContent = "00:00";
-    var tot = document.getElementById("clockTot");
-    if (tot) tot.textContent = " / \u2014";
-    var line = document.getElementById("matchLine");
-    if (line) line.textContent = "no match";
-    var src = document.getElementById("srcLine");
-    if (src){ src.textContent = "no source"; src.title = ""; }
+    if (!keepDom){
+      ["rb", "bcols"].forEach(function(id){
+        var el = document.getElementById(id);
+        if (el) el.innerHTML = "";
+      });
+      // every host that holds per-match ink, emptied rather than overwritten
+      ["gHeat", "gTrails", "gDeaths", "gStructures", "gZiplines", "gCamps", "gObjectives", "gFrame",
+       "gDemCreeps", "gDemBoss", "gDemNeutral", "gDemMinions", "gDemZips", "gDemObj", "bandKills", "bandObjs", "strips", "axis",
+       "markers", "pings", "tb1Heroes", "tb2Heroes", "pickList",
+       "pane-events", "pane-objectives", "pane-creeps", "pane-damage", "pane-kills", "pane-stats", "pane-net",
+       "sbWrap", "pvHead", "pvPick", "pvTiles", "pvDeaths", "pvKills", "pvFarm", "pvDmg", "pvKit", "vsPick", "vsRows"
+      ].forEach(function(id){
+        var el = document.getElementById(id);
+        if (el) el.innerHTML = "";
+      });
+      ["leadUp", "leadDn", "fillUp", "fillDn"].forEach(function(id){
+        var el = document.getElementById(id);
+        if (el) el.setAttribute("d", "");
+      });
+      [["tb1Souls", "\u2014"], ["tb2Souls", "\u2014"], ["tb1KD", "\u2014"], ["tb2KD", "\u2014"],
+       ["tb1St", "\u2014"], ["tb2St", "\u2014"], ["tb1Never", ""], ["tb2Never", ""]].forEach(function(pair){
+        var el = document.getElementById(pair[0]);
+        if (el) el.textContent = pair[1];
+      });
+      var tl = document.getElementById("tl");
+      if (tl) tl.classList.add("nomatch");
+      var clock = document.getElementById("clock");
+      if (clock) clock.textContent = "00:00";
+      var tot = document.getElementById("clockTot");
+      if (tot) tot.textContent = " / \u2014";
+      var line = document.getElementById("matchLine");
+      if (line) line.textContent = "no match";
+      var src = document.getElementById("srcLine");
+      if (src){ src.textContent = "no source"; src.title = ""; }
+    }
   }
 
   /* One animation chain for the life of the page. A load cancels the pending frame, bumps the generation (so a callback
@@ -14346,6 +14545,13 @@
        new ones come up — which is what the layer was built for. A load that ends in a card instead clears them (see
        `failPage` and `showWaiting`): a ghost of a match the page has given up on is a lie with a fade on it. */
     revealSnapshot();
+    /* ON AN UPGRADE THE OLD TEXT IS ALSO HIDDEN WHERE IT STANDS. The snapshot above cloned it into the ghost layer;
+       on an ordinary load `resetForMatch` empties the real nodes a line below, so the ghosts are the only copy.
+       On an upgrade the nodes are KEPT (keepDom) — the same match is getting better data, not a new page — so
+       without this the old words would be painted twice (live node and ghost) for the length of the fetch. Held
+       here, the screen shows exactly what it showed before: the ghosts, in the old positions, which — because the
+       layout will not move — are the positions the new words will come back into. */
+    if (UPGRADE) revealHold(revealNodes());
     /* ASK BEFORE THE LOAD DECIDES ANYTHING. This used to sit at the end of `startLoad`, which only runs on the paths
        that reach a load at all — on a cold match the page takes the waiting path instead and never asked, which is
        exactly what happened on 2026-12-17 02:44: the pak read the board (12 rows, 33 min) and no delivery was ever
@@ -14356,7 +14562,10 @@
        instead of leaving seven empty panes and a 00:00 clock to look at; a cached match finishes first and never sees
        it. See the block on the opening, above the veil. */
     openingStart(id);
-    resetForMatch();
+    /* ON AN UPGRADE THE PAGE IS NOT EMPTIED (see resetForMatch): the match on screen is the same match, and the
+       better record replaces its VALUES, not its layout. UPGRADE_SWAP is the one-shot flag the painters read. */
+    UPGRADE_SWAP = UPGRADE;
+    resetForMatch(UPGRADE);
     restartLoop();
     /* THE FILES ANSWER FIRST. A set of artifacts for THIS id has already been read and indexed, so there is no helper
        to probe, no status to wait on and nothing to wake: the ordinary startLoad path draws it, from the board and the
@@ -14443,11 +14652,22 @@
      WHICH IMAGES. `HERO_CARD` is filled from the heroes table, which `loadMatch` fetches alongside the record — so on a
      cold document there is nothing to spin. One extra read of the same table fills it here (bundled copy first, so it is
      a local file in every build), and the spin starts as soon as it lands. */
-  var OPEN = { on: false, lock: [], pool: [], show: 0, wanted: "", rows: [], skipped: false, shownAt: 0 };
+  var OPEN = { on: false, lock: [], pool: [], show: 0, wanted: "", rows: [], skipped: false, shownAt: 0,
+    landWaiters: [], revealTimer: 0, landTimer: 0 };
   /* HOW LONG THE WHEEL IS ENTITLED TO ROLL BEFORE THE WIND-DOWN, measured from the frame it went up. Without a floor a
      cached record lands in the same tick as the press and the "spin" is a single frame of strangers snapping straight to
      the line-up, which is the cut the hand-driven roll exists to avoid. A reader who is in a hurry clicks. */
   var OPEN_MIN_MS = 1400;
+  /* THE GATE THAT CANNOT STARVE. The smooth-frame gate in rollFrame (15 consecutive frames at 34 ms or better) is
+     the right gate on a fast panel and NEVER PASSES in game: the engine's open choke runs ~12 fps (83 ms frames,
+     FINDINGS §13a), so `smooth` resets to 0 on every frame and the confirm — real faces, team borders, the versus
+     line — never played; the wheel spun strangers until independent wall-clock timers lifted the sheet over them.
+     So beside the smooth gate there is a floor of REAL TIME: once the record has been naming the players for
+     ROLL_MIN_MS, the next seam swaps whatever the frame rate is doing. Fast machines still take the smooth gate
+     (it fires first, after ~15 frames); slow ones take the clock. The seam condition stays on both paths, because
+     the seam is the only instant a swap cannot be seen. 2200 ms on top of OPEN_MIN_MS gives a visible roll even
+     when the record lands instantly. */
+  var ROLL_MIN_MS = 2200;
   /* WHO MAY APPEAR ON THE WHEEL. The heroes table ships unreleased heroes too, and their "art" is a black card with the
      name set in it — the wheel came up showing GUNSLINGER and FORTUNA between real faces. The table says which ones they
      are, exactly: `in_development` and `disabled` are true on every one of them. The bundled copy beside this page now
@@ -14633,14 +14853,19 @@
         if (st.v < 0 && st.x <= -st.w){ st.x += st.w; wrapped = true; }
         if (st.v > 0 && st.x >= 0){ st.x -= st.w; wrapped = true; }
         if (st.x > 0) st.x = 0;
-        /* SMOOTH-FRAME GATE: the wind-down (the most visible moment — swap, borders, reveal, parting) only starts
-           after 15 consecutive frames at ~30 fps or better, so the landing never fires inside the engine's open
-           choke (measured ~12 fps for the first stretch of an open, FINDINGS §13a). The roll keeps turning — the
-           honest picture of "still loading" — and the 15 s cap still ends the sheet. dt is clamped at 48 ms, so
-           any real gap above 48 ms reads as not-smooth here. 34 ms (not 25) because a loaded panel legitimately
-           runs at 28-33 ms/frame; 25 ms would gate forever on a healthy 36 fps panel. */
+        /* SMOOTH-FRAME GATE, WITH A FLOOR BESIDE IT: the wind-down (the most visible moment — swap, borders,
+           reveal, parting) prefers to start after 15 consecutive frames at ~30 fps or better, so the landing never
+           fires inside the engine's open choke (measured ~12 fps for the first stretch of an open, FINDINGS §13a).
+           But the smooth run is a PREFERENCE, not a precondition — on a panel that never produces 15 smooth frames
+           it would starve for ever, which is exactly what happened in game. So the gate is smooth OR served: once
+           the record has held the line-up for ROLL_MIN_MS of real time (st.pendingAt), the next seam swaps anyway.
+           The roll keeps turning until then — the honest picture of "still loading" — and the 15 s cap still ends
+           the sheet. dt is clamped at 48 ms, so any real gap above 48 ms reads as not-smooth here. 34 ms (not 25)
+           because a loaded panel legitimately runs at 28-33 ms/frame; 25 ms would gate forever on a healthy 36 fps
+           panel. */
         if (dt <= 34) OPEN.smooth = (OPEN.smooth || 0) + 1; else OPEN.smooth = 0;
-        if (wrapped && st.pending && !st.swapped && st.ready && (OPEN.smooth || 0) >= 15) swapToReal(st);
+        var gateOk = (OPEN.smooth || 0) >= 15 || (st.pendingAt && (ts - st.pendingAt) >= ROLL_MIN_MS);
+        if (wrapped && st.pending && !st.swapped && st.ready && gateOk) swapToReal(st);
       } else if (st.phase === "wind"){
         var k = Math.min(1, (ts - st.t0) / st.dur);
         /* CUBIC, to match the duration windMsFor() picked: its derivative at k = 0 is exactly 3d/T, which is the spin's
@@ -14653,7 +14878,7 @@
     });
     var moving = OPEN.rows.some(function(r){ return r._st && r._st.phase !== "done"; });
     if (moving) OPEN.raf = requestAnimationFrame(rollFrame);
-    else OPEN.raf = 0;
+    else { OPEN.raf = 0; openSettled(); }   // the last strip has stopped: the line and the lift are scheduled from here
   }
   /* The seam is at the window when the strip is exactly a copy in — that is the only instant a swap is invisible. */
   function swapToReal(st){
@@ -14796,7 +15021,6 @@
       return heroSquare(hid, p.icon || HERO_ICON[hid] || HERO_CARD[p.hero] || HERO_CARD[HERO_NAME[hid]] || "");
     };
     var pool = OPEN.pool.length ? OPEN.pool : Object.keys(HERO_ICON).map(function(k){ return HERO_ICON[k]; });
-    var worst = 0;
     OPEN.rows.forEach(function(rowEl, row){
       var st = rowEl._st;
       if (!st) return;
@@ -14821,16 +15045,43 @@
          loop, and the window narrows at that same instant. Touching the strip here — which the first version did — was
          the cut the owner saw, just moved from the stop to the landing. */
       st.pending = real;
+      st.pendingAt = performance.now();   // the clock the time fallback in rollFrame measures (ROLL_MIN_MS)
       preloadFaces(st);
       st.slots = n;
       st.strangers = strangers;
-      /* the reveal line and the parting are scheduled on the wind the strip is about to do, which is derived from its
-         width — a fixed 2.4 s here would put the team line up before the cards had settled */
-      st.dur = windMsFor(st.w);
-      worst = Math.max(worst, st.dur);
+      /* the wind's duration is derived at the swap itself (swapToReal calls windMsFor on the strip's own width) —
+         nothing is scheduled from a guess here any more; see openSettled below */
     });
-    /* the reveal line and the parting wait on the wind-down, then on the same hold as before */
-    setTimeout(function(){
+    /* THE LINE AND THE PARTING WAIT ON THE WIND-DOWN ITSELF, NOT ON A TIMER'S GUESS OF WHEN IT ENDS. The old code
+       scheduled both at `worst + REVEAL_MS` from THIS moment — a wall-clock guess that assumed the swap had already
+       happened. In game it had not (the smooth gate starved, see ROLL_MIN_MS), so the sheet lifted on pure timers
+       while strangers still spun. Now the promise below is resolved by openSettled(), which rollFrame calls on the
+       frame the last strip actually stops — and which this call invokes at once when there is nothing to wait for
+       (no hero pool, strips already done). REVEAL_MS and HOLD_MS still shape the beat; they are simply measured
+       from the stop instead of from a guess. The 15 s cap in openingStart remains the only fallback. */
+    OPEN.landPromise = new Promise(function(resolve){
+      OPEN.landWaiters.push(resolve);
+      openSettled();
+    });
+    return OPEN.landPromise;
+  }
+  /* EVERY STRIP STOPPED? A row with no state (the hero table never answered, so no roll ever started) has nothing
+     to wait for and counts as done. */
+  function openRowsDone(){
+    if (!OPEN.rows.length) return true;
+    return OPEN.rows.every(function(r){ return !r._st || r._st.phase === "done"; });
+  }
+  /* THE CONFIRM IS ON SCREEN AND THE WHEEL HAS STOPPED: schedule the versus line, then the lift. Called from
+     rollFrame on the frame the last strip settles, and from openingLand when there is nothing to wait for. Never
+     twice for the same wait — a late wave that re-queues the line-up rides the timers already running, and its
+     waiter is flushed by them. */
+  function openSettled(){
+    if (!OPEN.on || !OPEN.landWaiters.length) return;
+    if (!openRowsDone()) return;
+    if (OPEN.landTimer) return;                  // already scheduled; new waiters are flushed by the running timer
+    OPEN.revealTimer = setTimeout(function(){
+      OPEN.revealTimer = 0;
+      if (!OPEN.on) return;
       var line = document.getElementById("oReveal");
       if (line){
         line.innerHTML = '<b class="a">' + esc(teamLabel(1)) + '</b><em>vs</em><b class="b">' + esc(teamLabel(2)) + '</b>';
@@ -14838,11 +15089,13 @@
       }
       var note2 = document.getElementById("oNote");
       if (note2) note2.textContent = "these are the teams";
-    }, worst + REVEAL_MS);
-    OPEN.landPromise = new Promise(function(resolve){
-      setTimeout(resolve, worst + REVEAL_MS + HOLD_MS);
-    });
-    return OPEN.landPromise;
+    }, REVEAL_MS);
+    OPEN.landTimer = setTimeout(function(){
+      OPEN.landTimer = 0;
+      var waiters = OPEN.landWaiters;
+      OPEN.landWaiters = [];
+      waiters.forEach(function(resolve){ resolve(); });
+    }, REVEAL_MS + HOLD_MS);
   }
   /* ---------------- the page waits behind the sheet ----------------
      A LOADING SCREEN IS A COVER, NOT A CROSSFADE. The sheet is opaque; the page under it is not allowed to be visible while
@@ -14965,6 +15218,18 @@
     OPEN.lock.forEach(function(t){ clearTimeout(t); });
     OPEN.lock = [];
     if (OPEN.show){ clearTimeout(OPEN.show); OPEN.show = 0; }
+    /* A HIDE SETTLES THE LANDING TOO. The startLoad chain waiting on openingLand's promise must not hang when the
+       sheet comes down by a skip, a failure, a picker or the 15 s cap: the waiters are released here (the chain
+       continues into contentReadyFrame, which finds the sheet already down and does nothing further — and it
+       checks the load generation first, so an older load can never lift a newer sheet), and the reveal/lift timers
+       this hide replaces are cleared. */
+    if (OPEN.revealTimer){ clearTimeout(OPEN.revealTimer); OPEN.revealTimer = 0; }
+    if (OPEN.landTimer){ clearTimeout(OPEN.landTimer); OPEN.landTimer = 0; }
+    if (OPEN.landWaiters.length){
+      var waiters = OPEN.landWaiters;
+      OPEN.landWaiters = [];
+      waiters.forEach(function(resolve){ resolve(); });
+    }
     if (!host) { OPEN.on = false; return; }
     var wasUp = !host.hidden;
     OPEN.on = false;
@@ -14994,13 +15259,13 @@
        layer invisible for good — the black screen over an empty header. A reload of the match already on screen
        opens no sheet, so it must not take the page out of the picture either. */
     if (MATCH.loaded && String(MATCH.id) === String(id)) return;   // already drawn: nothing to open
-    /* THE PAGE STANDS ASIDE, AND NOT BY Z-INDEX. The opening is `position:fixed;inset:0` at z-index 8990 with an
-       opaque background, and a score box still showed through it at the bottom right of a live screenshot (owner,
-       2026-12-17). Whatever that element is, the reliable fix is not to out-rank it but to take the page out of
-       the picture while the sheet is up: `body.opening-up` hides the content layer outright, so no stacking
-       context and no future panel can leak. It is removed by openingHide(), which is the one place the sheet
-       comes down, and it costs nothing when the opening never runs. */
-    try { document.body.classList.add("opening-up"); } catch (e) { /* no body yet */ }
+    /* RESET FIRST, AND ONLY THEN HOLD THE PAGE ASIDE. openingHide() is also the reset for a previous sheet — the
+       frame chain, the lock timers, the parting classes, a pending landing — and that resetting purpose is kept.
+       But it also REMOVES `opening-up`, so the class has to go on after it, not before. The old order added the
+       class and then called openingHide() in the same synchronous tick, which took it straight off again, so
+       `body.opening-up .wrap{visibility:hidden}` (replay.css:1807) never applied while the sheet was up. That one
+       rule is also what keeps #vsveil (z-index 9000, above the sheet's 8990, replay.css:1691) from painting over
+       the wheel — the same rule hides #vsveil — so fixing the ordering covers the veil as well. */
     openingHide();
     /* IT OPENS ON THE PRESS, NOT ON A MISSED DEADLINE. This used to be a 220 ms timer, so a match whose record was
        already cached — every re-read of a match, every `filesHave`/`gameHave` open — finished the load before the
@@ -15014,6 +15279,9 @@
        twice. Marked skipped rather than merely not played, so the versus sheet behind it does not take the opening's
        place either: the page simply appears. */
     if (String(HASH.r || "") === "1"){ OPEN.skipped = true; return; }
+    /* `opening-up` goes on INSIDE the IIFE below, at the moment the sheet actually goes up — after the host check,
+       so an early return can never leave the class (and with it `body.opening-up .wrap{visibility:hidden}`) on a
+       page whose sheet never opened. */
     OPEN.skipped = false;
     OPEN.shownAt = Date.now();
     (function(){
@@ -15029,6 +15297,14 @@
       var rev = document.getElementById("oReveal");
       if (rev){ rev.classList.remove("on"); rev.innerHTML = ""; }
       host.classList.remove("part");
+      /* THE PAGE STANDS ASIDE, AND NOT BY Z-INDEX. The opening is `position:fixed;inset:0` at z-index 8990 with an
+         opaque background, and a score box still showed through it at the bottom right of a live screenshot (owner,
+         2026-12-17). Whatever that element is, the reliable fix is not to out-rank it but to take the page out of
+         the picture while the sheet is up: `body.opening-up` hides the content layer outright, so no stacking
+         context and no future panel can leak — and the same rule (replay.css:1807) hides #vsveil (z-index 9000),
+         which would otherwise paint over the wheel. It goes on HERE, with the sheet, and is removed by
+         openingHide(), which is the one place the sheet comes down. It costs nothing when the opening never runs. */
+      try { document.body.classList.add("opening-up"); } catch (e) { /* no body yet */ }
       /* BEFORE IT IS SHOWN, NOT AFTER: the wheel fades in over 300 ms and a page at 60 % behind a sheet at 40 % is a page
          you can read. The hold covers the fade-in as well as the fade-out. */
       holdPage();
@@ -15255,6 +15531,10 @@
   /* The load itself, once we know the match is worth asking for. `mine` is the generation: if a newer load has started
      in the meantime, this one finishes its request and paints nothing. */
   function startLoad(id, mine, partial){
+    /* THE FOOTER an upgrade pre-hides (ps2d-swapin) and the snapshot it is released against — set in the then
+       below, released at the bottom of the success block or in the catch, so a failed load can never leave the
+       footer invisible. */
+    var tlSwap = null;
     loadMatch(id).then(function(){
       if (mine !== LOAD_GEN) return;
       /* A MATCH THAT IS ON SCREEN IS A MATCH THAT MUST NOT BE COVERED BY A LATER FAILURE. One entry per id, kept for
@@ -15263,6 +15543,15 @@
       document.getElementById("reason").classList.remove("on");
       hidePicker();
       var tl = document.getElementById("tl");
+      if (tl && UPGRADE_SWAP){
+        /* THE FOOTER IS SWAPPED UNDER A FADE ON AN UPGRADE. The band can appear where none was (a scoreboard has
+           no series) and .tl grows when it does — the one layout move this path still makes. So the footer is
+           hidden with no transition FIRST (ps2d-swapin), everything below paints into it unseen, and the bottom of
+           this block releases it: faded in if the markup actually changed, released instantly if it did not (an
+           identical footer must not blink). */
+        tlSwap = { el: tl, html: tl.innerHTML, nomatch: tl.classList.contains("nomatch") };
+        try { tl.classList.add("ps2d-swapin"); } catch (e) { /* no classList: swap unwrapped */ }
+      }
       if (tl) tl.classList.remove("nomatch");
       /* THE OLD VALUES WERE COPIED OUT WHEN THIS LOAD STARTED, not here: `loadInto` snapshots before `resetForMatch`
          empties the page, because a snapshot taken at this seam measured an emptied document and held nothing. The
@@ -15338,18 +15627,35 @@
          before this paint, so the two waves now run on those while the new text comes up in their place. Both halves
          are needed — a snapshot with no play is a layer of last match's numbers left lying over this one. */
       revealPlay();
+      /* the upgrade's one-shot is spent: the footer comes back — faded in if the band changed, released without a
+         blink if it did not — and every later repaint (a view switch, a sort, a late item table) takes the
+         ordinary path again. */
+      if (tlSwap){
+        var tlChanged = tlSwap.el.innerHTML !== tlSwap.html ||
+          tlSwap.el.classList.contains("nomatch") !== tlSwap.nomatch;
+        swapFadeRelease(tlSwap.el, tlChanged);
+        tlSwap = null;
+      }
+      UPGRADE_SWAP = false;
       /* THE CARDS ARE THE REVEAL, when they were seen. If the opening was on screen it has already shown the twelve
          heroes landing one at a time; playing the versus sheet over it would be the same roster twice in a row, so the
          sheet is skipped and the page simply appears. A load fast enough to arrive before the opening (220 ms) keeps
          the sheet — that is the case the sheet was designed for. */
       var sawOpening = OPEN.on || OPEN.skipped || UPGRADE;
       openingLand().then(function(){
-        /* THE WHEEL LIFTS ON THE PAGE, NOT ON THE RECORD. `openingLand` resolves when the line-up has settled, which is a
-           fact about the clock and not about the board, the scoreline, the twelve markers or the map plate. Those are read
-           now, with a ceiling, so a sheet never uncovers a pane that has not been drawn and never waits for one that is
-           not coming. */
+        if (mine !== LOAD_GEN) return;     // a newer load owns the page now: this chain must not lift its sheet
+        /* THE WHEEL LIFTS ON THE PAGE, NOT ON THE RECORD. `openingLand` resolves when the line-up has settled —
+           since the landing fix, when the strips have ACTUALLY stopped (openSettled), not on a wall-clock guess —
+           which is a fact about the animation and not about the board, the scoreline, the twelve markers or the map
+           plate. Those are read now, with a ceiling, so a sheet never uncovers a pane that has not been drawn and
+           never waits for one that is not coming. */
         contentReadyFrame(function(){
           openingHide();
+          /* the generation is re-checked before the veil, not before the hide: the guard above already stopped any
+             chain whose load was superseded while it waited on the landing, and this second check covers a newer
+             load that began during the gate's own wait — its sheet is not ours to play a veil over. (The hide
+             itself stays first in this callback; the sheet it lifts is the one this load raised.) */
+          if (mine !== LOAD_GEN) return;
           if (!sawOpening) veilShow();   // the versus sheet, over a map that is already drawn behind it
         });
       });
@@ -15368,6 +15674,10 @@
     }).catch(function(e){
       if (mine !== LOAD_GEN) return;
       var why = String((e && e.message) || e);
+      var wasSwap = UPGRADE_SWAP;
+      UPGRADE_SWAP = false;
+      /* release the footer an upgrade pre-hid, so a failed load can never leave it invisible */
+      if (tlSwap){ swapFadeRelease(tlSwap.el, true); tlSwap = null; }
       /* NOTHING DISSOLVES INTO A FAILURE. The outgoing values have been standing in the ghost layer since `loadInto`
          snapshotted them; every way out of this catch is a card or a note, and a card under a ghost's numbers is worse
          than either alone. */
@@ -15380,9 +15690,11 @@
            already, so the failure must not leave a sheet (or the opening's `opening-up` hold, which hides .wrap
            outright) standing over the page, and it must not leave #rb childless either: resetForMatch emptied it
            when this load started, and nothing else refills it on this path. The empty state renderBoard draws is
-           the same sentence a tab switch would show. */
+           the same sentence a tab switch would show. ON AN UPGRADE, though, resetForMatch kept the nodes
+           (keepDom) — the old board is still on screen and readable, so it stays and the note says what the box
+           is doing; only a load that emptied the page needs the empty state drawn back into it. */
         openingHide();
-        if (VIEW === "board") renderBoard();
+        if (VIEW === "board" && !wasSwap) renderBoard();
         paintNote(id, null); return;
       }
       openingHide();                 // no roster is coming: the reason card behind it says why

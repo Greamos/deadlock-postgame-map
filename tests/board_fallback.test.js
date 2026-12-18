@@ -796,12 +796,14 @@ test("the header says the record came from the replay, and the board states the 
   assert.match(srcTitle, /No metadata document for this match/, "the source line's title does not explain that there was no document");
   assert.match(srcTitle, /no winner, no team score, no damage matrix/, "the source line's title does not name what the board cannot carry");
 
-  // the board's own strip: the winner the `result` family states, or the honest absence when that artifact is missing
+  // the board's own strip: the winner the `result` family states, or the honest absence when that artifact is missing.
+  // The winner is stated by the small WON label stacked above the winning team's name (the owner's band redesign —
+  // the old "won by X" sentence in the middle is gone), so the assertion matches the label, not the old wording.
   const strip = page.html("rb");
   if (RESULT_FILE) {
-    assert.match(strip, /won by /, "the record carries a winner but the strip does not state one");
+    assert.match(strip, /<span class="win">won<\/span>/, "the record carries a winner but the strip does not state one");
     assert.doesNotMatch(strip, /no winner in the record/, "the strip still says there is no winner while the record has one");
-    t.diagnostic("winner from the result family: " + (strip.match(/won by [^<]*/) || ["?"])[0]);
+    t.diagnostic("winner mark from the result family: " + (strip.match(/<span class="win">[^<]*<\/span>/) || ["?"])[0]);
   } else {
     assert.match(strip, /no winner in the record/, "the board claims a winner the replay's board cannot know");
     assert.match(strip, /kills<\/small>/, "the board does not fall back to the kill tally");

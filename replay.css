@@ -57,7 +57,10 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .sbt .you{font-size:8.5px;line-height:13px;margin-left:4px}
 .vsside .you,.vsrow .you{margin-left:4px}
 /* app header */
-.top{display:flex;align-items:center;gap:12px;flex:0 0 auto;height:34px}
+/* THE TOP BAR IS TIGHTENED (the owner's redesign): 34px -> 28px and the gap 12px -> 10px. The bar carries one line
+   of 9px labels and the 15px close glyph, so 28px is the line plus its breathing room; the board view already ran
+   its own 20px variant below. */
+.top{display:flex;align-items:center;gap:10px;flex:0 0 auto;height:28px}
 .top .brand{font-family:var(--f-display);font-size:19px;letter-spacing:1.8px;text-transform:uppercase;line-height:1}
 .top .k{font-family:var(--f-block);font-size:8px;letter-spacing:2px;text-transform:uppercase;color:var(--brand)}
 .top .match{font-family:var(--f-block);font-size:9px;letter-spacing:1.4px;text-transform:uppercase;color:var(--ink44);
@@ -83,6 +86,12 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
   padding:5px 10px;border:1px solid var(--ink11);background:transparent;color:var(--ink44);cursor:pointer;transition:.1s}
 .btn:hover{color:var(--ink);border-color:var(--ink27)}
 .btn.on{color:#10130D;background:var(--brand);border-color:var(--brand)}
+/* THE WAY OUT IS A GLYPH, NOT A WORD (the owner's redesign): the Close button keeps its id, its title and its
+   2DPS:CLOSE title-channel wiring — only the visible label changed to a small × in replay.html. The id selector
+   outranks both `.btn` and the board view's `.wrap[data-view="board"] .top .btn`, so the glyph keeps its own size
+   on every tab. */
+#btnBack{font-family:var(--f-sans);font-size:15px;line-height:1;letter-spacing:0;text-transform:none;
+  padding:1px 8px 2px}
 
 .plotWrap{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .plot{position:relative;background:transparent;overflow:hidden;flex:0 0 auto}
@@ -576,16 +585,22 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .graph{position:relative;height:var(--band-h,124px);margin:0;border-bottom:1px solid var(--ink06);overflow:hidden}
 .graph .leadlab{position:absolute;left:4px;top:50%;transform:translateY(-50%);font-family:var(--f-block);
   font-size:7.5px;letter-spacing:1.4px;color:var(--ink44);pointer-events:none;z-index:4}
-.graph svg{position:absolute;inset:0;width:100%;height:100%}
+.graph svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+/* THE STRIPS ARE THE HIT TARGETS NOW (the pointer-space fix). The band hover used to be computed from the pointer's
+   clientX against the band's getBoundingClientRect — two coordinate spaces that agree in a current desktop browser
+   but can disagree inside the game's CEF panel, where .wrap carries a CSS zoom (the panel reports 1518px wide, so
+   zoom:1.28 applies) and the hover chip landed to the right of the cursor. The engine's own hit test has no such
+   ambiguity, so each column strip takes the hit and page.js reads the column from the event target. The svg above
+   them carries pointer-events:none so hits pass through to the strips — except its .bmk bookmarks, which re-enable
+   themselves below and keep their own hover and click. */
 .strips{position:absolute;inset:0;pointer-events:none}
-/* decoration only: the press, the drag and the hover are all computed from the pointer's x against the band's own
-   rect, so a strip can never swallow a click and there is no second geometry to disagree with the first */
-.strip{position:absolute;top:0;bottom:0}
+.strip{position:absolute;top:0;bottom:0;pointer-events:auto}
 .strip.on{background:rgba(255,239,215,.045)}
 .graph{cursor:crosshair}
 .graph:focus{outline:none}
-/* a mark on the band is a control, not decoration: it seeks to its own moment and lights its row in the feed */
-.graph .bmk{cursor:pointer}
+/* a mark on the band is a control, not decoration: it seeks to its own moment and lights its row in the feed.
+   It re-enables pointer events against the svg's none, so a bookmark still wins the hit where one is drawn. */
+.graph .bmk{cursor:pointer;pointer-events:auto}
 .graph .bmk:hover{opacity:1}
 .graph .bmk.hot{stroke:var(--ink);stroke-width:1.4;opacity:1}
 .cursor{position:absolute;top:0;bottom:0;width:2px;background:rgba(255,239,215,.67);pointer-events:none;display:none;z-index:6}
@@ -750,8 +765,11 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    for the middle, so the middle can never grow into a side and a side can never be pushed past the edge. Height stays
    27px, one line, `overflow:hidden` as the last resort. */
 .rb{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;
-  flex:0 0 auto;height:27px;min-height:27px;overflow:hidden;
+  flex:0 0 auto;height:24px;min-height:24px;overflow:hidden;
   border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a07)}
+/* THE BAND IS SQUEEZED UP (the owner's redesign): 27px -> 24px. The tallest thing in it is the 18px score figure,
+   so 24px is one score line plus the two borders and a hair of centring room — the empty vertical space around
+   the old 27px box is gone. The winner's two-line stack (7px WON label + 8.5px name) is ~18px and still fits. */
 /* A CEILING, BECAUSE NOTHING ELSE IN THE BAND EXPLAINED ITS HEIGHT. `flex:0 0 auto` and `align-items:center` were both
    already explicit and the box still came out ~145px tall for one line of text: the growth is inside the band, and a
    `.mid`/`.side` child with its own height would be the suspect. A `max-height` settles it whatever the cause, and a
@@ -764,7 +782,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 /* the two sides are the same block read from opposite ends: same padding, same gap, same `nowrap`, same vertical
    centring, and only `row` vs `row-reverse` between them. `.side.r` used to be `align-items:baseline` while the left was
    `center` — a per-side vertical rule in a bar that is mirrored, which is the other half of how this row keeps breaking. */
-.rb .side{min-width:0;min-height:0;padding:0 10px;display:flex;flex-direction:row;align-items:center;gap:9px;
+.rb .side{min-width:0;min-height:0;padding:0 8px;display:flex;flex-direction:row;align-items:center;gap:7px;
   white-space:nowrap;overflow:hidden}
 .rb .side.t1{justify-self:start}
 /* THE RIGHT SIDE IS THE LEFT SIDE REVERSED, and nothing else: `justify-self:end` puts it at its own outer end and
@@ -777,24 +795,37 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .rb .nm{display:flex;align-items:center;gap:6px;font-family:var(--f-block);font-size:8.5px;letter-spacing:1.8px;
   text-transform:uppercase;color:var(--ink44)}
 .rb .side.r .nm{flex-direction:row-reverse}
+/* THE WINNER'S NAME IS A TWO-LINE STACK: the small WON label above, the dot-and-name row below. Only the winning
+   side carries `haswin`; the losing side keeps the flat one-line name, so the band stays one line tall for it.
+   The right-side rule needs its own `haswin` override at higher specificity, because `.rb .side.r .nm` above
+   would otherwise win the `flex-direction` argument with row-reverse. */
+.rb .nm.haswin{flex-direction:column;align-items:flex-start;gap:1px}
+.rb .side.r .nm.haswin{flex-direction:column;align-items:flex-end}
+.rb .nmrow{display:flex;align-items:center;gap:6px}
+.rb .side.r .nmrow{flex-direction:row-reverse}
 .rb .nm i{width:7px;height:7px;flex:0 0 7px}
 .rb .side.t1 .nm i{background:var(--amber)}
 .rb .side.t2 .nm i{background:var(--sapphire)}
-.rb .sc{font-family:var(--f-display);font-size:19px;line-height:1;letter-spacing:.5px;color:var(--ink)}
+.rb .sc{font-family:var(--f-display);font-size:18px;line-height:1;letter-spacing:.5px;color:var(--ink)}
 .rb .sc small{font-family:var(--f-block);font-size:8px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink27)}
-.rb .win{font-family:var(--f-block);font-size:8px;letter-spacing:1.6px;text-transform:uppercase}
+/* THE WON LABEL: small, quiet, in the winning team's own ink — the same --amber/--sapphire the name dot uses. It
+   keeps the class `win` (now content "won" instead of "winner") so the reveal's subject list and the parity
+   test's winner-mark extraction still find it. */
+.rb .win{font-family:var(--f-block);font-size:7px;line-height:1;letter-spacing:1.6px;text-transform:uppercase}
 .rb .side.t1 .win{color:var(--amber)}
 .rb .side.t2 .win{color:var(--sapphire)}
-.rb .mid{flex:0 0 auto;padding:3px 14px;border-left:1px solid var(--ink06);border-right:1px solid var(--ink06);
-  display:grid;grid-template-columns:1fr auto 1fr;align-items:baseline;gap:10px}
-/* THE CLOCK IS THE MIDDLE ELEMENT: won-by in the left column (right-aligned toward the clock), the clock in the
-   auto column, kills in the right column. The two 1fr columns are equal, so the clock lands on the band's centre
-   line exactly, whatever the texts' widths (the owner's arrows on the kiosk screen 2026-12-18). */
-.rb .mid span:first-child{justify-self:end;text-align:right}
-.rb .mid span:last-child{justify-self:start}
-.rb .mid b{font-family:var(--f-display);font-size:15px;font-weight:400;letter-spacing:.5px}
-.rb .mid span{font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;text-transform:uppercase;color:var(--ink27);
-  white-space:nowrap}
+.rb .mid{flex:0 0 auto;padding:2px 10px;border-left:1px solid var(--ink06);border-right:1px solid var(--ink06);
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:baseline;gap:8px}
+/* THE CLOCK IS THE MIDDLE ELEMENT: the clock in the auto centre column, the kills tally in the right-hand 1fr
+   column, and the left 1fr column empty when there is a winner (the won-by sentence is gone — the winner is the
+   label above the team's name). The two 1fr columns stay equal, so the clock lands on the band's centre line
+   exactly, whatever the texts' widths (the owner's arrows on the kiosk screen 2026-12-18). The placement is
+   explicit per child now that the middle no longer always carries three children. When the record has no winner,
+   the honest absence keeps its old wording in the left column, right-aligned toward the clock. */
+.rb .mid b{grid-column:2;font-family:var(--f-display);font-size:14px;font-weight:400;letter-spacing:.5px}
+.rb .mid span{grid-column:3;justify-self:start;font-family:var(--f-block);font-size:8px;letter-spacing:1.4px;
+  text-transform:uppercase;color:var(--ink27);white-space:nowrap}
+.rb .mid .nowin{grid-column:1;justify-self:end;text-align:right}
 /* THE BAND'S SIDES ARE NOT THE MAP PANEL'S .side. Two panel rules leak into the result band because the band
    reuses the class name: the map grid's `.side{grid-column:2;grid-row:1}` pinned both team sides into column 2
    (overlapping each other, with the mid auto-placed into column 1), and the non-map-view `.side` rule gave them
@@ -1978,3 +2009,14 @@ body.opening-reveal.out .wrap{opacity:1;transition:opacity .34s ease}
 #pvVS .vsrow .lbl{grid-column:3;grid-row:1}
 #pvVS .vsrow > *{grid-row:1}
 #pvVS > div:first-child{justify-content:center}
+
+/* ---------------- the same-match upgrade: a swap that must not move the layout ----------------
+   On an upgrade (the same match with better data) the board hosts are updated IN PLACE by js/page.js
+   (updateDomInPlace), so these classes only cover the residual cases: a host whose STRUCTURE genuinely changed is
+   rebuilt under `ps2d-swapout` (fade the container out, swap, fade back in), and the footer is pre-hidden with
+   `ps2d-swapin` (no transition) while the band is rebuilt, then released by swapFadeRelease — faded in when the
+   markup changed, instantly when it did not, so an identical footer never blinks. The base transition is what both
+   releases animate on; no other code animates these hosts' opacity, so it costs nothing the rest of the time. */
+#rb,#bcols,#tl{transition:opacity .18s ease}
+#rb.ps2d-swapout,#bcols.ps2d-swapout,#tl.ps2d-swapout{opacity:0}
+#rb.ps2d-swapin,#bcols.ps2d-swapin,#tl.ps2d-swapin{opacity:0;transition:none}
