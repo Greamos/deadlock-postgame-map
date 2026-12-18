@@ -220,7 +220,11 @@
   // item or ability (125 of the 165 names in a real match do) get their own icon; the generic ones do not.
   // ALSO KEYED BY ITEM ID, because a match's builds and its damage rows name items by NUMBER and never by class_name:
   // one table, two keys, so the damage rows' chips and a purchase slot read the same art.
-  var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, ITEM_ID_OF = {}, DMG = null, MID_BOSS = [];
+  // AND KEYED BY IMAGE-NAME STEM (ITEM_BY_STEM): a v4 board row may name an item by its art's name instead of a
+  // number, because the scoreboard's item icons expose no numeric id on current clients. absorbItems fills it from
+  // the same provider list, keyed by class_name and by the image file's basename; the entry it resolves to carries
+  // the numeric id, which is what finds the same-origin art.
+  var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, ITEM_ID_OF = {}, ITEM_BY_STEM = {}, DMG = null, MID_BOSS = [];
   /* THE ART BESIDE THE PAGE, BY ITEM ID. `assets/item_icons.json` is a manifest written once from the game install
      (`assets/item_icons/<item_id>.webp`, the game's own mask painted in the slot's colour), and this is the table the
      page reads it into: an id in here has a coloured, same-origin file and is drawn as an <img>; an id that is not
@@ -367,7 +371,7 @@
     return type === "ability" ? "#FFEFD7" : "rgba(255,239,215,.72)";
   }
   function absorbItems(items){
-    ITEM_ICON = {}; ITEM_NAME = {}; ITEM_BY_ID = {}; ITEM_ID_OF = {};
+    ITEM_ICON = {}; ITEM_NAME = {}; ITEM_BY_ID = {}; ITEM_ID_OF = {}; ITEM_BY_STEM = {};
     /* TWO SHAPES, AND A STALE COPY IS THE LIKELY ONE. The table is a list today; a copy cached before that was an object
        keyed by id, and forEach on an object throws — which is silent, because ensureItems catches, and then every build
        row draws invisible placeholders and looks broken. Accept both, and if neither yields anything, drop the cache so
@@ -394,8 +398,27 @@
         // the type comes along because a card splits its purchases: an "ability" is an ability upgrade bought at a
         // time, an "upgrade" (and a "weapon", if a patch ever puts one in a build) is an item in the build
         var icon = imgSrc(it.image || it.image_webp || "");
-        ITEM_BY_ID[it.id] = { name: it.name || "", icon: icon, type: it.type || "",
+        ITEM_BY_ID[it.id] = { id: it.id, name: it.name || "", icon: icon, type: it.type || "",
           tint: iconTint(icon, it.type || "") };
+      }
+      /* THE IMAGE-NAME STEM, for v4 board rows that name an item by its art instead of a numeric id. The same-origin
+         manifests key by numeric id only (checked: every key in assets/item_art.json and assets/item_icons.json is
+         digits, every file <id>.webp), so a stem cannot resolve through them directly — it resolves here, through
+         the provider's own list, to the item's entry and its numeric id, and that id then finds the same-origin art
+         via itemLocal. Both the class name and the image file's basename (extension stripped) are keys, because a
+         capture may carry either; keys are lowercased here and at lookup. Several list rows can share one image
+         (many abilities point at weapon_damage), so the last row wins a key — the art is the same either way. A list
+         row with no id still gets an entry, so its name and mask art resolve even when no number exists. */
+      var stemEntry = (it.id !== undefined && it.id !== null) ? ITEM_BY_ID[it.id] : null;
+      if (!stemEntry && (it.class_name || it.image_webp || it.image)){
+        var icon0 = imgSrc(it.image || it.image_webp || "");
+        stemEntry = { id: null, name: it.name || it.class_name || "", icon: icon0, type: it.type || "",
+          tint: iconTint(icon0, it.type || "") };
+      }
+      if (stemEntry){
+        if (it.class_name) ITEM_BY_STEM[String(it.class_name).toLowerCase()] = stemEntry;
+        var sm = /\/([^\/.?]+)\.(?:webp|png|jpe?g|svg)(?:[?#].*)?$/i.exec(String(it.image_webp || it.image || ""));
+        if (sm) ITEM_BY_STEM[sm[1].toLowerCase()] = stemEntry;
       }
     });
     if (!Object.keys(ITEM_BY_ID).length){
@@ -2539,8 +2562,20 @@
       return doc;
     }, function(err){
       return boardDocument(id).then(function(doc){
+        if (doc){ MATCH_SOURCE = "the replay's own board"; return doc; }
+        /* A BOARD ALREADY DRAWN IS NOT REPLACED BY NOTHING. This is the upgrade load — the box said the record
+           was there, `loadInto` reset the page for it, and neither the provider nor the box answered with one.
+           `GAME.spent` keeps this board from answering the FIRST pass (a stale board must not stand in front of
+           a record that exists), but on this last resort there is no fresher record to stand in front of, and
+           answering from the board the fragment delivered keeps the header, the roster and the duration on
+           screen instead of replacing them with an empty document. The box is still watched, so the real
+           record replaces the board the moment it lands. */
+        if (GAME && String(GAME.id) === String(id) && GAME.doc && GAME.doc.match_info){
+          MATCH_SOURCE = "the game's own scoreboard";
+          return GAME.doc;
+        }
         MATCH_SOURCE = "the replay's own board";
-        return doc || emptyDoc;
+        return emptyDoc;
       }, function(){ throw err; });
     });
   }
@@ -5338,7 +5373,12 @@
       meta.up = teamLabel(1) + " ahead"; meta.dn = teamLabel(2) + " ahead";
       meta.lab = "soul lead";
     }
-    meta.vals = fillGaps(vals);
+    /* THE TEAM PLOT KEEPS ITS HOLES. SERIES.lead is all-finite on every path that builds it today, so fillGaps was
+       an identity on it — but a partial band from the host carries did-not-read columns as NaN, and fillGaps would
+       draw them as the last value carried across the gap (or 0 before the first read): a lead the screen never
+       showed. The holes therefore survive into meta.vals and buildBandCurve skips them. The player and VS plots
+       keep fillGaps: their holes are stats[] sampling gaps, where carrying the last sample forward is the rule. */
+    meta.vals = mode === "team" ? vals : fillGaps(vals);
     return meta;
   }
   /* A 90th percentile per side, not the maximum: one late rout otherwise owns the whole plot and the first twenty
@@ -5356,15 +5396,30 @@
     scaleSeries(meta.vals);
     LEAD_P90 = Math.max(BAND.up, BAND.dn);
     LEAD_MAX = LEAD_P90 > 0 ? LEAD_P90 : 1;
-    var box = buildBandFrame(), mid = BAND.zeroY * box.h, line = [], up = [], dn = [], c;
+    var box = buildBandFrame(), mid = BAND.zeroY * box.h, c;
+    /* A DID-NOT-READ COLUMN IS SKIPPED, NOT DRAWN. The decoder keeps an unread column as NaN; drawing it as 0 (or
+       carrying the last value across it) would print a lead the screen never showed. The curve therefore breaks at
+       every hole — each readable run starts its own M — and each fill closes over its own run instead of spanning
+       the gap. With no holes there is exactly one run and the path is the one this always drew. */
+    var runs = [], run = null;
     for (c = 0; c < COLUMNS; c++){
+      var v = meta.vals[c];
+      if (typeof v !== "number" || !isFinite(v)){ run = null; continue; }
+      if (!run){ run = { line: [], up: [], dn: [] }; runs.push(run); }
       var x = ((c / (COLUMNS - 1)) * box.w).toFixed(1);
-      var y = (bandY(meta.vals[c]) / 100) * box.h;
-      line.push(x + "," + y.toFixed(1));
-      up.push(x + "," + Math.min(mid, y).toFixed(1));
-      dn.push(x + "," + Math.max(mid, y).toFixed(1));
+      var y = (bandY(v) / 100) * box.h;
+      run.line.push(x + "," + y.toFixed(1));
+      run.up.push(x + "," + Math.min(mid, y).toFixed(1));
+      run.dn.push(x + "," + Math.max(mid, y).toFixed(1));
     }
-    var d = "M" + line.join(" L");
+    var d = runs.map(function(r){ return "M" + r.line.join(" L"); }).join(" ");
+    function fillD(key){
+      return runs.map(function(r){
+        var pts = r[key], first = pts[0].split(",")[0], last = pts[pts.length - 1].split(",")[0];
+        return "M" + first + "," + mid.toFixed(1) + " L" + pts.join(" L") +
+          " L" + last + "," + mid.toFixed(1) + " Z";
+      }).join(" ");
+    }
     var cu = meta.upHex || TEAM_HEX[1], cd2 = meta.dnHex || TEAM_HEX[2];
     function tint(hex, a){
       var n = parseInt(hex.slice(1), 16);
@@ -5378,10 +5433,8 @@
     if (dnFill) dnFill.setAttribute("fill", tint(cd2, 0.2));
     document.getElementById("leadUp").setAttribute("d", d);
     document.getElementById("leadDn").setAttribute("d", d);
-    document.getElementById("fillUp").setAttribute("d",
-      "M0," + mid.toFixed(1) + " L" + up.join(" L") + " L" + box.w + "," + mid.toFixed(1) + " Z");
-    document.getElementById("fillDn").setAttribute("d",
-      "M0," + mid.toFixed(1) + " L" + dn.join(" L") + " L" + box.w + "," + mid.toFixed(1) + " Z");
+    document.getElementById("fillUp").setAttribute("d", fillD("up"));
+    document.getElementById("fillDn").setAttribute("d", fillD("dn"));
     buildBandTitle();
   }
 
@@ -5391,12 +5444,17 @@
   function buildBandTitle(){
     var meta = BANDSER || { mode: "team", vals: SERIES.lead, up: "", dn: "", lab: "" };
     var vals = meta.vals || [];
-    var hi = 0, lo = 0, i;
+    var hi = -1, lo = -1, i;
     for (i = 0; i < vals.length; i++){
-      if (vals[i] > vals[hi]) hi = i;
-      if (vals[i] < vals[lo]) lo = i;
+      var v = vals[i];
+      if (typeof v !== "number" || !isFinite(v)) continue;   // a did-not-read column is not a candidate
+      if (hi < 0){ hi = lo = i; continue; }
+      if (v > vals[hi]) hi = i;
+      if (v < vals[lo]) lo = i;
     }
-    var best = vals[hi] || 0, worst = vals[lo] || 0;
+    if (hi < 0) hi = lo = 0;
+    var best = (typeof vals[hi] === "number" && isFinite(vals[hi])) ? vals[hi] : 0,
+        worst = (typeof vals[lo] === "number" && isFinite(vals[lo])) ? vals[lo] : 0;
     var scale = (BAND.up > 0 || BAND.dn > 0)
       ? "The two halves are scaled separately so both stay readable, and both scales are printed on the plot: up " +
         thousands(Math.round(BAND.up)) + ", down " + thousands(Math.round(BAND.dn)) + "."
@@ -5447,11 +5505,23 @@
       return;
     }
     /* Column 0 is kickoff, where both teams are level by construction (souls start at zero), so it is excluded: left
-       in, every "best" would be 0 at 00:00, which is noise rather than a fact about the match. */
-    var hi = 1, lo = 1, i;
-    for (i = 2; i < SERIES.lead.length; i++){
-      if (SERIES.lead[i] > SERIES.lead[hi]) hi = i;
-      if (SERIES.lead[i] < SERIES.lead[lo]) lo = i;
+       in, every "best" would be 0 at 00:00, which is noise rather than a fact about the match. A did-not-read column
+       is excluded too — it is not a 0 and not a lead, so it is never a candidate for best or closest approach. */
+    var hi = -1, lo = -1, i;
+    for (i = 1; i < SERIES.lead.length; i++){
+      var v = SERIES.lead[i];
+      if (typeof v !== "number" || !isFinite(v)) continue;
+      if (hi < 0){ hi = lo = i; continue; }
+      if (v > SERIES.lead[hi]) hi = i;
+      if (v < SERIES.lead[lo]) lo = i;
+    }
+    if (hi < 0){
+      /* no column read at all: there is no closest approach to name, and a sentence computed from nothing would be
+         arithmetic rather than a fact */
+      var z1 = document.getElementById("tb1Never"), z2 = document.getElementById("tb2Never");
+      if (z1){ z1.textContent = ""; z1.title = "No column of this band read: the lead is not known column by column."; }
+      if (z2){ z2.textContent = ""; z2.title = "No column of this band read: the lead is not known column by column."; }
+      return;
     }
     function line(el, best, idx, team){
       if (!el) return;
@@ -6528,16 +6598,22 @@
     hoverCol = c;
     markStrip(c);
     var pct = (c / (COLUMNS - 1)) * 100;
-    var y = bandY(SERIES.lead[c]);
+    var lead = SERIES.lead[c];
+    var read = typeof lead === "number" && isFinite(lead);
+    /* a did-not-read column puts the dot on the centre line and says so, instead of printing a lead */
+    var y = read ? bandY(lead) : bandY(0);
     cursor.classList.add("on"); cursor.style.left = "calc(" + pct + "% - 1px)";
     dot.classList.add("on"); dot.style.left = pct + "%"; dot.style.top = y + "%";
     chip.classList.add("on"); chip.style.left = pct + "%"; chip.style.top = y + "%";
     // near the top of the band the chip would be clipped by .graph, so it drops below the dot instead
     chip.style.transform = y < 26 ? "translate(-50%,18%)" : "translate(-50%,-115%)";
-    var lead = SERIES.lead[c];
-    var sign = lead > 0 ? "+" : lead < 0 ? "\u2212" : "";
-    chip.textContent = sign + thousands(Math.abs(lead)) + " souls \u00b7 " +
-      SERIES.k1[c] + "-" + SERIES.k2[c] + " kills";
+    if (read){
+      var sign = lead > 0 ? "+" : lead < 0 ? "\u2212" : "";
+      chip.textContent = sign + thousands(Math.abs(lead)) + " souls \u00b7 " +
+        SERIES.k1[c] + "-" + SERIES.k2[c] + " kills";
+    } else {
+      chip.textContent = "did not read \u00b7 " + SERIES.k1[c] + "-" + SERIES.k2[c] + " kills";
+    }
     document.getElementById("colCap").textContent = "column " + (c + 1) + " / " + COLUMNS;
     paintBlocks(COL_T[c]);
   }
@@ -6605,6 +6681,14 @@
   }, 5000);
 
   /* ---------------- clock ---------------- */
+  /* A BOARD OR RECORD LANDED AND NO FRAME HAS PAINTED IT YET. The clock's gate below (`playing && DURATION`) is
+     right for playback and wrong for a landing: a board delivered over the fragment, a graph series the pak
+     streams, or a record the box finishes can arrive on a page that is paused — or on a match whose duration is
+     still 0 — and the old chain then either never ran (paused, nothing armed) or ran at 60 fps painting nothing
+     (`playing` true with `DURATION` 0 arms the chain but closes the gate: the measured `paints=0 frames=300`).
+     This flag is set by the landing paths and consumed here, outside the clock's gate, so the first paint after a
+     landing happens exactly once, whatever the clock is doing. */
+  var PAINT_DUE = false;
   function tick(ts){
     LOOP.frames++;
     PROBE_FRAME.frames++;
@@ -6656,13 +6740,21 @@
       if (DEMO_ON.fow) paintFow(true);
       if (Math.floor(clockT) % 2 === 0) paintAll();
     }
+    /* THE LANDING'S FIRST PAINT, OUTSIDE THE CLOCK'S GATE. paintAllWork skips the board (paintActiveView returns
+       early for it), so the board tab is re-rendered here too — the same trio startLoad paints with. */
+    if (mine === LOOP.gen && PAINT_DUE){
+      PAINT_DUE = false;
+      paintAll(); paintStats();
+      if (VIEW === "board") renderBoard();
+    }
     /* NOTHING MOVING MEANS NO FRAMES. A paused clock used to keep the chain alive at 60 Hz, which asks CEF to composite a
        2560x1440 surface sixty times a second to show the same picture — work the game pays for. The chain is armed only
-       when it has something to animate: the clock playing, or a versus sheet that is sampling the page to decide when to
-       open (see veilShow). Everything a reader does to a paused page — seek, hover, a layer switch — paints directly in
-       its own handler, so no frame is needed for it. */
+       when it has something to animate: the clock playing (and a duration to play — `playing` with `DURATION` 0 used to
+       arm the chain while the gate above stayed shut, which is the zero-paint spin), a versus sheet that is sampling the
+       page to decide when to open (see veilShow), or one landing paint still due. Everything a reader does to a paused
+       page — seek, hover, a layer switch — paints directly in its own handler, so no frame is needed for it. */
     if (mine === LOOP.gen){
-      LOOP.raf = (playing || veilUp) ? requestAnimationFrame(tick) : 0;
+      LOOP.raf = ((playing && DURATION) || veilUp || PAINT_DUE) ? requestAnimationFrame(tick) : 0;
     }
   }
 
@@ -7893,32 +7985,63 @@
        every install that has not updated. v2 is the same eight fields and three more: `~band~sources~len`, fields
        still on `~` but rows now split on `!` and a row's fields on `.`, because `,` and `;` are not unreserved in a
        URI and `encodeURIComponent` spells each one as three characters — 286 of v1's 867 characters were punctuation.
-       A version this page does not know decodes nothing and falls through to the helper, which is the right failure
-       for a contract that changed under it. */
-    if (version !== "1" && version !== "2" && version !== "3") return null;
+       v3 adds the bucket names beside the sources. v4 keeps v3's twelve-field header and gives each row a twelfth
+       number — `items`, the comma-joined item ids, empty when none — ahead of the name, which stays last as the
+       format's only free text. A version this page does not know decodes nothing and falls through to the helper,
+       which is the right failure for a contract that changed under it. */
+    if (version !== "1" && version !== "2" && version !== "3" && version !== "4") return null;
     if (version === "1" && p.length < 8) return null;
     if (version === "2" && p.length < 11) return null;
-    if (version === "3" && p.length < 12) return null;
+    if ((version === "3" || version === "4") && p.length < 12) return null;
     /* THE PAYLOAD NAMES ITS OWN LENGTH, AND THAT IS THE POINT OF THE FIELD. The query is the pak's only channel into
        this page and its ceiling has never been measured above 867 characters; a URL the channel cut short would
        otherwise be indistinguishable from a shorter board and drawn as one. A mismatch is not a match: the record
-       arrived damaged, so it is refused whole and the helper is asked instead. */
-    if (version !== "1" && Number(p[version === "3" ? 11 : 10]) !== raw.length) return null;
+       arrived damaged, so it is refused whole and the helper is asked instead. v2's length sits at field 10, v3's
+       and v4's — same header — at field 11. */
+    if (version !== "1" && Number(p[version === "2" ? 10 : 11]) !== raw.length) return null;
     var id = String(p[1] || "").replace(/[^0-9]/g, "");
     if (!id) return null;
     var win = parseInt(p[3], 10);
     var doc = { match_info: { match_id: Number(id), duration_s: Number(p[2]) || 0,
       winning_team: isFinite(win) && win >= 0 ? win : null, players: [] }, timeline: [] };
     if (p[4] !== "" && p[5] !== "") doc.match_info.team_score = [Number(p[4]) || 0, Number(p[5]) || 0];
+    var isV4 = version === "4";
     String(p[7] || "").split(version === "1" ? ";" : "!").forEach(function(row){
       if (!row) return;
       var f = row.split(version === "1" ? "," : ".");
-      if (f.length < 11) return;
+      /* v1–v3 rows carry eleven numbers and the name; v4 rows carry twelve — `items`, the comma-joined item ids
+         (empty when none), sits between mvp_rank and the name, which stays last as the format's only free text. */
+      if (f.length < (isV4 ? 12 : 11)) return;
       var one = { player_slot: Number(f[0]), account_id: Number(f[1]) || 0, hero_id: Number(f[2]) || 0,
         team: Number(f[0]) < 6 ? 0 : 1, net_worth: Number(f[3]) || 0, kills: Number(f[4]) || 0,
         deaths: Number(f[5]) || 0, assists: Number(f[6]) || 0, player_damage: Number(f[7]) || 0,
         objective_damage: Number(f[8]) || 0, player_healing: Number(f[9]) || 0, mvp_rank: Number(f[10]) || 0 };
-      var nm = String(f[11] || "");
+      if (isV4){
+        /* THE BUILD, IN EITHER SHAPE THE CAPTURE SIDE CAN SEND. A numeric token is an item id and reads exactly as
+           a record row does; anything else is an image-name STEM — current game clients expose no numeric id on the
+           scoreboard's item icons, so the capture sends the art's name ("spirit_shredder_bullets,infuser") — kept
+           on the row as `stem` and resolved at paint time through ITEM_BY_STEM, which absorbItems builds from the
+           provider's item list (class name and image basename -> the entry and its numeric id, and that id finds
+           the same-origin art via itemLocal). The scoreboard names no purchase times, so each reads as owned from
+           00:00 and never sold; the rows draw through the same kitStrip/kitIcons painters a box record uses. An
+           empty field means none, and absent stays absent — no `items` key at all, which is what `p.items || []`
+           downstream expects. */
+        var ids = String(f[11] || "").split(","), items = [];
+        for (var ii = 0; ii < ids.length; ii++){
+          var tok = String(ids[ii] || "").replace(/^\s+|\s+$/g, "");
+          if (!tok) continue;
+          if (/^\d+$/.test(tok)){
+            var iid = Number(tok);
+            if (isFinite(iid) && iid > 0) items.push({ item_id: Math.round(iid), game_time_s: 0, sold_time_s: 0 });
+          } else {
+            var stem = tok;
+            try { stem = decodeURIComponent(tok); } catch (e) { stem = tok; }
+            items.push({ stem: stem, game_time_s: 0, sold_time_s: 0 });
+          }
+        }
+        if (items.length) one.items = items;
+      }
+      var nm = String(f[isV4 ? 12 : 11] || "");
       // Absent stays absent: the screen may not have filled a name yet, and an empty string would read as a blank one
       if (nm){ try { one.personaname = decodeURIComponent(nm); } catch (e) { one.personaname = nm; } }
       doc.match_info.players.push(one);
@@ -7930,23 +8053,32 @@
        columns and 7–9 buckets per player, so nothing here assumes a number. `""` means "not read", which is not the
        same as zero and is why both start empty rather than filled. */
     var band = [], sources = [];
-    /* v3 ADDS THE BUCKET NAMES, so the numbers can be labelled instead of positionally guessed. The names vary
+    /* v3 ADDS THE BUCKET NAMES, so the numbers can be labelled instead of positionally guessed — and v4 keeps
+       v3's header, sources and band fields exactly, so it reads them the same way. The names vary
        between players in one match (Urn and Trophy Collector appear only for the hero who has them), so they travel
        once as a header and every player aligns to it — and a bucket a player does not have is an empty element,
        never a zero, because zero souls is a number the game never said. */
     if (version !== "1"){
       if (p[8]){
         String(p[8]).split(".").forEach(function(v){
+          /* AN EMPTY ELEMENT IS A COLUMN THAT DID NOT READ — never a zero. The host packs a null as "" ("an empty
+             element means this column did not read, which is not a level game"), and Number("") is 0, which would
+             decode an unread column as a level game. A column that does not parse is did-not-read too. The split
+             preserves positions, so a hole never shifts the columns after it. */
+          if (v === ""){ band.push(NaN); return; }
           var n = Number(v);
           band.push(isFinite(n) ? Math.round(n) : NaN);
         });
-        /* ONE UNREADABLE COLUMN VOIDS THE BAND. The page draws it in column order, so a gap would shift every column
-           after it and draw a lead that never happened — the pak refuses to emit such a band and this refuses to
-           draw one if it ever arrives. */
-        for (var bi = 0; bi < band.length; bi++){ if (!isFinite(band[bi])){ band = []; break; } }
+        /* A PARTIAL BAND IS LEGAL: only a band in which NO column read at all is refused. The old rule voided the
+           whole band on any unreadable column, on the theory that a gap would shift every column after it and draw
+           a lead that never happened — the split preserves positions, so a hole is a hole and not a shift, and the
+           painter skips did-not-read columns instead of drawing them (buildBandCurve). */
+        var read = 0;
+        for (var bi = 0; bi < band.length; bi++){ if (isFinite(band[bi])) read++; }
+        if (!read) band = [];
       }
       var head = [];
-      if (version === "3" && p[10]){
+      if ((version === "3" || version === "4") && p[10]){
         String(p[10]).split(".").forEach(function(nm){
           var t = nm;
           try { t = decodeURIComponent(nm); } catch (e) { t = nm; }
@@ -7959,7 +8091,7 @@
           var parts = entry.split("."), slot = Number(parts[0]), buckets = [], bad = !isFinite(slot);
           for (var k = 1; k < parts.length && !bad; k++){
             var cell = parts[k], name = head[k - 1] || "";
-            if (version === "3"){
+            if (version === "3" || version === "4"){
               if (cell === ""){ buckets.push({ name: name, value: null }); continue; }
               var v3n = Number(cell);
               if (!isFinite(v3n)) { bad = true; break; }
@@ -8477,6 +8609,9 @@
     /* THE READER'S PLACE. A delivery lands on a page somebody is looking at: the clock they had, the tab they chose,
        playing or paused. `RESUME` is the slot `watchBox` already uses for the same reason, and the load clears it. */
     if (String(CURRENT || "") === id) RESUME = { id: id, t: clockT, playing: playing };
+    /* A LANDING OWES ONE PAINT WHATEVER THE LOAD DOES. The load below paints on success, but it can be superseded
+       or fail — and a board that landed on a paused page must not wait for a clock that is not running. */
+    PAINT_DUE = true;
     loadInto(id);            // the one path that snapshots the old values, paints, and dissolves the ghosts
     return true;
   }
@@ -8631,6 +8766,9 @@
     noteLine("graph " + key + " for " + id + ": " + series.rows.length + " row(s), " + series.times.length +
       " column(s), " + series.chars + " chars, " + (series.unit || "no unit") +
       (series.scale ? " at scale " + series.scale : ""));
+    /* THE SERIES LANDED, SO ONE FULL PAINT IS DUE — landGraphBand below draws the timeline only, and on a paused
+       page nothing else would ever repaint the panes the new numbers belong to. */
+    PAINT_DUE = true;
     landGraphBand();
     return true;
   }
@@ -8690,6 +8828,55 @@
     fitPlot();
     paintTimeline();
     noteLine("band from the graph: " + lead.length + " columns, largest lead " + Math.max.apply(null, lead));
+    return true;
+  }
+
+  /* THE BAND THE BOARD FRAGMENT CARRIED, landed into the painted series. The board payload's `band` field is the
+     team-0 soul lead at each stock graph column, read off the post-game screen beside the document — until now it
+     was decoded, gated (askBandOnce) and noted, and never painted: the band on screen came only from the record's
+     own per-second series or the #gs= graph stream, so a board-only match dropped on the floor the field the pak
+     worked to read. This lands it, mirroring landGraphBand: only when the record has no per-second series of its
+     own (a replay outranks the scoreboard's columns), only when there is a duration to lay the columns over, and
+     only when at least one column read — the decoder already voids an all-unread band. Did-not-read columns stay
+     NaN in SERIES.lead and the painter skips them (buildBandCurve). The graph stream outranks this when it arrives:
+     landGraphBand is called after this one and writes the same slots. Only the lead is landed — the field carries
+     no per-team souls, and SERIES.w1/w2 are write-only today. The sign convention matches SERIES.lead already:
+     positive is the page's team 1 (the document's team 0) ahead. */
+  function landBoardBand(){
+    var id = String((MATCH && MATCH.id) || CURRENT || (GAME && GAME.id) || "");
+    if (!id || !GAME || String(GAME.id) !== id) return false;
+    var band = GAME.band;
+    if (!band || !band.length) return false;
+    if (!bandMissing()) return false;                       // a replay outranks the scoreboard's columns
+    if (!DURATION) return false;                            // no length, no columns to lay it over
+    var lead = [], read = 0, c;
+    for (c = 0; c < COLUMNS; c++){
+      /* the field's columns are the panel's stock columns; where the counts disagree, take the band column nearest
+         this plot column by proportion rather than interpolating a number the screen never printed */
+      var bi = band.length === COLUMNS ? c : Math.round((c / (COLUMNS - 1)) * (band.length - 1));
+      var v = band[bi];
+      var ok = typeof v === "number" && isFinite(v);
+      lead.push(ok ? v : NaN);                              // did-not-read stays did-not-read
+      if (ok) read++;
+    }
+    if (!read) return false;
+    for (c = 0; c < COLUMNS; c++){ SERIES.lead[c] = lead[c]; }
+    var tl = document.getElementById("tl"), note = document.getElementById("tlNote");
+    if (tl) tl.classList.remove("noseries");
+    if (note){
+      note.textContent = "band from the game's own scoreboard";
+      note.title = "There is no replay for this match yet, so the lead is drawn from the band the mod read off the " +
+        "post-game scoreboard and carried in the URL: " + band.length + " columns, the team-0 soul lead at each, " +
+        "with the columns that did not read left as gaps. The replay or the graph stream replaces it when it lands.";
+    }
+    buildTimeline();
+    fitPlot();
+    paintTimeline();
+    var largest = 0;
+    for (c = 0; c < lead.length; c++){
+      if (isFinite(lead[c]) && Math.abs(lead[c]) > Math.abs(largest)) largest = lead[c];
+    }
+    noteLine("band from the board: " + read + " of " + COLUMNS + " columns read, largest lead " + largest);
     return true;
   }
 
@@ -10084,7 +10271,10 @@
   function youBadge(account){
     var a = String(account === undefined || account === null ? "" : account);
     if (!a || !YOU_ID) return "";
-    return a === String(YOU_ID) ? '<i class="you">you</i>' : "";
+    /* A span, not an <i>: the board card's level slot is `.who i` and bindCards reads the FIRST one, so an <i> mark
+       emitted before the level <i> used to swallow the level updates and park itself in the level slot (measured on
+       the kiosk screen 2026-12-18: the gold box where "LV n" belongs). */
+    return a === String(YOU_ID) ? '<span class="you">\u00b7 you</span>' : "";
   }
   function steamChip(account, cls){
     var id = String(account || "");
@@ -13160,16 +13350,27 @@
        ABILITIES  type "ability" — a second, smaller row (13px), dimmed more, same titles.
      An id the table cannot type is drawn with the build, which is where it was before the split. */
   function kitKind(it){
-    var known = ITEM_BY_ID[it.item_id] || null;
+    var known = itemKnown(it);
     var kind = known && known.type ? known.type : "";
     return kind === "ability" ? "ab" : "b";
+  }
+  /* ONE LOOKUP FOR BOTH ITEM SHAPES. A record row names its item by numeric id; a v4 board row may name it by
+     image-name stem instead, and the stem resolves through ITEM_BY_STEM — built in absorbItems from the provider's
+     item list when that lands — to the same entry, whose numeric id then finds the same-origin art. Declared right
+     after kitKind on purpose: the test harnesses concatenate their slices into one function body, and a declaration
+     inside the sliced region hoists for every slice that calls it. */
+  function itemKnown(it){
+    if (!it) return null;
+    if (it.item_id !== undefined && it.item_id !== null) return ITEM_BY_ID[it.item_id] || null;
+    if (it.stem) return ITEM_BY_STEM[String(it.stem).toLowerCase()] || null;
+    return null;
   }
   /* The whole of one row, in that row's title: every item, when it was bought, when it was sold. */
   function kitTitle(p, kind){
     return (p.items || []).filter(function(it){ return kitKind(it) === kind; }).map(function(it){
-      var known = ITEM_BY_ID[it.item_id] || null;
+      var known = itemKnown(it);
       var sold = (Number(it.sold_time_s) || 0) > 0;
-      return (known ? known.name : "item " + it.item_id) + " @ " + fmt(Number(it.game_time_s) || 0) +
+      return (known ? known.name : (it.stem ? String(it.stem) : "item " + it.item_id)) + " @ " + fmt(Number(it.game_time_s) || 0) +
         (sold ? " (sold " + fmt(Number(it.sold_time_s)) + ")" : "");
     }).join(" \u00b7 ");
   }
@@ -13230,10 +13431,14 @@
       if (kitKind(it) !== kind) continue;
       var soldAt = Number(it.sold_time_s) || 0;
       var sold = soldAt > 0 && soldAt <= t;
-      var known = ITEM_BY_ID[it.item_id] || null;
-      var title = (known ? known.name : "item " + it.item_id) + " \u00b7 bought " + fmt(bought) +
+      var known = itemKnown(it);
+      var title = (known ? known.name : (it.stem ? String(it.stem) : "item " + it.item_id)) + " \u00b7 bought " + fmt(bought) +
         (soldAt > 0 ? " \u00b7 sold " + fmt(soldAt) : "");
-      var local = itemLocal(it.item_id);
+      /* the same-origin art is keyed by numeric id, so a stem reaches it through the entry the provider's list gave
+         the stem — entry.id -> itemLocal(id); a numeric row asks itemLocal directly, as it always did */
+      var local = (it.item_id !== undefined && it.item_id !== null)
+        ? itemLocal(it.item_id)
+        : (known && known.id !== undefined && known.id !== null ? itemLocal(known.id) : "");
       if (local && !iconFailed(local)){
         out.push('<img class="it' + (sold ? " sold" : "") + '" src="' + esc(local) + '" alt="" title="' +
           esc(title) + '">');
@@ -13248,6 +13453,10 @@
         // the table knows this item and the file did not arrive: the slot keeps its size and carries the item's
         // first letter, so it cannot be read as a purchase that has not happened yet
         out.push(kitPh(sold, title, String(known.name || "?").charAt(0).toUpperCase()));
+      } else if (it.stem){
+        /* A STEM THAT RESOLVED TO NOTHING — or to an entry with no art — still draws the lettered box, the same box
+           a failed mask gets, so an item the tables do not know cannot be read as a slot that was never bought. */
+        out.push(kitPh(sold, title, String((known && known.name) || it.stem).charAt(0).toUpperCase()));
       } else {
         out.push('<span class="ph' + (sold ? " sold" : "") + '" title="' + esc(title) + '"></span>');
       }
@@ -13349,7 +13558,8 @@
       var bought = Number(it.game_time_s) || 0;
       if (bought > t) return;
       var soldAt = Number(it.sold_time_s) || 0;
-      parts.push(it.item_id + (soldAt > 0 && soldAt <= t ? "s" : ""));
+      parts.push((it.item_id !== undefined && it.item_id !== null ? it.item_id : it.stem) +
+        (soldAt > 0 && soldAt <= t ? "s" : ""));
     });
     return parts.join(",");
   }
@@ -13817,15 +14027,19 @@
     // The raw enums stay in the title and out of the strip: "game 1 · match 4 · outcome 11" is a decoder ring, not a
     // fact, and on screen it reads as a broken stat. What the record actually supports is a length, a winner and a
     // kill tally, and all three are computed here rather than mapped by guesswork.
-    var mid = ['<b>' + fmt(DURATION) + "</b>"];
     var w = winnerTeam();
     var enums = [];
     if (MI && MI.game_mode !== undefined) enums.push("game_mode " + MI.game_mode);
     if (MI && MI.match_mode !== undefined) enums.push("match_mode " + MI.match_mode);
     if (MI && MI.match_outcome !== undefined) enums.push("match_outcome " + MI.match_outcome);
-    mid.push('<span title="' + esc("the record's own enums, unmapped: " + (enums.join(", ") || "none")) + '">' +
-      (w ? "won by " + esc(teamLabel(w)) : "no winner in the record") + "</span>");
-    mid.push("<span>kills " + teamKillsAt(1, DURATION) + " / " + teamKillsAt(2, DURATION) + "</span>");
+    /* THE CLOCK IS THE MIDDLE ELEMENT of the band: won-by on its left, kills on its right, so the time itself
+       lands on the band's centre line (the owner's arrows, kiosk screen 2026-12-18) instead of at the left edge
+       of a centred group. The .mid grid in replay.css keeps the two side columns equal, so the clock stays
+       centred whatever the texts' widths. */
+    var mid = ['<span title="' + esc("the record's own enums, unmapped: " + (enums.join(", ") || "none")) + '">' +
+      (w ? "won by " + esc(teamLabel(w)) : "no winner in the record") + "</span>",
+      '<b>' + fmt(DURATION) + "</b>",
+      "<span>kills " + teamKillsAt(1, DURATION) + " / " + teamKillsAt(2, DURATION) + "</span>"];
     out.splice(1, 0, '<div class="mid">' + mid.join("") + "</div>");
     host.innerHTML = out.join("");
   }
@@ -13939,7 +14153,7 @@
       var why = recordPending() ? "reading this match\u2019s record"
         : MATCH.loaded ? "no roster in this record" : "no match loaded";
       rb.innerHTML = '<div class="side t1"><span class="nm"><i></i>' + esc(teamLabel(1)) + '</span>' +
-        '<span class="sc">&mdash;</span></div><div class="mid"><b>&mdash;</b><span>' + why + '</span></div>' +
+        '<span class="sc">&mdash;</span></div><div class="mid"><span>' + why + '</span><b>&mdash;</b></div>' +
         '<div class="side t2 r"><span class="nm"><i></i>' + esc(teamLabel(2)) + '</span>' +
         '<span class="sc">&mdash;</span></div>';
       cols.innerHTML = "";
@@ -14702,6 +14916,14 @@
   }
   function openingStart(id){
     if (!id) return;
+    OPEN.wanted = String(id);
+    /* ALREADY DRAWN, SO NOTHING OPENS — AND NOTHING HIDES THE PAGE EITHER. The class used to go on before this
+       return, so a same-match reload (the box's upgrade, a board redelivered over the fragment) put `opening-up`
+       on the body and only a later openingHide() took it off; the failure path that short-circuits on DRAWN never
+       calls openingHide() at all, and `body.opening-up .wrap{visibility:hidden}` then held the whole content
+       layer invisible for good — the black screen over an empty header. A reload of the match already on screen
+       opens no sheet, so it must not take the page out of the picture either. */
+    if (MATCH.loaded && String(MATCH.id) === String(id)) return;   // already drawn: nothing to open
     /* THE PAGE STANDS ASIDE, AND NOT BY Z-INDEX. The opening is `position:fixed;inset:0` at z-index 8990 with an
        opaque background, and a score box still showed through it at the bottom right of a live screenshot (owner,
        2026-12-17). Whatever that element is, the reliable fix is not to out-rank it but to take the page out of
@@ -14709,8 +14931,6 @@
        context and no future panel can leak. It is removed by openingHide(), which is the one place the sheet
        comes down, and it costs nothing when the opening never runs. */
     try { document.body.classList.add("opening-up"); } catch (e) { /* no body yet */ }
-    OPEN.wanted = String(id);
-    if (MATCH.loaded && String(MATCH.id) === String(id)) return;   // already drawn: nothing to open
     openingHide();
     /* IT OPENS ON THE PRESS, NOT ON A MISSED DEADLINE. This used to be a 220 ms timer, so a match whose record was
        already cached — every re-read of a match, every `filesHave`/`gameHave` open — finished the load before the
@@ -14816,8 +15036,11 @@
   /* WHO PAUSED THE CLOCK, ONCE. Two matches opened seconds apart used to leave the page paused for ever: the first
      sheet remembered "it was playing", the second sheet captured the false the first one had just written, and when
      both came down neither remembered to start again. Measured in game as `paintms=0 paints=0 frames=300` — a page
-     running at 60 fps and painting nothing. The pause is owned by whether a sheet is up, not by whichever sheet it is. */
-  var veilUp = false, veilWasPlaying = false;
+     running at 60 fps and painting nothing. The pause is owned by whether a sheet is up, not by whichever sheet it is.
+     `veilGen` names the sheet that currently owns the one #vsveil host: every showing takes the next number, and a
+     timer that fires for an older number is that sheet's late callback — it must not part a newer sheet's host,
+     clear a newer sheet's hold, or restore a play intent a newer sheet has already spent. */
+  var veilUp = false, veilWasPlaying = false, veilGen = 0;
 
   function syncPlayButton(){
     var b = document.getElementById("btnPlay");
@@ -14839,6 +15062,7 @@
     var host = document.getElementById("vsveil");
     if (!host || !players.length || veilSeen[MATCH.id]) return;
     veilSeen[MATCH.id] = true;
+    var myGen = ++veilGen;      // this showing owns the host from here on
     var one = [], two = [];
     players.forEach(function(p){ (p.team === 2 ? two : one).push(p); });
     var line = (MATCH.id ? "match " + MATCH.id : "") + (DURATION ? " \u00b7 " + fmt(DURATION) : "");
@@ -14905,16 +15129,21 @@
     } catch (e) { veilWarm.items = true; veilWarm.names = true; }
     requestAnimationFrame(function(){ host.classList.add("in"); });
     // with easing on, the tick ends the hold the moment the page is smooth; this timer is the ceiling, not the plan
-    veilTimer = setTimeout(veilOpen, VEIL_EASE ? VEIL_MAX_MS : VEIL_HOLD_MS);
+    veilTimer = setTimeout(function(){ veilOpen(myGen); }, VEIL_EASE ? VEIL_MAX_MS : VEIL_HOLD_MS);
     try { document.title = "2DPS:NOTE veil up " + (one.length + two.length) + " cards"; } catch (e) {}
   }
-  function veilOpen(){
+  function veilOpen(gen){
+    /* A CALL THAT NAMES AN OLDER GENERATION IS A STALE SHEET'S LATE TIMER. Direct calls (a click or key skip, the
+       tick's smoothness check, veilMaybeOpen) name none and act on whichever sheet is up now. */
+    if (gen !== undefined && gen !== veilGen) return;
+    var myGen = veilGen;
     var host = document.getElementById("vsveil");
     if (!host || host.hidden) return;
     if (veilTimer){ clearTimeout(veilTimer); veilTimer = 0; }
     host.classList.add("open");
     try { document.body.classList.add("veil-open"); } catch (e) { /* no body */ }
     veilTimer = setTimeout(function(){
+      if (myGen !== veilGen) return;        // a newer sheet took the host while this one was parting
       host.classList.remove("in", "open");
       host.innerHTML = "";
       host.hidden = true;
@@ -14998,6 +15227,9 @@
            pak streams a fragment per type; `soulsCollected` is the first of the two this page draws and the pass reads
            it first on purpose, so the band is one and a half seconds behind this line rather than eleven. */
         askGraphsOnce(id);
+        /* THE BAND THE FRAGMENT ITSELF CARRIED lands first; the graph stream, when it arrives, outranks it and
+           writes the same slots afterwards. */
+        landBoardBand();
         /* A SERIES THAT ARRIVED BEFORE THIS LOAD STARTED LANDS HERE, which is the reload case: the fragment was read at
            boot into `GRAPHS`, and this is the first moment the band has a duration and forty columns. */
         landGraphBand();
@@ -15058,7 +15290,16 @@
       /* AN UPGRADE THAT FAILED IS NOT A MATCH THAT FAILED. When a board is already on screen for this id, the second
          load is an upgrade attempt, and covering a readable scoreboard with "the provider did not answer" would throw
          away the thing the reader opened the panel for. The note keeps saying what the box is doing instead. */
-      if (DRAWN[String(id)]){ paintNote(id, null); return; }
+      if (DRAWN[String(id)]){
+        /* THE SHEET COMES DOWN AND THE BOARD SAYS WHAT IT KNOWS. This load gave up, but the match was drawn once
+           already, so the failure must not leave a sheet (or the opening's `opening-up` hold, which hides .wrap
+           outright) standing over the page, and it must not leave #rb childless either: resetForMatch emptied it
+           when this load started, and nothing else refills it on this path. The empty state renderBoard draws is
+           the same sentence a tab switch would show. */
+        openingHide();
+        if (VIEW === "board") renderBoard();
+        paintNote(id, null); return;
+      }
       openingHide();                 // no roster is coming: the reason card behind it says why
       var line = document.getElementById("matchLine");
       if (line) line.textContent = "Match " + id + " \u00b7 not loaded";

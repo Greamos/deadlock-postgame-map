@@ -51,7 +51,7 @@ const CODE = ABSORB + "\n" + IMGSRC + "\n" + KIND + "\n" + KITS + "\n";
 
 const STUBS = `
   var CACHE_PREFIX = "2dps:", API = "https://api.deadlock-api.com/v1";
-  var itemsAsked = null, ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, ITEM_ID_OF = {};
+  var itemsAsked = null, ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, ITEM_ID_OF = {}, ITEM_BY_STEM = {};
   var LOCAL = { ok: false }, ART_LOCAL = true, LOCAL_BASE = "http://127.0.0.1:47615", VIEW = "board", BVIEW = "items", clockT = 0, players = [];
   var DURATION = 0;
   function esc(s){ return String(s === undefined || s === null ? "" : s)

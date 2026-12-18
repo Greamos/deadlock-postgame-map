@@ -62,7 +62,7 @@ const STUBS = `
   var BVIEW = "items", clockT = 0, DURATION = 1000, players = [];
   var LOCAL = { ok: false }, ART_LOCAL = true, API = "https://x/v1", CACHE_PREFIX = "2dps:";
   var YOU_ID = "";
-  var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, ITEM_ID_OF = {};
+  var ITEM_ICON = {}, ITEM_NAME = {}, ITEM_BY_ID = {}, ITEM_ID_OF = {}, ITEM_BY_STEM = {};
   var ICON_TABLE = null, iconsAsked = null;
   function esc(s){ return String(s === undefined || s === null ? "" : s)
     .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }

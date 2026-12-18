@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=235">
+<link rel="stylesheet" href="replay.css?v=237">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -454,6 +454,9 @@
   <!-- The colours, named once for the whole board. A stack of eight slices per player, twelve players deep, with no key
        anywhere is a chart nobody can read: this is the key, and it follows the mode. -->
   <div class="blegend" id="bLegend"></div>
+  <!-- THE RESULT BAND lives in the board column again (the owner did not want it drawn over the map), with the
+       clock centred in the band: see renderResult in js/page.js and the .rb .mid grid in replay.css
+       (kiosk screen 2026-12-18). -->
   <div class="rb" id="rb"></div>
   <div class="bcols" id="bcols"></div>
 
@@ -920,6 +923,6 @@ window.addEventListener("load", function () {
 })();
 </script>
 <script src="js/core.js?v=182"></script>
-<script src="js/page.js?v=257"></script>
+<script src="js/page.js?v=258"></script>
 </body>
 </html>
