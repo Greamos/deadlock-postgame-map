@@ -14580,6 +14580,23 @@
      earn a longer wind-down. The 1000 is the seconds-to-milliseconds step and it is the whole difference between a
      continuous join and a 6 ms wind-down clamped back up to the 2.4 s floor. */
   function windMsFor(w){ return Math.max(WIND_MS, Math.round(3000 * Math.abs(w || 0) / SPIN_PX_S)); }
+  /* Preload the real faces so the seam swap never decodes an image on screen. The old swap rebuilt the track's
+     innerHTML — 18 fresh <img> cards on the frame the reader is watching — and on a choked engine those decodes
+     are the flash and the visible swap the owner saw. st.ready flips when every face has answered, with a 4 s
+     ceiling so a dead image cannot hold the landing for ever. */
+  function preloadFaces(st){
+    var urls = [], i;
+    for (i = 0; i < (st.pending || []).length; i++) if (st.pending[i]) urls.push(st.pending[i]);
+    if (!urls.length){ st.ready = true; return; }
+    st.ready = false;
+    var left = urls.length;
+    urls.forEach(function (u) {
+      var im = new Image();
+      im.onload = im.onerror = function () { if (--left <= 0) st.ready = true; };
+      im.src = u;
+    });
+    setTimeout(function () { st.ready = true; }, 4000);
+  }
   function stripWidth(track, slots){
     var card = track.querySelector(".ocard");
     if (!card) return 0;
@@ -14598,7 +14615,14 @@
         if (st.v < 0 && st.x <= -st.w){ st.x += st.w; wrapped = true; }
         if (st.v > 0 && st.x >= 0){ st.x -= st.w; wrapped = true; }
         if (st.x > 0) st.x = 0;
-        if (wrapped && st.pending && !st.swapped) swapToReal(st);
+        /* SMOOTH-FRAME GATE: the wind-down (the most visible moment — swap, borders, reveal, parting) only starts
+           after 15 consecutive frames at ~30 fps or better, so the landing never fires inside the engine's open
+           choke (measured ~12 fps for the first stretch of an open, FINDINGS §13a). The roll keeps turning — the
+           honest picture of "still loading" — and the 15 s cap still ends the sheet. dt is clamped at 48 ms, so
+           any real gap above 48 ms reads as not-smooth here. 34 ms (not 25) because a loaded panel legitimately
+           runs at 28-33 ms/frame; 25 ms would gate forever on a healthy 36 fps panel. */
+        if (dt <= 34) OPEN.smooth = (OPEN.smooth || 0) + 1; else OPEN.smooth = 0;
+        if (wrapped && st.pending && !st.swapped && st.ready && (OPEN.smooth || 0) >= 15) swapToReal(st);
       } else if (st.phase === "wind"){
         var k = Math.min(1, (ts - st.t0) / st.dur);
         /* CUBIC, to match the duration windMsFor() picked: its derivative at k = 0 is exactly 3d/T, which is the spin's
@@ -14633,17 +14657,34 @@
       if (!cand || st.pending.indexOf(cand) >= 0) continue;
       extras.push(cand);
     }
-    var unit = "";
-    /* the same square art the wheel was rolling: a landing that swapped to a smaller picture would be the one frame the
-       reader is actually looking at */
-    for (var a = 0; a < n; a++) unit += '<div class="ocard">' + faceImg(st.pending[a] || "", FACE_FB[st.pending[a]]) + '</div>';
-    for (var b = 0; b < OROW - n; b++){
-      unit += extras[b]
-        ? '<div class="ocard extra t' + st.team + '">' + faceImg(extras[b], FACE_FB[extras[b]]) + '</div>'
-        : '<div class="ocard extra t' + st.team + '"></div>';
+    /* the line-up (real agents first, then a random face for each spare slot) is built inside the re-facing loop
+       below — the old code built an 18-card HTML string here and tore the track down to install it */
+    /* RE-FACE IN PLACE, NEVER REBUILD: the old code replaced the track's innerHTML with 18 fresh <img> cards at the
+       seam — a DOM tear-down plus 18 image decodes on the exact frame the reader is watching. That is the flash
+       and the visible mid-roll swap. The strip keeps its 12 cards (two copies of six, so the loop stays seamless);
+       only their faces change, and only after preloadFaces says every real face has answered, so no image decodes
+       on screen. One geometric note: in a two-copy loop a card and its twin can never be off-screen at the same
+       time, so a per-card off-screen swap is impossible here — the seam instant is the only fully hidden moment,
+       and this makes that instant truly invisible. */
+    var cards0 = st.track.querySelectorAll(".ocard");
+    var lineup = [], a2, b2;
+    for (a2 = 0; a2 < n; a2++) lineup.push(st.pending[a2] || "");
+    for (b2 = 0; b2 < OROW - n; b2++) lineup.push(extras[b2] || "");
+    for (var c2 = 0; c2 < cards0.length && c2 < OROW * 2; c2++){
+      var card = cards0[c2], url = lineup[c2 % OROW] || "";
+      var isExtra = (c2 % OROW) >= n;
+      card.classList.toggle("extra", isExtra);
+      card.classList.remove("blank", "gone", "win");
+      var img = card.querySelector("img");
+      if (url){
+        if (img){ img.src = url; if (FACE_FB[url]) img.setAttribute("data-fb", FACE_FB[url]); }
+        else card.innerHTML = faceImg(url, FACE_FB[url]);
+        card.classList.remove("blank");
+      } else {
+        if (img) img.removeAttribute("src");
+        card.classList.add("blank");
+      }
     }
-    st.track.innerHTML = unit + unit + unit;
-    st.w = stripWidth(st.track, OROW) || st.w;
     st.x = st.v < 0 ? 0 : -st.w;
     st.from = st.x;
     st.to = st.v < 0 ? -st.w : 0;
@@ -14680,6 +14721,7 @@
   function openingRoll(offset){
     if (OPEN.raf){ cancelAnimationFrame(OPEN.raf); OPEN.raf = 0; }
     OPEN.last = 0;
+    OPEN.smooth = 0;
     OPEN.rows.forEach(function(rowEl, row){
       var track = rowEl.querySelector(".otrack");
       if (!track) return;
@@ -14689,7 +14731,7 @@
       var st = {
         track: track, rowEl: rowEl, team: row + 1, slots: OROW, slots0: OROW, w: 0,
         x: row === 0 ? 0 : 0, v: row === 0 ? -SPIN_PX_S : SPIN_PX_S,
-        phase: "spin", pending: null, swapped: false, from: 0, to: 0, t0: 0, dur: windMsFor(0)
+        phase: "spin", pending: null, swapped: false, ready: false, from: 0, to: 0, t0: 0, dur: windMsFor(0)
       };
       st.w = stripWidth(track, OROW);
       if (row === 1) st.x = -st.w;          // start a copy in, so the rightwards roll has room
@@ -14704,6 +14746,13 @@
     /* the page's own player objects, not the document's: `players[]` carries slot, team (1|2), hero and icon */
     var roster = players.slice().sort(function(a, b){ return (a.slot || 0) - (b.slot || 0); });
     if (!OPEN.on || !OPEN.rows.length) return Promise.resolve();
+    /* IDEMPOTENT LANDING: in-game the record arrives in waves (opening payload, provider, game-board fragment,
+       box record) and every load used to re-run this whole function — re-narrowing the window and re-scheduling
+       the reveal line mid-roll, part of what the owner saw as visible swapping. Same roster = nothing to
+       re-queue; a changed roster re-queues, and the seam swap applies it hidden. */
+    var sig = roster.map(function(p){ return (p.slot || 0) + ":" + (p.hero || "") + ":" + (p.team || 0); }).join(",");
+    if (OPEN.landSig === sig && OPEN.landPromise) return OPEN.landPromise;
+    OPEN.landSig = sig;
     /* THE FLOOR BEFORE THE WIND-DOWN, and a re-entry rather than a timer inside the animation: a reader who skips while
        it waits turns `OPEN.on` off and the second call returns immediately, so a skipped sheet can never land on itself. */
     var hold = (OPEN.shownAt + OPEN_MIN_MS) - Date.now();
@@ -14737,7 +14786,8 @@
       /* THE WINDOW IS AS WIDE AS THE TEAM: six is the widest a side can be, not the size of every side. */
       var n = Math.max(1, Math.min(OROW, mine.length || OROW));
       st.slots = n;
-      rowEl.style.setProperty("--slots", n);
+      /* the window narrows only after the strip has stopped (swapToReal schedules it at st.dur + 320) — setting
+         it here, mid-roll, was a visible shape change while the cards were still moving */
       var real = [];
       for (var i = 0; i < n; i++){
         var p = mine[i];
@@ -14753,6 +14803,7 @@
          loop, and the window narrows at that same instant. Touching the strip here — which the first version did — was
          the cut the owner saw, just moved from the stop to the landing. */
       st.pending = real;
+      preloadFaces(st);
       st.slots = n;
       st.strangers = strangers;
       /* the reveal line and the parting are scheduled on the wind the strip is about to do, which is derived from its
@@ -14770,9 +14821,10 @@
       var note2 = document.getElementById("oNote");
       if (note2) note2.textContent = "these are the teams";
     }, worst + REVEAL_MS);
-    return new Promise(function(resolve){
+    OPEN.landPromise = new Promise(function(resolve){
       setTimeout(resolve, worst + REVEAL_MS + HOLD_MS);
     });
+    return OPEN.landPromise;
   }
   /* ---------------- the page waits behind the sheet ----------------
      A LOADING SCREEN IS A COVER, NOT A CROSSFADE. The sheet is opaque; the page under it is not allowed to be visible while
