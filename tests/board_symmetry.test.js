@@ -321,20 +321,24 @@ test("both halves stack the same way down the row", () => {
 
 /* ── 9. The band cannot be a stretched box again ─────────────────────────────────────────────────────────────── */
 
-test("the result band is one line tall, and the tab bar is not paying for it", () => {
+test("the result band holds its height, and the tab bar is not paying for it", () => {
   /* The band held ~100px of empty sheet behind one line of text because it had no height of its own and its contents
      were stretched to the column: "why so much blank space?". `flex:0 0 auto` pins it to its content and
-     `align-items:center` centres that content, so the band is its own 27px and every other px goes to a player row.
+     `align-items:center` centres that content, so the band is its own height and every other px goes to a player row.
      A height, a `min-height`, or a `stretch` coming back here is the same bug and fails this. */
   /* THE OWNER PINNED IT, so the pin is what this asserts. Two attempts at the parent (a floor, then `flex:0 0 auto`)
      did nothing, because the growth was inside the band: its blocks were `align-items:stretch` children of a bar with no
      height of its own. `height` + `min-height` + `overflow:hidden` + `align-items:center` is what finally held it at one
      line, and this test is why it stays there. */
   assert.equal(value(".rb", "flex"), "0 0 auto", "the band never grows into the column");
-  /* 27px -> 24px and 34px -> 28px are the owner's squeeze (the band redesign): the pin is what this asserts, and the
-     pin moved, so the assertion moves with it — a height coming back above these is still the same bug and fails. */
-  assert.equal(value(".rb", "height"), "24px", "one line: 18px of score through 0 padding and the two hairlines");
-  assert.equal(value(".rb", "min-height"), "24px", "and the same floor, so no content can open it up again");
+  /* THE PIN MOVED 28px -> 31px in the clipping fix: the live screen at zoom 1.28 showed the tally's lower half
+     sliced by the bottom border — the 28px pin had been computed from font metrics and had forgotten the .mid's
+     own vertical padding. Every line box is now an explicit px line-height and the height is their measured sum
+     (clock 15 + gap 1 + tally 10 + .mid padding 2 = 28px content, + 1px slack, + 2px borders = 31px). The pin
+     moved with the measurement, not to make a failure pass — a height above 31px is still the stretched-box bug
+     and fails, and a height below it clips the tally again. */
+  assert.equal(value(".rb", "height"), "31px", "the measured two-line middle (explicit line boxes + padding + borders) fits without clipping");
+  assert.equal(value(".rb", "min-height"), "31px", "and the same floor, so no content can open it up again");
   assert.equal(value(".rb", "align-items"), "center", "content centred in the band, never stretched");
   assert.equal(value(".rb", "overflow"), "hidden", "with the clip as the last resort");
   /* the tab bar on the board is thinner than the shared one, and it is the board's alone */
@@ -395,7 +399,7 @@ test("the band has three blocks, the sides mirror each other, and nothing in it 
   assert.equal(value(".rb", "display"), "grid", "three tracks, one per block");
   assert.equal(value(".rb", "grid-template-columns"), "minmax(0,1fr) auto minmax(0,1fr)",
     "side · clock · side: the sides take the slack, the middle is its own content");
-  assert.equal(value(".rb", "height"), "24px", "and the band is still one line tall (squeezed from 27px)");
+  assert.equal(value(".rb", "height"), "31px", "and the band still holds its measured height (pin moved 28 -> 31 in the clipping fix)");
   assert.equal(value(".rb", "align-items"), "center", "with its content centred in it");
 
   /* THE SIDES ARE MIRRORS: same box, same gutter, same vertical centring; `row` and `row-reverse` between them. */

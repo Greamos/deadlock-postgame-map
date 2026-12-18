@@ -8365,7 +8365,7 @@
      faded out and back in at the same time.
      ONE LIST, TWO USERS: `revealNodes()` selects with it, and the held wash below writes it into a stylesheet so the
      hold survives a repaint. */
-  var REVEAL_SEL = "#board .ns, #board .nm, #board .num, .pnl .num, .pnl .nm, #tl .cap, #tl .num, #clock, #clockTot, .tlNum, #matchLine, #srcLine, #mapNote, #rb .nm, #rb .sc, #rb .mid b, #rb .mid span, #rb .win, #bcols .kda, #bcols .net, #bcols .nums, #bcols .who b, #bcols .who i, #bcols .acct, #bcols .hd .v, #bcols .mode, #sbWrap td[data-k], #sbWrap .hname, #sbWrap .acct, #tb1Souls, #tb2Souls, #tb1KD, #tb2KD, #tb1St, #tb2St, #tb1Never, #tb2Never";
+  var REVEAL_SEL = "#board .ns, #board .nm, #board .num, .pnl .num, .pnl .nm, #tl .cap, #tl .num, #clock, #clockTot, .tlNum, #matchLine, #srcLine, #mapNote, #rb .nm, #rb .sc, #rb .mid b, #rb .mid span, #rb .win, #rb .lost, #bcols .kda, #bcols .net, #bcols .nums, #bcols .who b, #bcols .who i, #bcols .acct, #bcols .hd .v, #bcols .mode, #sbWrap td[data-k], #sbWrap .hname, #sbWrap .acct, #tb1Souls, #tb2Souls, #tb1KD, #tb2KD, #tb1St, #tb2St, #tb1Never, #tb2Never";
   function revealNodes(){
     /* EVERY VIEW, NOT JUST THE ONE THAT HAPPENED TO USE `.num`. The reveal was written for the map: its panes and the
        timeline are `.num`/`.nm` and it held those. The Board tab draws `#rb` (team names, the score, the duration) and
@@ -14110,15 +14110,27 @@
     [1, 2].forEach(function(team){
       var score = (MI && MI.team_score && MI.team_score.length) ? MI.team_score[team === 1 ? 0 : 1] : null;
       var badge = MI ? Number(team === 1 ? MI.average_badge_team0 : MI.average_badge_team1) : 0;
-      /* THE WINNER WEARS A SMALL LABEL ABOVE ITS NAME (the owner's band redesign). The old strip said the winner
-         twice — "won by X" in the middle and a "winner" chip inline on the side — and the owner asked for one
-         quiet marker instead: a small WON label stacked above the winning team's title, in that team's own ink
-         (amber for The Hidden King, sapphire for The Archmother, the same two variables the name dot and the old
-         chip already used). The label keeps the class `win`, so the reveal's subject list and the parity test's
-         winner-mark extraction still find it. The losing side keeps the flat one-line name. */
-      var name = win === team
-        ? '<span class="nm haswin"><span class="win">won</span><span class="nmrow"><i></i>' + esc(teamLabel(team)) + '</span></span>'
-        : '<span class="nm"><i></i>' + esc(teamLabel(team)) + '</span>';
+      /* ONE CANONICAL CELL SHAPE, BOTH SIDES (the owner's symmetry pass). Every side emits the same blocks in the
+         same DOM order — name stack, then score, then the optional badge — and the right side mirrors them with
+         `row-reverse`, so the two cells are exact mirrors about the centre seam: names and dots at the outer
+         edges, scores toward the middle, same fonts, same baselines, same padding.
+         BOTH SIDES CARRY A LABEL ON THE SAME RESERVED LINE (the owner's follow-up: "maybe ass lost to the losing
+         team"). The name block is always a two-line stack — label line above, dot-and-name row below — so both
+         team titles sit on the SAME baseline and neither side is taller or shifted; that one-sided label was the
+         asymmetry the owner photographed. The winner's line reads WON in its team's ink (amber/sapphire, the same
+         variables the name dot uses); the loser's reads LOST in the neutral muted ink (--ink27, the tally
+         captions' ink) — a loss should not shout as loudly as a win, and the team identity is already carried by
+         the dot and the name. An inline label was rejected: it would push one side's name sideways relative to
+         the other's. The winner's label keeps the class `win` (the reveal's subject list and the parity test's
+         winner-mark extraction match `<span class="win">` exactly, so only the real winner is counted); the
+         loser's is `lost` and is added to the reveal's subject list alongside it. */
+      var label = !win ? '<span class="lost off">&nbsp;</span>'
+        : win === team ? '<span class="win">won</span>'
+        : '<span class="lost">lost</span>';
+      /* When the record names no winner, NEITHER side is labelled — both emit the same invisible placeholder so
+         the reserved line (and therefore both baselines) is identical to the labelled case. */
+      var name = '<span class="nm stack">' + label +
+        '<span class="nmrow"><i></i>' + esc(teamLabel(team)) + '</span></span>';
       var bits = [name];
       bits.push('<span class="sc" data-team="' + team + '">' + (score === null || score === undefined || score === ""
         ? thousands(teamKillsAt(team, clockT)) + " <small>kills</small>"
@@ -14134,19 +14146,22 @@
     if (MI && MI.game_mode !== undefined) enums.push("game_mode " + MI.game_mode);
     if (MI && MI.match_mode !== undefined) enums.push("match_mode " + MI.match_mode);
     if (MI && MI.match_outcome !== undefined) enums.push("match_outcome " + MI.match_outcome);
-    /* THE CLOCK STAYS THE MIDDLE ELEMENT (the owner's arrows, kiosk screen 2026-12-18; HISTORY 2026-12-18 03:30):
-       the .mid grid keeps its equal 1fr side columns, the clock sits in the auto centre column and the kills tally
-       in the right-hand column, so the time lands on the band's centre line whatever the texts' widths. The won-by
-       sentence is GONE from the middle — the winner is now the label above the team's name — and the kills numbers
-       stay exactly where they were (the owner did not ask to move them). The left column is empty when there is a
-       winner; when the record genuinely has none, the honest absence keeps its old wording in that column rather
-       than inventing a winner. The enums title moved onto the kills span: the clock <b> must stay attribute-free
-       because the board test matches its literal markup. */
+    /* THE MIDDLE IS A CENTRED STACK, NOT A ROW (the owner's symmetry pass). The clock stays the middle element
+       (the owner's arrows, kiosk screen 2026-12-18; HISTORY 2026-12-18 03:30) and sits on the band's exact centre
+       line; the kills tally sits DIRECTLY BENEATH it, also centred, so no element hangs off to one side and the
+       block reads symmetric. The old row put the tally to the right of the clock, which is what made the middle
+       read lopsided. The kills numbers themselves are unchanged (the owner did not ask to move or remove them).
+       The stack is ALWAYS exactly two lines — clock, then tally — because the band height is measured for two
+       line boxes (see the .rb rule in replay.css). When the record names no winner, the honest absence is appended
+       to the tally line after a middot instead of adding a third line, which would need a much taller band; the
+       board test still finds the wording in the strip. The enums title stays on the tally span: the clock <b>
+       must stay attribute-free because the board test matches its literal markup. */
+    var tally = 'kills ' + teamKillsAt(1, DURATION) + " / " + teamKillsAt(2, DURATION) +
+      (win ? "" : " \u00b7 no winner in the record");
     var mid = [];
-    if (!win) mid.push('<span class="nowin">no winner in the record</span>');
     mid.push('<b>' + fmt(DURATION) + "</b>");
-    mid.push('<span title="' + esc("the record's own enums, unmapped: " + (enums.join(", ") || "none")) + '">kills ' +
-      teamKillsAt(1, DURATION) + " / " + teamKillsAt(2, DURATION) + "</span>");
+    mid.push('<span title="' + esc("the record's own enums, unmapped: " + (enums.join(", ") || "none")) + '">' +
+      esc(tally) + "</span>");
     out.splice(1, 0, '<div class="mid">' + mid.join("") + "</div>");
     host.innerHTML = out.join("");
   }
