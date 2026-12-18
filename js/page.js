@@ -2543,7 +2543,25 @@
        first pass only (`GAME.spent`), or the second pass would answer from the same stale board forever. */
     if (gameHave(id)){
       MATCH_SOURCE = "the game's own scoreboard";
-      return Promise.resolve(GAME.doc);
+      /* ITEMS FROM THE PROVIDER ON THE FIRST PAINT (2026-12-18): the game's own board carries no item identities on
+         this client — the capture probe found the ItemsContainer full of filled CitadelModIcons but no id attribute
+         and no readable image stem — so its document's players have empty items and the first paint draws no icons.
+         The provider metadata carries the builds (browser opens prove it); fetch it alongside and fill only the
+         players whose items are empty, matched by slot. Same request a browser open already spends, so the hourly
+         allowance is unchanged. The game board still stands if the provider does not answer. */
+      return getJSON(API + "/matches/" + id + "/metadata", TTL_MATCH).then(function(pdoc){
+        try {
+          var gp = (GAME.doc && GAME.doc.match_info && GAME.doc.match_info.players) || [];
+          var pp = (pdoc && pdoc.match_info && pdoc.match_info.players) || [];
+          gp.forEach(function(g){
+            if (g.items && g.items.length) return;
+            for (var i = 0; i < pp.length; i++){
+              if (Number(pp[i].player_slot) === Number(g.player_slot) && pp[i].items && pp[i].items.length){ g.items = pp[i].items; break; }
+            }
+          });
+        } catch (e) { /* provider shape moved: the game board still stands */ }
+        return GAME.doc;
+      }, function(){ return GAME.doc; });
     }
     /* A DEFERRED RECORD IS AN EMPTY DOCUMENT, NOT A FAILURE. `boardDocument` answers null when nobody has asked for
        the record yet, and the page draws what it can: the map, its own asset tables and the layer families that were
