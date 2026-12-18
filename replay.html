@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=228">
+<link rel="stylesheet" href="replay.css?v=230">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -54,6 +54,25 @@
        team-filter buttons, six view buttons, Settings, Notes and Close on one line, and the last of them fell off the
        panel. What stays is what the page IS (the title), what you switch BETWEEN (the five views) and the way out.
        Nothing moved out of reach: every view is still `#v=`, and this menu reads the live state when it opens. -->
+  <!-- the board's ROWS / ITEMS control lives up here with the tabs: it was a 22px row of its own between the
+       tabs and the result band, for one 18px dropdown. page.js finds it by id, so it does not care where it is. -->
+  <span class="bmenuWrap" id="bMenuWrap">
+      <button class="bmenuBtn" id="bMenuBtn" aria-haspopup="true" aria-expanded="false">items</button>
+      <div class="bmenu" id="bMenu">
+        <div class="grp">what a row shows</div>
+        <button data-bv="items">items &middot; build and abilities</button>
+        <button data-bv="farm">farm &middot; souls by source</button>
+        <button data-bv="damage">damage &middot; by source</button>
+        <div class="grp">order, read at the clock</div>
+        <button data-bs="slot">slot &middot; the game's own</button>
+        <button data-bs="souls">souls</button>
+        <button data-bs="kda">k / d / a</button>
+        <button data-bs="level">level</button>
+        <button data-bs="damage">damage</button>
+        <button data-bs="deaths">deaths</button>
+        <button data-bs="name">name</button>
+      </div>
+    </span>
   <span class="menuWrap" id="hubWrap">
     <button class="btn hubBtn" id="btnHub" aria-haspopup="true" aria-expanded="false" title="Team filter, Career, Settings and Notes">&#9776;</button>
     <div class="bmenu hub" id="hub">
@@ -431,24 +450,7 @@
     <!-- ONE BUTTON, LIKE THE WINDOW PICKER ON THE CAREER TAB: what the rows show and what they are ordered by are both
          choices about the same list, so they live in one menu instead of six controls in the header. -->
     <span class="cap">rows</span>
-    <span class="bmenuWrap" id="bMenuWrap">
-      <button class="bmenuBtn" id="bMenuBtn" aria-haspopup="true" aria-expanded="false">items</button>
-      <div class="bmenu" id="bMenu">
-        <div class="grp">what a row shows</div>
-        <button data-bv="items">items &middot; build and abilities</button>
-        <button data-bv="farm">farm &middot; souls by source</button>
-        <button data-bv="damage">damage &middot; by source</button>
-        <div class="grp">order, read at the clock</div>
-        <button data-bs="slot">slot &middot; the game's own</button>
-        <button data-bs="souls">souls</button>
-        <button data-bs="kda">k / d / a</button>
-        <button data-bs="level">level</button>
-        <button data-bs="damage">damage</button>
-        <button data-bs="deaths">deaths</button>
-        <button data-bs="name">name</button>
-      </div>
-    </span>
-    <span class="note" id="bviewNote">Purchases up to the clock &middot; build &middot; ability upgrades</span>
+        <span class="note" id="bviewNote">Purchases up to the clock &middot; build &middot; ability upgrades</span>
   </div>
   <!-- The colours, named once for the whole board. A stack of eight slices per player, twelve players deep, with no key
        anywhere is a chart nobody can read: this is the key, and it follows the mode. -->

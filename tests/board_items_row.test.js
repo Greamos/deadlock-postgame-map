@@ -211,7 +211,12 @@ test("the stylesheet still states the two-line contract, and nothing may wrap", 
      the item chips painting over the account name ("the images of the items do cut out the names"). The gap between the
      two lines is the 2px row gap; the contract this test exists for (nothing wraps, nothing pushes the next player
      down) is unchanged. */
-  assert.match(CSS, /\.bteam \.rows \.pc\{grid-template-rows:auto auto auto;overflow:hidden;row-gap:2px;padding-block:2px\}/,
+  /* three tracks became two when the block axis turned out not to be mirrored: a `span 2` over two `auto` tracks was
+     shared out differently in the two halves, so the name block and the figures ended up stacked in opposite orders.
+     Row 1 is now the name block (auto = its own 30px), row 2 is the strip's line, and nothing spans but the portrait.
+     The pin moves with the row; what it still pins is the same thing it always pinned — a row is exactly two lines and
+     nothing on them wraps. */
+  assert.match(CSS, /\.bteam \.rows \.pc\{grid-template-rows:auto auto;overflow:hidden;row-gap:2px;padding-block:2px\}/,
     "the name block owns two tracks and the strip the third");
   assert.match(CSS, /\.bteam \.rows \.pc \.kit,\.bteam \.rows \.pc \.mode\{display:none\}/,
     "the labelled rows stay hidden in every OTHER mode");

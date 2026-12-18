@@ -645,7 +645,15 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
      · the sentence after the ITEMS menu, which is a caption explaining a control that explains itself.
    The result band and the sub-headers are kept and made one line / 18px instead: they carry facts.
    THIS IS SCOPED TO THE BOARD because the other four views do not have six rows to pay for and are not short of room. */
-.wrap[data-view="board"] .top{height:24px}
+/* THE TAB BAR, COMPACT. On the board the bar was 24px of height carrying 18-22px buttons with 7-10px of horizontal
+   padding and 8.5-9px caps. Every px of that bar is a px of a player row, so: 20px bar, 8px type, 5-6px of padding.
+   Scoped to the board — the other four views are not short of room and their bar is not in the way. `.btn` is shared
+   with the timeline's PLAY / step buttons and the drawer's state switch, so it is only narrowed inside `.top`. */
+.wrap[data-view="board"] .top{height:20px}
+.wrap[data-view="board"] .top .views{gap:3px}
+.wrap[data-view="board"] .top .views button{font-size:8px;letter-spacing:.8px;padding:2px 5px}
+.wrap[data-view="board"] .top .bmenuBtn{font-size:8px;letter-spacing:.8px;padding:2px 7px}
+.wrap[data-view="board"] .top .btn{font-size:8px;letter-spacing:.8px;padding:2px 6px}
 /* the title, the match and its source — but NOT `#mapNote`, which is the one line in this bar that can say something is
    missing from the record the board is drawing */
 .wrap[data-view="board"] .top .brand,
@@ -655,13 +663,20 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .wrap[data-view="board"] .top .sp{flex:0 1 auto}
 .wrap[data-view="board"] footer{display:none}
 .wrap[data-view="board"] #bviewNote{display:none}
+/* the ROWS / ITEMS control moved into the tab bar, so it has to be scoped to the tab it describes: it orders the board's
+   rows and means nothing on the map, the scoreboard, the dossier or the versus sheet */
+.wrap:not([data-view="board"]) #bMenuWrap{display:none}
 
 /* The board's own bar: one grouped control for what a player row shows, and one line saying where those numbers come
    from. Grouped buttons — a single hairline round the set, the lit one filled — because seven separately bordered
    buttons in a row is the grammar this page used before the mockup's strip. */
 /* 22px, not 28: the tallest thing on this row is an 18px menu button, and the row is on the sheet six times over in
    spirit — every px here comes straight out of a player row (see the BOARD CHROME block above). */
-.bview{display:flex;align-items:center;gap:14px;flex:0 0 auto;height:22px;padding:0 1px}
+/* THE "ROWS / ITEMS" ROW IS GONE. It was 22px of height and 8px of gap between the tab bar and the result band, for a
+   single 18px dropdown — and its caption sentence had already been dropped. The control itself moved into the tab bar
+   (replay.html), so the row has nothing left in it and costs the board nothing at all: 22 + 8 = 30px, which is
+   exactly what the six player rows gain (5px each at 1518x875). */
+.bview{display:none}
 .bview .cap{font-family:var(--f-block);font-size:8px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
 .bview .seg{display:flex;border:1px solid var(--ink11)}
 .bview .seg button{font-family:var(--f-block);font-size:9px;letter-spacing:1.5px;text-transform:uppercase;
@@ -728,12 +743,22 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .blegend span{display:inline-flex;align-items:center}
 .blegend .tail{margin-left:auto;color:var(--ink20);letter-spacing:1.2px}
 
-.rb{display:flex;align-items:stretch;border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a07)}
+/* THE BAND IS ONE LINE AND NOTHING ELSE — IT WAS A STRETCHED BOX BEHIND ONE LINE.
+   `align-items:stretch` on a bar with no height of its own made the band fill whatever the column gave it and left its
+   single line of text at the top: the owner's "why so much blank space?", roughly 100px of empty sheet under THE HIDDEN
+   KING / 0 KILLS / 41:46 / THE ARCHMOTHER. `flex:0 0 auto` pins the band to its own content and `align-items:center`
+   centres that content in it, so it is 27px and no more — and every px it gives up goes to the player rows.
+   THE THREE BLOCKS ALSO MEET NOW. The sides were `flex:1 1 0`, so each took a third of the bar and its content hugged
+   the outer end, which left a third of empty air between "41:46" and "won by the hidden king". Content-sized blocks with
+   `space-between` put the teams and their kills at the two ends and the clock on the seam, and the only space left is
+   one even gap each side of the clock. */
+.rb{display:flex;flex:0 0 auto;min-height:0;align-items:center;justify-content:space-between;
+  border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a07)}
 /* THE RESULT BAND IS ONE LINE, NOT THREE. It was a column of nm / score / WINNER either side of a column of
    clock / won-by / kills, which is 60px of the sheet for four words and a number: at 1518x875 that is 8% of the
    panel spent on a band the timeline repeats. Laid out as a row it is 27px and reads the same, outward from the
    seam like everything else on the board (the right-hand side keeps its mirror by reversing its own row). */
-.rb .side{flex:1 1 0;min-width:0;padding:3px 10px;display:flex;flex-direction:row;align-items:baseline;gap:9px;
+.rb .side{flex:0 0 auto;min-width:0;padding:3px 10px;display:flex;flex-direction:row;align-items:baseline;gap:9px;
   white-space:nowrap;overflow:hidden}
 .rb .side.r{align-items:baseline;text-align:right;flex-direction:row-reverse}
 .rb .nm{display:flex;align-items:center;gap:6px;font-family:var(--f-block);font-size:8.5px;letter-spacing:1.8px;
@@ -812,27 +837,29 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
      account line, which is exactly what the owner photographed. */
   --row-min:58px}
 .bteam .pc{grid-template-columns:var(--kda) var(--net) minmax(var(--who),1fr) var(--pcol);text-align:start}
-/* THREE ROWS, BECAUSE THE NAME IS TWO LINES. `.who` holds the hero's name over the account, ~28px together, and it
-   used to sit in row 1 while the strip took row 2 — so the strip's line was drawn across the account line and the item
-   chips printed over the username (the owner's "the images of the items do cut out the names" and "names of username
-   is under the images aswell"). The name block now OWNS rows 1 and 2 together, and the strip owns row 3, so the strip
-   starts below the account line by construction and no box can overlap another however short the row gets.
-   `.kda` and `.net` span the same two rows, which is what centres the figures against the whole name block instead of
-   against its first line — the souls figure used to sit hard against the row's top border because its cell was one
-   line tall while its neighbour was two. */
+/* TWO ROWS AND NO SPANS, because that is what makes the two halves stack the SAME WAY.
+   The row was three tracks with the name block spanning the first two and the figures spanning them as well. That put
+   the BLOCK axis at the mercy of how a `span 2` over two `auto` tracks is shared out, and the halves stopped resolving
+   it the same way — the owner's "in the left half the hero name is at the TOP, then the souls figure, then the awards;
+   in the right half it is the souls figure at the top, then name+account". A mirror cannot have two stacks.
+   So: row 1 is the name block, and `auto` there is exactly its own 13 + 3 + 14 = 30px, one line of it per track. The
+   figures share row 1 and are centred in it, which is what "centre the souls against the name block" means, and row 2
+   is the strip's line, below it. Nothing spans anything except the portrait, which spans both tracks, so there is no
+   distribution left for the two halves to disagree about. `--row-min` still guarantees the box has 30 + 2 + 22 + 4 for
+   the two tracks, so the strip cannot be drawn over the account line either. */
 /* `justify-self:start` places the two figure cells as BOXES at the inline start, which is the seam in both halves. It
    is what lets the cells below be `direction:ltr` (so their digits read) without `text-align:start` flipping to the
    physical left in the mirrored half and dragging the numbers away from the seam. */
-.bteam .pc .kda{grid-column:1;grid-row:1 / span 2;justify-self:start;text-align:start}
-.bteam .pc .net{grid-column:2;grid-row:1 / span 2;justify-self:start;text-align:start}
-.bteam .pc .who{grid-column:3;grid-row:1 / span 2}
-.bteam .pc .face{grid-column:4;grid-row:1 / span 3}
-/* THE THIRD LINE IS THE SAME THREE TEXT TRACKS, so the strip's box and the figures begin on the column's one vertical
+.bteam .pc .kda{grid-column:1;grid-row:1;justify-self:start;align-self:center;text-align:start}
+.bteam .pc .net{grid-column:2;grid-row:1;justify-self:start;align-self:center;text-align:start}
+.bteam .pc .who{grid-column:3;grid-row:1;align-self:start}
+.bteam .pc .face{grid-column:4;grid-row:1 / span 2}
+/* THE SECOND LINE IS THE SAME THREE TEXT TRACKS, so the strip's box and the figures begin on the column's one vertical
    line, and the portrait's track is the only cell the line may not cross. `1 / 4` is the first three tracks in the
    inline direction — in the left half those are the three tracks on the seam side, unchanged. */
-.bteam .pc .line2{grid-column:1 / 4;grid-row:3}
-.bteam .pc .kit{grid-column:1 / 4;grid-row:3}
-.bteam .pc .mode{grid-column:1 / 4;grid-row:3}
+.bteam .pc .line2{grid-column:1 / 4;grid-row:2}
+.bteam .pc .kit{grid-column:1 / 4;grid-row:2}
+.bteam .pc .mode{grid-column:1 / 4;grid-row:2}
 /* THE MIRROR. One line, and it is the only difference between the two halves anywhere in this file: the grid's tracks,
    the row's cell order, the strip's packing side and the figures' alignment all turn round together. A rule that needs
    to be written for `.bteam.t1` as well as for the base is a rule that can drift, so there are none. */
@@ -871,7 +898,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    sharing the panel those two overflowed their row and printed over the next player. The board is a scoreboard: face,
    name, souls, K/D/A, awards, and the strip. `.kit` and `.mode` are still rendered (the Player tab and the legend use
    them); they are simply not drawn in these rows. */
-.bteam .rows .pc{grid-template-rows:auto auto auto;overflow:hidden;row-gap:2px;padding-block:2px}
+.bteam .rows .pc{grid-template-rows:auto auto;overflow:hidden;row-gap:2px;padding-block:2px}
 .bteam .rows .pc .kit,.bteam .rows .pc .mode{display:none}
 /* ---------------- THE ITEMS VIEW DRAWS ON THE SECOND LINE ----------------
    The owner asked for the build in the scoreboard and for "dmg heal taken" as "a small 3 column section … with a logo
@@ -1009,7 +1036,8 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 .pc .mnum{flex:0 0 auto;font-family:var(--f-display);font-size:12px;letter-spacing:.4px;color:var(--ink);white-space:nowrap}
 .pc .mnum small{display:block;font-family:var(--f-block);font-size:6.5px;letter-spacing:1.1px;text-transform:uppercase;
   color:var(--ink20);text-align:end}
-.pc /* a season bar row: name, share, count, win rate, line */
+/* a season bar row: name, share, count, win rate, line. (The `.pc` that used to sit on this line was a typo: it turned
+   the selector below into `.pc .dhead .mvp`, which matched nothing, so the rule was dead. */
 .dhead .mvp,.dcard .mvp{font-family:var(--f-block);font-size:7.5px;letter-spacing:1.2px;border:1px solid var(--ink11);
   padding:1px 4px;color:var(--gold)}
 .dpicks .mvp{font-style:normal;color:var(--gold);font-size:9px;line-height:1;margin-left:1px}
@@ -1091,10 +1119,14 @@ footer{border-top:1px solid var(--ink11);margin-top:30px;padding-top:14px;font-f
    The docked column is the minimap (a picture, and `fitPlot` squares it) over the tab row over the list. `.side` was
    `flex:1 1 auto;min-height:0`, so the list got whatever was left after a 226px map and a 20px tab row — ~95px of a
    684px sheet, which is two rows of clipped text: the owner's "events tab is also super small now".
-   The list now has a floor of three of its own rows (3 x 27px of `.ev` plus the pane's 9+9 of padding = 99px) and
-   `.side` may no longer shrink below its own content, so the mini map is the thing that loses height. The tab row is
-   untouched. If even that does not fit a very short panel the whole column scrolls, which beats six-pixel text. */
-.wrap:not([data-view="map"]) .side{display:flex;flex:1 1 auto;min-height:auto;border-top:0}
+   The list now has a floor of three of its own rows (3 x 27px of `.ev` — a 16px icon row through 5+5 of padding and its
+   hairline — plus the pane's 9+9 of padding = 99px). AND `.side` CARRIES THAT FLOOR TOO, because `min-height:auto` on a
+   flex item with `overflow:hidden` resolves to 0, not to its content: the pane was holding its 99px and `.side` was
+   clipping it back to whatever the column had left, which is why two rows and a sliver were on screen where three were
+   promised. So `.side` declares 22px of tab row + 99px of list = 121px, and the mini map is what loses height instead.
+   The tab row is untouched. If even that does not fit a very short panel the whole column scrolls, which beats
+   six-pixel text. */
+.wrap:not([data-view="map"]) .side{display:flex;flex:1 1 auto;min-height:calc(22px + 99px);border-top:0}
 .wrap:not([data-view="map"]) .side .pane.on{min-height:calc(3*27px + 18px)}
 .wrap:not([data-view="map"]) .mapbox{flex:0 0 auto;justify-content:flex-start}
 .wrap:not([data-view="map"]) .plotWrap{flex:0 0 auto}

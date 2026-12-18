@@ -218,21 +218,23 @@ test("the row aligns and spaces with logical sides only, so every value turns ro
 
 /* ── 6. The row's stack: three tracks, and no line may print through another ───────────────────────────────────── */
 
-test("the name block owns the first two rows and the strip owns the third", () => {
+test("the name block owns the first row and the strip the second", () => {
   /* THIS TEST IS HERE BECAUSE THE ROW GAINED A TRACK, and it asserts the new shape rather than the old one: the owner's
      screenshot showed item chips painted across the account line under each hero name, which is what a two-line name
      block does when it is given one row and the strip is given the next. Both halves share this stack — it is declared
      once — so it belongs in this file, next to the mirror it has to stay true for. */
-  assert.equal(value(".bteam .rows .pc", "grid-template-rows"), "auto auto auto",
-    "three tracks: the name block's two and the strip's one");
-  assert.equal(value(".bteam .pc .who", "grid-row"), "1 / span 2",
-    "the name over the account is two lines, so it owns two rows — the strip can then only start below it");
-  assert.equal(value(".bteam .pc .net", "grid-row"), "1 / span 2",
-    "the souls figure is centred against the whole name block, not against its first line");
-  assert.equal(value(".bteam .pc .kda", "grid-row"), "1 / span 2", "and K/D/A beside it on the same line");
-  assert.equal(value(".bteam .pc .line2", "grid-row"), "3", "the strip's line is the third row");
-  assert.equal(value(".bteam .pc .kit", "grid-row"), "3", "the row's other build line, in the views that draw it");
-  assert.equal(value(".bteam .pc .face", "grid-row"), "1 / span 3", "the portrait spans the whole stack");
+  /* TWO TRACKS, NO SPANS. It was three, with the name block spanning the first two — and a `span 2` over two `auto`
+     tracks is sized by distribution, which the two halves did not resolve identically: the name and the figures ended up
+     in opposite vertical orders. One line per track, and the vertical order is the declarations themselves. */
+  assert.equal(value(".bteam .rows .pc", "grid-template-rows"), "auto auto",
+    "two tracks: the name block's line and the strip's line");
+  assert.equal(value(".bteam .pc .who", "grid-row"), "1",
+    "the name over the account is one block in row 1 — the strip can only start below it");
+  assert.equal(value(".bteam .pc .net", "grid-row"), "1", "the souls figure shares that row and is centred in it");
+  assert.equal(value(".bteam .pc .kda", "grid-row"), "1", "and K/D/A beside it on the same line");
+  assert.equal(value(".bteam .pc .line2", "grid-row"), "2", "the strip's line is the second row");
+  assert.equal(value(".bteam .pc .kit", "grid-row"), "2", "the row's other build line, in the views that draw it");
+  assert.equal(value(".bteam .pc .face", "grid-row"), "1 / span 2", "the portrait spans both tracks");
 
   assert.equal(value(".bteam .rows .pc", "row-gap"), "2px", "the gap between the name block and the strip");
 
@@ -280,4 +282,54 @@ test("every text-bearing cell in the left half is isolated LTR, so its digits re
   for (const cell of [".bteam .pc .kda", ".bteam .pc .net"]) {
     assert.equal(value(cell, "justify-self"), "start", `${cell} hugs the inline start as a box, not as text`);
   }
+});
+
+/* ── 8. The block axis is not part of the mirror ──────────────────────────────────────────────────────────────── */
+
+test("both halves stack the same way down the row", () => {
+  /* THE PROPERTY THAT JUST PROVED ITSELF UNASSERTED. The inline axis mirrors — that is the direction — but the BLOCK
+     axis must not: the same thing on top, the same thing underneath, in both halves. It broke because the row used
+     `span 2` over two `auto` tracks, and a spanning item's size is *distributed*, which is engine work the two halves
+     can resolve differently. So the assertion is that every cell names its own row, that the tracks are written out,
+     and that no per-team rule touches a row at all. */
+  assert.equal(value(".bteam .rows .pc", "grid-template-rows"), "auto auto",
+    "two explicit tracks, so neither half has a distribution to get wrong");
+  const ROWS = { ".bteam .pc .who": "1", ".bteam .pc .net": "1", ".bteam .pc .kda": "1",
+    ".bteam .pc .line2": "2", ".bteam .pc .kit": "2", ".bteam .pc .mode": "2", ".bteam .pc .face": "1 / span 2" };
+  for (const [sel, row] of Object.entries(ROWS)) {
+    assert.equal(value(sel, "grid-row"), row, `${sel} is on grid row ${row}`);
+  }
+  /* and the alignment inside those tracks is declared, not inherited, so "centred against the name block" is the same
+     statement on both sides */
+  assert.equal(value(".bteam .pc .net", "align-self"), "center", "the souls figure centres in the name block's row");
+  assert.equal(value(".bteam .pc .kda", "align-self"), "center", "so does K/D/A");
+  assert.equal(value(".bteam .pc .who", "align-self"), "start", "and the name block starts at the top of it");
+  /* NOTHING PER-TEAM MAY TOUCH THE BLOCK AXIS: a `grid-row`, a track list or an `align-self` under `.t1`/`.t2` is the
+     only way these two stacks could ever diverge again. */
+  const BLOCK = /^(grid-row|grid-template-rows|grid-auto-rows|align-self)$/;
+  for (const team of [".bteam.t1", ".bteam.t2"]) {
+    for (const cell of [".pc", ".pc .who", ".pc .net", ".pc .kda", ".pc .line2", ".rows .pc"]) {
+      for (const rule of rulesFor(team + " " + cell)) {
+        for (const prop of Object.keys(rule)) {
+          assert.ok(!BLOCK.test(prop), `${team} ${cell} declares \`${prop}\`: the block axis belongs to the one row`);
+        }
+      }
+    }
+  }
+});
+
+/* ── 9. The band cannot be a stretched box again ─────────────────────────────────────────────────────────────── */
+
+test("the result band is one line tall, and the tab bar is not paying for it", () => {
+  /* The band held ~100px of empty sheet behind one line of text because it had no height of its own and its contents
+     were stretched to the column: "why so much blank space?". `flex:0 0 auto` pins it to its content and
+     `align-items:center` centres that content, so the band is its own 27px and every other px goes to a player row.
+     A height, a `min-height`, or a `stretch` coming back here is the same bug and fails this. */
+  assert.equal(value(".rb", "flex"), "0 0 auto", "the band is exactly as tall as its own line");
+  assert.equal(value(".rb", "align-items"), "center", "and its content is centred in it, not pinned to the top");
+  assert.equal(value(".rb", "min-height"), "0", "nothing may give it a floor");
+  assert.equal(value(".rb", "height"), undefined, "and nothing may give it a fixed height either");
+  /* the tab bar on the board is thinner than the shared one, and it is the board's alone */
+  assert.equal(value(".wrap[data-view=\"board\"] .top", "height"), "20px", "the board's tab bar");
+  assert.equal(value(".top", "height"), "34px", "the shared bar, untouched for the other views");
 });
