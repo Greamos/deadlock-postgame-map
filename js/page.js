@@ -9736,7 +9736,18 @@
      countdown, and `replay.part_bytes` is the download on its disk. Nothing here is inferred, and the bar is a STAGE
      COUNT — the helper publishes no percentage, and a percentage this page invented would be a lie with a progress
      bar's shape. */
-  var NOTE = { id: "", off: {} };
+  var NOTE = { id: "", off: {}, timer: 0, text: "" };
+  /* BOX MESSAGES AUTO-DISMISS (the owner's request): the floating plate fades out 1.5 s after its message appears,
+     and the timer RESETS whenever the message text changes, so a new state still shows its line for the full 1.5 s.
+     The middle-of-page waiting plate (waitcard) is a different component and is deliberately left as is. */
+  var NOTE_AUTO_MS = 1500;
+  function armNoteAuto(id){
+    if (NOTE.timer) clearTimeout(NOTE.timer);
+    NOTE.timer = setTimeout(function(){
+      NOTE.timer = 0;
+      if (NOTE.id === String(id)) hideNote();
+    }, NOTE_AUTO_MS);
+  }
   var NOTE_STAGE = [
     ["asked", 0, "asked the box for this match"],
     ["noted", 1, "the box knows the id; waiting for Valve to publish the replay"],
@@ -9907,8 +9918,12 @@
         line = document.getElementById("pnWord");
     if (line){
       var text = noteWord(id, st);
-      line.textContent = text;
-      line.title = text;
+      if (text !== NOTE.text){           /* a new message gets its own full 1.5 s on screen */
+        NOTE.text = text;
+        line.textContent = text;
+        line.title = text;
+        armNoteAuto(id);
+      }
     }
     /* THE BAR IS ONLY EVER A REAL FRACTION. `replayFraction` returns null unless the box itself reports both the bytes
        it has and the bytes it was told to expect, so the bar appears during a download and is ABSENT the rest of the
@@ -9931,6 +9946,7 @@
     var line = document.getElementById("pnWord"), bar = document.getElementById("pnBar"), fill = document.getElementById("pnFill");
     if (line){
       var text = String(pickBoxLine("done")).replace(/\{\{box\}\}/g, BOX_NAME).replace(/\{\{size\}\}/g, "");
+      NOTE.text = text;
       line.textContent = text;
       line.title = text;
     }
@@ -9940,9 +9956,11 @@
     el.classList.add("on");
     el.classList.remove("warn");
     NOTE.id = String(id);
-    setTimeout(function(){ if (NOTE.id === String(id)) hideNote(); }, 2600);
+    armNoteAuto(id);   /* the pleased line gets the same 1.5 s as every other message (was a fixed 2.6 s) */
   }
   function hideNote(){
+    if (NOTE.timer){ clearTimeout(NOTE.timer); NOTE.timer = 0; }
+    NOTE.text = "";   /* so the same sentence can earn a fresh 1.5 s the next time it appears */
     var el = document.getElementById("psnote");
     if (el && !el.hidden){
       el.classList.remove("on");
@@ -15082,20 +15100,41 @@
     var lineup = [], a2, b2;
     for (a2 = 0; a2 < n; a2++) lineup.push(st.pending[a2] || "");
     for (b2 = 0; b2 < OROW - n; b2++) lineup.push(extras[b2] || "");
-    for (var c2 = 0; c2 < cards0.length && c2 < OROW * 2; c2++){
-      var card = cards0[c2], url = lineup[c2 % OROW] || "";
-      var isExtra = (c2 % OROW) >= n;
-      card.classList.toggle("extra", isExtra);
-      card.classList.remove("blank", "gone", "win");
-      var img = card.querySelector("img");
-      if (url){
-        if (img){ img.src = url; if (FACE_FB[url]) img.setAttribute("data-fb", FACE_FB[url]); }
-        else card.innerHTML = faceImg(url, FACE_FB[url]);
-        card.classList.remove("blank");
-      } else {
-        if (img) img.removeAttribute("src");
-        card.classList.add("blank");
+    /* THE FACE SWAP IS COVERED (the owner's request: "swap while the box is not visible"). The track fades out in
+       .06s — faster than one frame at the in-game 12 fps, so the next painted frame is already covered — the faces
+       change while the track is at opacity 0, and it fades back in .14s. Old faces fade out, the swap happens
+       hidden, new faces fade in: no face is ever seen changing and no two faces are ever visible at once (same
+       cards, same positions, one track per row — no double rows). The geometry below (seam position, wind-down
+       clock) stays synchronous so rollFrame keeps its timing; only the faces wait for the cover. Without a view
+       (no row element) the swap applies immediately, as before. */
+    var view = st.rowEl ? st.rowEl.querySelector(".oview") : null;
+    var applyFaces = function(){
+      for (var c2 = 0; c2 < cards0.length && c2 < OROW * 2; c2++){
+        var card = cards0[c2], url = lineup[c2 % OROW] || "";
+        var isExtra = (c2 % OROW) >= n;
+        card.classList.toggle("extra", isExtra);
+        card.classList.remove("blank", "gone", "win");
+        var img = card.querySelector("img");
+        if (url){
+          if (img){ img.src = url; if (FACE_FB[url]) img.setAttribute("data-fb", FACE_FB[url]); }
+          else card.innerHTML = faceImg(url, FACE_FB[url]);
+          card.classList.remove("blank");
+        } else {
+          if (img) img.removeAttribute("src");
+          card.classList.add("blank");
+        }
       }
+    };
+    if (view){
+      st.track.style.transition = "opacity .06s linear";   /* replaces openingRoll's inline transition:none */
+      view.classList.add("covering");
+      setTimeout(function(){
+        try { applyFaces(); } catch (e) { /* covered swap failed: the old faces stay */ }
+        st.track.style.transition = "opacity .14s linear";
+        view.classList.remove("covering");
+      }, 70);
+    } else {
+      applyFaces();
     }
     st.x = st.v < 0 ? 0 : -st.w;
     st.from = st.x;

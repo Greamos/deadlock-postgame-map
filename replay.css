@@ -1943,7 +1943,15 @@ body.opening-up .wrap,body.opening-up #vsveil{visibility:hidden}
      the same trick the minimap art uses at its rim. */
   -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 14px,#000 34px,#000 calc(100% - 34px),rgba(0,0,0,.35) calc(100% - 14px),transparent 100%);
   mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 14px,#000 34px,#000 calc(100% - 34px),rgba(0,0,0,.35) calc(100% - 14px),transparent 100%)}
-#opening .otrack{display:flex;gap:10px;width:max-content;will-change:transform}
+#opening .otrack{display:flex;gap:10px;width:max-content;will-change:transform;opacity:1}
+/* THE FACE SWAP HAPPENS UNDER A COVER (the owner's request): when swapToReal re-faces the cards it first fades the
+   whole track out (.06s — faster than one frame at the in-game 12 fps, so the next painted frame is already
+   covered), changes the faces and the seam position while the track is at opacity 0, then fades it back (.14s).
+   No face is ever seen changing and no two faces are ever visible at once: same cards, same positions, one track
+   per row — the cover is the track's own opacity, so what shows through is the sheet behind the cards, exactly
+   like the gaps between them. openingRoll sets an inline transition:none on the track; swapToReal replaces it with
+   these opacity transitions for the duration of the swap. */
+#opening .oview.covering .otrack{opacity:0}
 #opening .ocard{position:relative;flex:0 0 var(--ocard-w,112px);width:var(--ocard-w,112px);height:var(--ocard-w,112px);
   border:2px solid var(--ink11);background:#0b0d09;overflow:hidden}
 /* the square is already square (img/heroes/<id>_sq.webp), so cover has nothing to cut and `contain` would letterbox a
