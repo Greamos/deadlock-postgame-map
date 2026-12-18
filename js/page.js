@@ -14966,6 +14966,15 @@
       void host.offsetWidth;
       host.classList.add("on");
       OPEN.on = true;
+      /* THE CAP THE OWNER ASKED FOR (2026-12-18): the wheel already waits for the record — openingLand only runs
+         from startLoad's then, and any click or key skips it — but a load that never resolves must not hold the
+         slot machine up for ever. 15 s, then the sheet comes down whatever the board is doing. Pushed on OPEN.lock
+         so the normal landing (and a skip) clears it through openingHide. */
+      OPEN.lock.push(setTimeout(function(){
+        if (!OPEN.on) return;
+        try { document.title = "2DPS:NOTE opening cap 15s"; } catch (e) {}
+        openingHide();
+      }, 15000));
       openingEnsureHeroes().then(function(){
         if (!OPEN.on) return;
         OPEN.pool = openingPool();
