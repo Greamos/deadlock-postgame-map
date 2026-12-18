@@ -1,6 +1,53 @@
 (function(){
   "use strict";
 
+  /* ---------------- DEBUG MODE (?debug=swap | ?debug=opening) ----------------
+     A testing mode for the data swap and the opening wheel, asked for by the owner: test fast, repeatedly, and
+     with ZERO network spend — no box /seen starts, no provider salt lookups, no archive fetches. When the param
+     is ABSENT, nothing in this block runs and production behavior is unchanged.
+     The whole mode hangs off one choke point: window.fetch, stubbed immediately below, before anything can ask.
+     Same-origin requests (the page's own files and the debug fixtures) still load from the static server; the
+     provider's asset tables are answered from the copies bundled beside this page (assets/*.json); every box,
+     provider-match and archive request is answered locally or refused. Data comes from debug/fixtures/boards.js,
+     loaded only in debug mode. */
+  var DEBUG = (function(){
+    try { var m = /[?&]debug=([a-z]+)/.exec(String(location.search || "")); return m ? m[1] : ""; }
+    catch (e) { return ""; }
+  })();
+  function dbgLog(msg){
+    if (!DEBUG) return;
+    try { console.log("DEBUG " + msg); } catch (e) { /* no console */ }
+    /* in debug mode the title KEEPS the last phase (no restore), so a screen grab catches the state in the tab */
+    try { document.title = "DEBUG " + msg; } catch (e) { /* no title */ }
+  }
+  if (DEBUG) {
+    var _debugFetch = window.fetch ? window.fetch.bind(window) : null;
+    window.fetch = function(url, opts){
+      var u = String(url || "");
+      try {
+        /* same-origin requests (this page's files, the debug fixtures) still load from the static server */
+        if (!_debugFetch) return Promise.reject(new Error("no fetch"));
+        if (u.indexOf("http") !== 0 || u.indexOf(location.origin) === 0) return _debugFetch(url, opts);
+        /* the provider's asset tables come from the copies bundled beside this page */
+        if (u.indexOf("/assets/heroes") >= 0) return _debugFetch("assets/heroes.json");
+        if (u.indexOf("/assets/items") >= 0) return _debugFetch("assets/items.json");
+        if (u.indexOf("/assets/map") >= 0) return _debugFetch("assets/map.json");
+        /* the box: never started, never asked. /seen answers `cached` so no wait starts; /status says ready */
+        if (u.indexOf("/seen") >= 0) return Promise.resolve(new Response(null, { status: 204,
+          headers: { "x-poststats": "cached", "access-control-expose-headers": "x-poststats, x-poststats-token" } }));
+        if (u.indexOf("/status") >= 0) return Promise.resolve(new Response(JSON.stringify({ state: "ready", quota: { open: true } }),
+          { status: 200, headers: { "content-type": "application/json", "access-control-expose-headers": "x-poststats" } }));
+        if (u.indexOf("metadata.json") >= 0) return Promise.resolve(new Response("{}",
+          { status: 200, headers: { "content-type": "application/json" } }));
+        /* provider match data and the public archive: refused — the fixture document is the only record */
+        dbgLog("fetch blocked (zero network): " + u.slice(0, 90));
+        return Promise.resolve(new Response("debug mode: no network", { status: 404 }));
+      } catch (e) {
+        return Promise.resolve(new Response("debug mode", { status: 404 }));
+      }
+    };
+  }
+
   /* NOTHING MAY FAIL SILENTLY. A script-level error used to leave a page that looked half-built: the header's own
      defaults, an empty map, no card saying why. This puts the fault in the header instead, in the page's own voice,
      and keeps the rest of the document readable - a reader can then reload, and we can see what broke. */
@@ -1042,7 +1089,13 @@
       .then(function(st){
         if (st && st.salt && st.salt.held) return true;      // already there: nothing to spend, nothing to send
         return fetchIn(url, { mode: "cors" }, PROVIDER_TIMEOUT_MS, "api.deadlock-api.com", providerKey(url))
-          .then(function(r){ return r.ok ? r.json() : null; })
+          .then(function(r){
+            /* CAUSE (b): the READER's own provider window answered 429 — only this page can see it, because the
+               salts request is spent from the reader's address, not the box's. Remember the match so the waiting
+               plate can say the page cannot hand over a salt itself. A refusal still changes nothing else. */
+            if (r.status === 429) CAUSE.salt429 = String(id);
+            return r.ok ? r.json() : null;
+          })
           .then(function(s){
             if (!s || !s.match_id || !s.cluster_id) return false;
             return fetch(LOCAL_BASE + "/salt", {
@@ -1065,8 +1118,19 @@
       return fetch(LOCAL_BASE + "/seen?m=" + encodeURIComponent(id), { mode: "cors", cache: "no-store" });
     }).then(function(r){
       LOCAL.state = readHeader(r, "x-poststats");
+      /* CANCEL ON CLOSE (the box contract): a `waiting` answer now carries an `x-poststats-token` header — the hold
+         this page is holding on the box's parse queue. Store the token from the MOST RECENT waiting answer, keyed by
+         match id, and discard it on any other answer (fetching/cached/no-demo/budget): the hold is gone the moment
+         the box says it is not waiting any more. pagehide sends it back to /cancel (see cancelHeld below). */
+      var tokId = String(HASH.m || "").trim();
+      var token = readHeader(r, "x-poststats-token");
+      if (LOCAL.state === "waiting" && /^[0-9a-f]{32}$/i.test(token)) CANCEL.tok[tokId] = token;
+      else delete CANCEL.tok[tokId];
       if (LOCAL.state === "fetching") watchPrepared(id);
       if (r.status !== 429) return LOCAL.state;
+      /* CAUSE (c): the box refused on its own parse budget. LOCAL.wait already carries its retry_after; remember
+         which match was refused so the waiting plate can say why. */
+      CAUSE.budgetId = id;
       /* CAPPED, because a spent provider window says 3599 s and a load must not sit on that: the plate prints the
          countdown and `watchBox` takes over anything longer than one poll. */
       return r.text().then(function(text){
@@ -1087,6 +1151,34 @@
       return "";
     }
   }
+  /* ---------------- the box contract: cancel-on-close, and the four honest causes ----------------
+     CANCEL.tok holds the parse-queue token of the match this page is currently waiting on (set in pingLocal from
+     the most recent `waiting` /seen answer, discarded on any other answer). CAUSE records what the page itself
+     can detect about why a match cannot be shown, so the waiting plate can say it instead of waiting silently:
+       absent   – match ids whose /status says salt.replay_absent (no replay exists anywhere; no retry fixes it)
+       salt429  – the match id whose own provider salts request answered 429 (the READER's window is spent)
+       budgetId – the match id whose /seen answered 429 error:budget (the box's parse budget refused)
+       starts   – the box's proactive parse-budget numbers {per_client_hour, client_used, per_hour, used} */
+  var CANCEL = { tok: {} };
+  var CAUSE = { absent: {}, salt429: "", budgetId: "", starts: null };
+  /* SEND THE CANCEL on pagehide. The route wants a JSON content type, so the body is a Blob typed
+     application/json — a plain string body would arrive as text/plain and be refused. The token is discarded as
+     it is sent: the route is idempotent (204 not-held), and a stale token must never be re-sent on the next close.
+     Responses: 204 cancelled (removed + refunded), 204 not-held (safe to send freely), 403 stale token — the next
+     /seen re-press hands out the current one, which pingLocal stores again. */
+  function cancelHeld(id){
+    var token = CANCEL.tok[id];
+    if (!token) return;
+    delete CANCEL.tok[id];
+    try {
+      var body = new Blob([JSON.stringify({ match_id: String(id), token: token })], { type: "application/json" });
+      navigator.sendBeacon(LOCAL_BASE + "/cancel", body);
+    } catch (e) { /* no beacon here: the box's own hold timeout reclaims the queue slot */ }
+  }
+  window.addEventListener("pagehide", function(){
+    var id = String(HASH.m || CURRENT || "").trim();
+    if (id) cancelHeld(id);
+  });
   /* THREE BOUNDED RE-READS for a match the helper is still preparing. A cold match is not one number: measured on the
      public box, a short one was ready 16 s after the first byte and a 45-minute one took 110 s (250 MB down, 69 s of
      parsing). One re-read at 45 s therefore missed both ends. So: three attempts at 30, 60 and 90 seconds, then the
@@ -9749,6 +9841,11 @@
     stale: [
       "{{box}} is re-reading this match in a newer format.",
       "{{box}} holds an older copy of this match and is reading it again."
+    ],
+    /* CAUSE (a) in the box's own voice: no replay exists anywhere, so there is nothing to fetch and no wait helps. */
+    absent: [
+      "{{box}} cannot fetch this one — no replay of it exists anywhere.",
+      "{{box}} has looked, and there is no replay to fetch; Valve no longer holds this one."
     ]
   };
   var PICK = { state: "", line: "" };
@@ -9777,6 +9874,9 @@
       line = pickBoxLine("silent");
       return fill(line) + (spent > 45 ? " (asking for " + waitWord(spent) + ")" : "");
     }
+    /* CAUSE (a) outranks the state word here too: a box that cannot fetch because no replay exists should not be
+       described as still trying. */
+    if (st.replay_absent || CAUSE.absent[id]) return fill(pickBoxLine("absent"));
     if (state === "rate-limited"){
       var back = statusWait(st);
       return fill(pickBoxLine("exhausted")) + (back > 0 ? " Back in " + waitWord(back) + "." : "");
@@ -9998,6 +10098,15 @@
     return fetchIn(LOCAL_BASE + "/match/" + encodeURIComponent(id) + "/status", { mode: "cors", cache: "no-store" },
       LOCAL_TIMEOUT_MS, "the local companion").then(function(r){
         return r.ok ? r.json() : null;
+      }).then(function(st){
+        /* CAUSES (a) and (c), read where the box reports them: salt.replay_absent means no replay exists anywhere
+           (surface it on the status object so the plate can branch on it), and `starts` is the box's proactive
+           parse-budget numbers, kept for the plate's sentence. */
+        if (st){
+          if (st.salt && st.salt.replay_absent === true){ st.replay_absent = true; CAUSE.absent[String(id)] = true; }
+          if (st.starts) CAUSE.starts = st.starts;
+        }
+        return st;
       }).catch(function(){ return null; });
   }
   /* WHOSE COMPANION. The same card serves the helper on this machine and the one that answers for everyone, and the
@@ -10036,6 +10145,8 @@
     else { bar.classList.add("unk"); fill.style.width = ""; }
   }
   function waitTitle(state){
+    /* CAUSE (a) outranks every state word: when no replay exists anywhere, "preparing" would be a lie. */
+    if ((WAIT.st && WAIT.st.replay_absent) || CAUSE.absent[WAIT.id]) return "No replay of this match exists";
     if (state === "noted") return "Waiting for Valve to publish the replay";
     if (state === "rate-limited") return companionTitle() + " has spent its requests for now";
     if (state === "api-error" || state === "no-demo") return companionTitle() + " cannot get this one yet";
@@ -10060,6 +10171,15 @@
   function waitBody(st){
     var state = String((st && st.state) || "");
     var wait = statusWait(st), bits = [];
+    var id = WAIT.id;
+    /* CAUSE (a): no replay exists anywhere — the one cause no retry fixes. Say it plainly and stop promising
+       anything; every other branch below promises a wait that would never end. */
+    if ((st && st.replay_absent) || CAUSE.absent[id]){
+      bits.push("No replay of this match exists anywhere. Valve keeps replays for about 30 days and this one is " +
+        "older than that (or was never published), so no retry and no wait will produce it — pick another match.");
+      bits.push("This page asks " + companionName() + " only, every 2 seconds, and opens the match by itself when the record lands.");
+      return bits.join(" ");
+    }
     if (state === "rate-limited"){
       bits.push("The provider window this box shares is spent" +
         (st && st.detail ? " — " + st.detail : "") + ", so it cannot ask for anything at all right now. " +
@@ -10098,6 +10218,29 @@
       if (quota && isFinite(+quota.limit) && isFinite(+quota.period) && +quota.limit > 0 && +quota.period > 0){
         bits.push("The provider's window is " + Math.round(+quota.limit) + " requests " + periodWord(+quota.period) + ".");
       }
+    }
+    /* CAUSE (b): the READER's own provider window is spent — only this page can see it, because the salts request
+       is spent from the reader's address. */
+    if (CAUSE.salt429 === id) bits.push("This page's own provider allowance is spent as well (its salt request " +
+      "answered 429), so the page cannot hand " + companionName() + " a salt itself; the box asks with its own shared window.");
+    /* CAUSE (c): the box's parse budget — refused outright on /seen, or proactively reported spent in `starts`.
+       Every number in the sentence is the box's own field. */
+    var starts = CAUSE.starts;
+    if (CAUSE.budgetId === id || (starts && isFinite(+starts.per_client_hour) && +starts.per_client_hour > 0 &&
+        isFinite(+starts.client_used) && +starts.client_used >= +starts.per_client_hour)){
+      var cbits = "The box's own parse budget is spent";
+      if (starts && isFinite(+starts.client_used) && isFinite(+starts.per_client_hour) && +starts.per_client_hour > 0)
+        cbits += " — " + Math.round(+starts.client_used) + " of " + Math.round(+starts.per_client_hour) + " parses this hour used";
+      if (starts && isFinite(+starts.used) && isFinite(+starts.per_hour) && +starts.per_hour > 0)
+        cbits += ", " + Math.round(+starts.used) + " of " + Math.round(+starts.per_hour) + " in total";
+      bits.push(cbits + ", so nothing new is being parsed right now.");
+    }
+    /* CAUSE (d): the box-shared provider window shut. The rate-limited branch above already says it when the state
+       word agrees; say it here too when quota.open is false but the state word has not caught up. */
+    if (state !== "rate-limited" && st && st.quota && st.quota.open === false){
+      var qwait = statusWait(st);
+      bits.push("The provider window this box shares is shut" +
+        (qwait > 0 ? "; it opens again in about " + waitWord(qwait) : "") + ". Nothing is wrong with this match.");
     }
     bits.push("This page asks " + companionName() + " only, every 2 seconds, and opens the match by itself when the record lands.");
     return bits.join(" ");
@@ -14671,8 +14814,12 @@
     landWaiters: [], revealTimer: 0, landTimer: 0 };
   /* HOW LONG THE WHEEL IS ENTITLED TO ROLL BEFORE THE WIND-DOWN, measured from the frame it went up. Without a floor a
      cached record lands in the same tick as the press and the "spin" is a single frame of strangers snapping straight to
-     the line-up, which is the cut the hand-driven roll exists to avoid. A reader who is in a hurry clicks. */
-  var OPEN_MIN_MS = 1400;
+     the line-up, which is the cut the hand-driven roll exists to avoid. A reader who is in a hurry clicks.
+     1400 -> 900 ms (the owner's "load in quicker"): 900 ms is still ~54 frames of spin on a 60 fps panel and ~11
+     frames at the in-game 12 fps, so a cached load still reads as a roll and not a cut, while the sheet comes up
+     half a second sooner. This floor gates when openingLand may queue the line-up at all, so it is the lever that
+     shortens the wait on every panel, fast or slow. */
+  var OPEN_MIN_MS = 900;
   /* THE GATE THAT CANNOT STARVE. The smooth-frame gate in rollFrame (15 consecutive frames at 34 ms or better) is
      the right gate on a fast panel and NEVER PASSES in game: the engine's open choke runs ~12 fps (83 ms frames,
      FINDINGS §13a), so `smooth` resets to 0 on every frame and the confirm — real faces, team borders, the versus
@@ -14680,9 +14827,16 @@
      So beside the smooth gate there is a floor of REAL TIME: once the record has been naming the players for
      ROLL_MIN_MS, the next seam swaps whatever the frame rate is doing. Fast machines still take the smooth gate
      (it fires first, after ~15 frames); slow ones take the clock. The seam condition stays on both paths, because
-     the seam is the only instant a swap cannot be seen. 2200 ms on top of OPEN_MIN_MS gives a visible roll even
-     when the record lands instantly. */
-  var ROLL_MIN_MS = 2200;
+     the seam is the only instant a swap cannot be seen. 2200 -> 1200 ms (the owner's "load in quicker"): the floor
+     still guarantees a visible roll before any swap — at the in-game 12 fps, 1200 ms is ~14 frames of spinning
+     (dt is clamped at 48 ms, so the strip advances ~27 px a frame and a full loop takes ~27 frames ≈ 2.3 s of real
+     time), and the seam condition then adds up to one more loop before the swap actually happens, so the roll runs
+     ~1.2-3.5 s in game before the wind-down begins. The wind-down itself (windMsFor, floor 2400 ms) and the
+     reveal/hold beats after it are untouched, so the confirm/lock still plays in full on a slow panel; what the
+     floor must not do is drop low enough that the swap fires before the roll is seen, and 1200 ms is safely above
+     that. On a fast panel this floor rarely binds at all (the smooth gate fires after ~15 frames), so the desktop
+     saving comes mostly from OPEN_MIN_MS above. */
+  var ROLL_MIN_MS = 1200;
   /* WHO MAY APPEAR ON THE WHEEL. The heroes table ships unreleased heroes too, and their "art" is a black card with the
      name set in it — the wheel came up showing GUNSLINGER and FORTUNA between real faces. The table says which ones they
      are, exactly: `in_development` and `disabled` are true on every one of them. The bundled copy beside this page now
@@ -14959,9 +15113,16 @@
     for (var c = 0; c < cards.length; c++) if (!cards[c].classList.contains("extra")) shown.push(cards[c]);
     var firstReal = st.v < 0 ? (OROW - 0) : 0;      // the window sits on the second copy for a leftwards strip
     shown.forEach(function(card, i){
+      /* THE TWO ROWS SWEEP IN OPPOSITE DIRECTIONS (the owner's request): the top row's colour front travels
+         left-to-right and the bottom row's right-to-left, so the two team colours move into each other instead of
+         running the same way. The delay is per window position (i % OROW — both copies carry the class, only one
+         is visible, and in the window the positions read left-to-right in DOM order on both rows); reversing the
+         position order for the bottom row (team 2) reverses its front. STEP_MS still spaces the cards, so each
+         front still travels one card at a time. */
+      var pos = st.team === 2 ? (OROW - 1 - (i % OROW)) : (i % OROW);
       setTimeout(function(){
         if (OPEN.on) card.classList.add("win", st.team === 2 ? "t2" : "t1");
-      }, st.dur - 520 + (i % OROW) * STEP_MS);
+      }, st.dur - 520 + pos * STEP_MS);
     });
     /* THEN THE SPARE SLOTS LEAVE. They fade where they sit, and only once they are gone does the window narrow to the
        side's real width — so the change from six boxes to four happens off-screen instead of in the reader's face. */
@@ -15787,11 +15948,114 @@
     if (/(?:^|[#&])season=1/.test(location.hash)) setSeasonLayer(true);
   });
 
+  /* ---------------- DEBUG MODE driving (runs only with ?debug=swap or ?debug=opening) ----------------
+     ?debug=swap     draws board fixture A from the payload the pak's format uses (gameBoard builds the document,
+                     so no network is needed), then after &delay= ms delivers fixture B through the REAL fragment
+                     channel — location.hash -> hashchange -> deliverBoard -> loadInto -> UPGRADE -> resetForMatch
+                     (keepDom) -> the in-place painters -> revealSnapshot/revealHold/revealFade. Click or any key
+                     repeats the cycle with the payloads alternating, so the swap can be watched over and over
+                     without a reload. Fixture A carries no band columns and fixture B carries them, which mirrors
+                     the real in-game order (scoreboard first, record with its band later).
+     ?debug=opening  runs the real opening chain (openingStart -> openingRoll/rollFrame -> swapToReal ->
+                     openingLand) on the fixture record. Press R to replay it without a reload.
+     Tuning, by query param or by editing window.PS2DDebug.cfg before boot:
+       &delay= ms    pause between board A and the upgrade delivery (default 1500)
+       &fade= ms     REVEAL.FADE_MS for the crossfade (default: leave the production value)
+       &openmin= ms  OPEN_MIN_MS wheel floor (opening mode; default: leave the production value)
+       &rollmin= ms  ROLL_MIN_MS wheel floor (opening mode; default: leave the production value)
+     Every phase logs with a DEBUG prefix to the console and to the title channel (noteLine), so a screen grab
+     catches the state in the tab strip. Fixtures: debug/fixtures/boards.js — payload rows only, no secrets. */
+  var DEBUG_CFG = { delay: 1500, fade: 0, openmin: 0, rollmin: 0 };
+  var DEBUG_CYCLE = 0;
+  function dbgNum(key, dflt){
+    try {
+      var m = new RegExp("[?&]" + key + "=(\\d+)").exec(String(location.search || ""));
+      return m && isFinite(+m[1]) ? +m[1] : dflt;
+    } catch (e) { return dflt; }
+  }
+  function debugPayload(which, at){
+    var B = window.PS2D_DEBUG_BOARDS;
+    if (!B) return "";
+    var rows = (which === "B" ? B.rowsB : B.rowsA).map(function(r){
+      return [r.slot, r.account || 0, r.hero || 0, r.net_worth || 0, r.kills || 0, r.deaths || 0, r.assists || 0,
+        r.player_damage || 0, 0, 0, r.mvp_rank || 0, r.name ? encodeURIComponent(r.name) : ""].join(".");
+    });
+    /* the pak's payload shape, three passes for the self-counting length field (see tests/deliver_board.test.js) */
+    var fields = ["3", B.id, B.duration_s, B.winning_team,
+      which === "B" ? B.score0B : B.score0A, which === "B" ? B.score1B : B.score1A, at,
+      rows.join("!"), (which === "B" ? (B.bandB || []) : (B.bandA || [])).join("."), "", ""];
+    var body = fields.join("~"), len = "";
+    for (var pass = 0; pass < 3; pass++){
+      var next = String(body.length + 1 + len.length);
+      if (next === len) break;
+      len = next;
+    }
+    return body + "~" + len;
+  }
+  function debugDeliver(which){
+    var raw = debugPayload(which, Date.now());
+    if (!raw){ dbgLog("no fixture boards loaded"); return; }
+    DELIVER.id = "";                    /* debug only: the once-per-document guard would block the repeat cycles */
+    dbgLog("deliver board " + which + " (" + raw.length + " chars) via #g= -> deliverBoard -> loadInto (UPGRADE)");
+    location.hash = "g=" + encodeURIComponent(raw);   /* the real channel: hashchange -> deliverBoard */
+  }
+  function debugSwapCycle(){
+    DEBUG_CYCLE++;
+    dbgLog("swap cycle " + DEBUG_CYCLE + " begin");
+    debugDeliver(DEBUG_CYCLE % 2 === 1 ? "B" : "A");
+  }
+  function debugBoot(done){
+    DEBUG_CFG.delay = dbgNum("delay", DEBUG_CFG.delay);
+    DEBUG_CFG.fade = dbgNum("fade", 0);
+    DEBUG_CFG.openmin = dbgNum("openmin", 0);
+    DEBUG_CFG.rollmin = dbgNum("rollmin", 0);
+    if (DEBUG_CFG.fade > 0) REVEAL.FADE_MS = DEBUG_CFG.fade;       /* window.PS2DRevealCfg === REVEAL, so this is live-tunable too */
+    if (DEBUG === "opening"){
+      if (DEBUG_CFG.openmin > 0) OPEN_MIN_MS = DEBUG_CFG.openmin;
+      if (DEBUG_CFG.rollmin > 0) ROLL_MIN_MS = DEBUG_CFG.rollmin;
+    }
+    window.PS2DDebug = { cfg: DEBUG_CFG, swap: debugSwapCycle, payload: debugPayload };
+    var s = document.createElement("script");
+    s.src = "debug/fixtures/boards.js";
+    s.onload = function(){
+      try {
+        var B = window.PS2D_DEBUG_BOARDS || {};
+        if (DEBUG === "opening"){
+          /* the fixture record is already in hand; the wheel plays on the open and R replays it */
+          GAME = gameBoard(debugPayload("A", Date.now()));
+          if (GAME) GAME.spent = false;
+          dbgLog("opening mode: OPEN_MIN_MS=" + OPEN_MIN_MS + " ROLL_MIN_MS=" + ROLL_MIN_MS + " — press R to replay");
+          document.addEventListener("keydown", function(ev){
+            if (ev.key !== "r" && ev.key !== "R") return;
+            dbgLog("opening replay (R)");
+            MATCH = { id: "", loaded: false, why: "" };
+            DELIVER.id = "";
+            loadInto(String(B.id || ""));
+          });
+        } else {
+          /* swap mode: no wheel and no versus veil over the draw — the swap is what is being watched
+             (OPEN.skipped marks the opening as seen, which is what keeps veilShow from playing) */
+          openingStart = function(){ dbgLog("opening skipped (debug swap)"); };
+          OPEN.skipped = true;
+          GAME = gameBoard(debugPayload("A", Date.now()));
+          if (GAME) GAME.spent = false;
+          dbgLog("swap mode: board A from fixture; upgrade B in " + DEBUG_CFG.delay + "ms; click or press any key to repeat");
+          setTimeout(debugSwapCycle, DEBUG_CFG.delay);
+          document.addEventListener("click", debugSwapCycle);
+          document.addEventListener("keydown", debugSwapCycle);
+        }
+      } catch (e) { dbgLog("debug setup failed: " + ((e && e.message) || e)); }
+      done();
+    };
+    s.onerror = function(){ dbgLog("debug fixtures failed to load"); done(); };
+    document.head.appendChild(s);
+  }
+
   uixApply();
 
   /* A FRAGMENT THAT SURVIVED A RELOAD IS STILL A SERIES. Nothing here draws it: `GRAPHS` is the store, and the load that
      `boot()` starts lands the band once the match has a duration and a set of columns to lay it over. */
   deliverGraph();
 
-  boot();
+  if (DEBUG) debugBoot(boot); else boot();
 })();
