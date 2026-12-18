@@ -14,9 +14,9 @@
     "html"
   ],
   "release": {
-    "id": "release-192",
-    "contentRevision": "8bffdbc9e4883463",
-    "version": "192",
+    "id": "release-193",
+    "contentRevision": "a3263d65a854ff21",
+    "version": "193",
     "artifacts": [
       {
         "id": "2d-poststats-vpk",
@@ -25,9 +25,9 @@
         "download": {
           "url": "../files/2dpoststats.vpk"
         },
-        "size": 286449,
+        "size": 287693,
         "hashes": {
-          "sha256": "8bffdbc9e48834e636f32a52f3a112839ca414c6d1b016533d934ee291320369"
+          "sha256": "a3263d65a854ff2121f20dae33d0ac9cbf58dd4196794263ea772c08c6250a91"
         }
       }
     ],
