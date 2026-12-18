@@ -220,25 +220,38 @@ test("the shrines descend 500 -> 0, re-arm, and the painter reads the latest row
     "at the shrine's own position, through the map's own projection: " + diamonds[0].attrs.d);
 });
 
-test("a rift is announced, then captured, then gone — and an unplaced rift draws nothing", () => {
+test("a rift is announced, then captured for the beat that says so, then gone — and an unplaced rift draws nothing", () => {
   const h = harness({ clock: 0, demo: { ok: true, id: "1", rows: { rift: RIFT_ROWS } }, want: WANT_OFF, keyfam: KEYFAM, gated: GATED });
   assert.equal(h.riftState(RIFT_ROWS[0], 600), "pending", "before the announce time nothing is out at all");
   assert.equal(h.riftState(RIFT_ROWS[0], 700), "announced", "announced at 652, captured at 753");
-  assert.equal(h.riftState(RIFT_ROWS[0], 800), "captured");
-  assert.equal(h.riftState(Object.assign({}, RIFT_ROWS[0], { expire_t: 900 }), 950), "gone");
+  /* THE CAPTURED DIAMOND IS A BEAT, NOT THE REST OF THE MATCH. `RIFT_CAPTURED_S` is 8 s, so the window closes at
+     capture + 8 = 761 and this rift is gone by 800 — the clock this test used to assert "captured" at, which is 47 s
+     past a capture nobody is still watching. The rule is asserted from both sides of the seam so a change to the
+     constant has to be a deliberate one. */
+  assert.equal(h.riftState(RIFT_ROWS[0], 755), "captured", "just after the capture at 753");
+  assert.equal(h.riftState(RIFT_ROWS[0], 760), "captured", "still inside the beat at capture + 7");
+  assert.equal(h.riftState(RIFT_ROWS[0], 761), "gone", "and out of it at capture + 8");
+  assert.equal(h.riftState(RIFT_ROWS[0], 800), "gone");
+  assert.equal(h.riftState(Object.assign({}, RIFT_ROWS[0], { expire_t: 700 }), 700), "gone",
+    "an expiry in the record closes the window even before the beat is over");
 
-  // at t = 800 only rift 1 exists, drawn as a filled diamond (captured)
-  h.setClock(800);
+  // captured: a halo, the filled diamond, and the dot that carries the title
+  h.setClock(755);
   h.paintDemoStages(true);
-  assert.equal(h.host.kids.filter((n) => n.tag === "path").length, 1, "one captured rift");
-  // at t = 700 it is out but nobody has it: a hollow ring, not a diamond
+  assert.equal(h.host.kids.filter((n) => n.tag === "path").length, 1, "one captured rift, drawn as a diamond");
+  assert.equal(h.host.kids.filter((n) => n.tag === "circle").length, 2, "its halo and its title carrier, nothing else");
+
+  // announced: the same halo and title, and a dashed ring where the diamond was
   h.setClock(700);
   h.paintDemoStages(true);
-  assert.equal(h.host.kids.filter((n) => n.tag === "circle").length, 2,
-    "one dashed ring + its invisible title carrier, and the other two rifts are still pending");
-  // a rift whose announce time is in the future draws nothing at all
   assert.equal(h.host.kids.filter((n) => n.tag === "path").length, 0, "no diamond: nobody has captured it yet");
-  assert.equal(h.host.kids.filter((n) => n.tag === "path").length, 0);
+  assert.equal(h.host.kids.filter((n) => n.tag === "circle").length, 3,
+    "one halo, one dashed ring and the invisible title carrier — the other two rifts are still pending");
+
+  // the window closes: a captured rift past its beat is not drawn at all
+  h.setClock(800);
+  h.paintDemoStages(true);
+  assert.equal(h.host.kids.length, 0, "gone means not drawn, not drawn faintly");
 
   // a rift with no position is absent rather than at (0,0)
   const unplaced = [{ rift: 9, t: 100, announce_t: 90, capture_t: 120, expire_t: null, team: 0, lane: 2, x: 0, y: 0 }];
@@ -283,9 +296,15 @@ test("the urn is a trail with a head and a hold time", () => {
   assert.ok(trail, "a trail");
   assert.equal((trail.attrs.d.match(/L/g) || []).length, 3, "four samples, three segments");
   assert.match(trail.attrs.d, /^M/, "starting at the first sample");
-  const head = h.host.kids.filter((n) => n.tag === "circle")[0];
-  assert.ok(head, "and a head");
-  assert.match((head.kids[0] || {}).textContent || "", /Golden Idol carried by slot 9 \u00b7 held 3\.7 s/);
+  /* THE IDOL IS A RING, A DISC AND A TITLE, in that order: the cream ring says a marker is here, the coloured disc says
+     whose it is, and the sentence lives on the invisible dot `stageDot` appends — a title, not visible text, which is
+     the same rule the rifts and the breakables follow ("a badge reads as its name; the number lives in the title"). So
+     the head is the circle that HAS a child, not the first circle in the host. */
+  const head = h.host.kids.filter((n) => n.tag === "circle" && (n.kids || []).length)[0];
+  assert.ok(head, "and a head that carries its own title");
+  const title = (head.kids[0] || {}).textContent || "";
+  assert.match(title, /Golden Idol carried by slot 9 \u00b7 held 3\.7 s/);
+  assert.match(title, /now$/, "carried, not last carried: the newest row is this second");
 });
 
 test("the switch off draws nothing at all, whatever the rows say", () => {

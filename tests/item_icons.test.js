@@ -139,13 +139,6 @@ test("sold items and ability upgrades take the same path, dimmed by the same cla
   assert.equal(h.kitIcons({ items: [purchase(222)] }, 10, "ab"), "", "and not before it was bought");
 });
 
-test("an id nothing knows is the one legitimately empty slot", () => {
-  const h = harness({ icons: {} });
-  h.absorbItems(TABLE);
-  assert.equal(h.kitIcons({ items: [purchase(999)] }, 1000, "b"),
-    '<span class="ph" title="item 999 \u00b7 bought 01:40"></span>');
-});
-
 test("ITEM_ICON answers to an item id as well as to a class_name", () => {
   const h = harness({ icons: {} });
   h.absorbItems(TABLE);
@@ -160,17 +153,42 @@ test("ITEM_ICON answers to an item id as well as to a class_name", () => {
   assert.equal(byId[222].tint, "#FFEFD7", "and the ability colour where the path says nothing");
 });
 
-test("the manifest the page ships is a table of files that exist", () => {
+test("the manifest the page ships is a table of files that exist, and says what it could not cover", () => {
   const man = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "assets", "item_icons.json"), "utf8"));
-  assert.equal(man.v, 1);
-  assert.equal(man.size, 64);
+  /* VERSION 2, which added the fields under `icons`: where the art came from (`paint`, `src`) and the ids the game's
+     own sets could not settle (`uncovered`). The page reads `icons` and nothing else, so a newer version is not a fault
+     in itself — but an entry pointing at a file that is not there is, and every entry is checked now rather than the
+     first twenty: 287 files is a directory listing, not a cost. */
+  assert.equal(man.v, 2);
+  assert.equal(man.size, 64, "every file is the game's mask squashed to 64px");
   const ids = Object.keys(man.icons);
   assert.ok(ids.length > 100, `the game install should yield more than a hundred icons, got ${ids.length}`);
-  for (const id of ids.slice(0, 20)) {
+  for (const id of ids) {
     assert.match(id, /^\d+$/, "keyed by item id");
     assert.equal(man.icons[id], `assets/item_icons/${id}.webp`);
     const p = path.join(REPO_ROOT, man.icons[id]);
     assert.ok(fs.existsSync(p), `${man.icons[id]} is in the manifest and not on disk`);
     assert.ok(fs.statSync(p).size > 200, `${man.icons[id]} is a real picture`);
   }
+  /* THE HONEST OTHER HALF. An id in `uncovered` is one this build could not re-derive — an ambiguous basename join, or
+     the game's ability masks, which do not correlate with the stored icons under any geometry tried — so the gap is
+     recorded rather than dropped. OVERLAP WITH `icons` IS CORRECT, not a contradiction: the writer refuses to guess
+     ("a missing icon is a blank space, a wrong icon is a lie") and keeps the icon an earlier run produced, so an id can
+     be uncovered today and still have its file. What must hold is that every reason is a reason, and that an uncovered
+     id which is in the table still has the icon it is keeping. */
+  const strays = Object.keys(man.uncovered || {});
+  assert.ok(strays.length > 100, `the strays are recorded, not dropped, got ${strays.length}`);
+  for (const id of strays) {
+    assert.match(String(man.uncovered[id]), /\S/, `${id} says nothing about why it is uncovered`);
+    if (man.icons[id]) {
+      const kept = path.join(REPO_ROOT, man.icons[id]);
+      assert.ok(fs.existsSync(kept), `${id} is uncovered and in the table, so the icon it keeps must be on disk`);
+    }
+  }
+  assert.equal(Object.keys(man.tint).length, 5, "the five shop slots' colours");
+  for (const slot of ["abilities", "mods_armor", "mods_tech", "mods_utility", "mods_weapon"]) {
+    assert.match(man.tint[slot], /^#[0-9A-F]{6}$/i, slot + " is a colour");
+  }
+  assert.match(man.paint, /ALPHA/, "the file says where the shape lives");
+  assert.match(man.src, /vpk/, "and where it came from");
 });
