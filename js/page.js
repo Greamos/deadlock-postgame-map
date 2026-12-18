@@ -7852,8 +7852,13 @@
   // look in a browser and ?m= is what the mod passes.
   var HASH = (function(){
     var out = {};
+    /* TWO SEPARATORS, NOT ONE, AND THE SECOND IS THE GRAPHS'. The fragment carries more than one key now:
+       `<url>#g=<board>#gs=<key>:<payload>` is the pair the pak sends while a match's graphs stream in, and a key/value
+       pair ends at a `#` exactly as it ends at a `&`. A reader that only split on `&` gave `g` the whole rest of the
+       fragment — the board payload with `#gs=…` stuck to its end — and `gameBoard` refused it as a version it does not
+       know, so a document that reloaded on a fragment drew no board at all. */
     function add(raw){
-      String(raw || "").replace(/^[?#]/, "").split("&").forEach(function(kv){
+      String(raw || "").replace(/^[?#]/, "").split(/[&#]/).forEach(function(kv){
         var m = /^([a-z]+)=(.+)$/.exec(kv);
         if (m) out[m[1]] = decodeURIComponent(m[2]);
       });
@@ -8000,7 +8005,11 @@
   }
   function askBandOnce(id){
     id = String(id || "");
-    if (!GAME || GAME.v !== "2" || !id || (GAME.band && GAME.band.length)) return;
+    /* ANY BOARD OF OURS THAT CARRIED NO BAND, not only a v2 one. The test here read `GAME.v !== "2"`, which was the
+       current version at the time and became a mute button the moment the pak emitted v3: every board this page has
+       received since is a v3, so the band was never asked for once. A version the reader knows is a version whose
+       source of a band this page can name, and `""` in that field means "not read". */
+    if (!GAME || !id || (GAME.band && GAME.band.length)) return;
     askPak("BAND", id);
   }
 
@@ -8440,7 +8449,9 @@
      reader stops waiting for a board the pak has already read. */
   var DELIVER = { id: "" };
   function boardInHash(){
-    var m = /(?:^|[#&])g=([^&]+)/.exec(String(location.hash || ""));
+    /* A PAYLOAD ENDS AT A `#` AS WELL AS AT A `&`: `#g=<board>#gs=<series>` is one fragment carrying two keys while the
+       graphs stream in, and a payload that swallowed the second one would fail its own length check and be refused. */
+    var m = /(?:^|[#&])g=([^&#]+)/.exec(String(location.hash || ""));
     return m ? m[1] : "";
   }
   function deliverBoard(){
@@ -8468,6 +8479,229 @@
     if (String(CURRENT || "") === id) RESUME = { id: id, t: clockT, playing: playing };
     loadInto(id);            // the one path that snapshots the old values, paints, and dissolves the ghosts
     return true;
+  }
+
+  /* ---------------- the game's own graphs, one series at a time ----------------
+     THE OTHER HALF OF `#gs=`, AND UNTIL NOW THERE WAS NO OTHER HALF. The pak reads all seventeen types the post-game
+     Graphs screen offers and hands each one over as `SetURL(<url> + "#gs=<key>:<payload>")` — a same-document
+     navigation, one fragment per type, each replacing the last (`docs/HANDOFF_GRAPHS.md`, slice 2, which is the design
+     and `docs/PITFALLS.md` has the channel's limits). Nothing on this side read that key, so seventeen messages arrived
+     per match and every one was ignored. Nothing reported an error, because an unrecognised fragment is not one: the
+     pak logged seventeen sends and the page simply had nowhere to put them. This is the reader.
+
+     THE CONTRACT IS THE PAK'S `graphPayload()` AND ITS COMMENT IS THE SPECIFICATION (mods/2d-poststats/…/2d_poststats.js).
+     Fourteen fields on `~`, rows on `!`, values on `.`, one payload per series:
+        0  "2"          the payload's own version — a page that meets another decodes nothing rather than guessing
+        1  key          soulsCollected, soulsBySource, … — the same key the fragment names before the colon
+        2  engineId     `type_<n>` in the screen's dropdown, or -1 when only the label named it
+        3  label        what the screen calls it, escaped ("Souls%20by%20Source")
+        4  kind         pair (the two teams) | named (labelled categories) | players (a row per player)
+        5  unit         souls | soulsPerMin | health | damage | count | s | percent | ""
+        6  scale        decimal places the tooltip printed
+        7  names        the row names, `!`-joined, escaped
+        8  colours      six hex digits per swatch (or an escaped colour word), `!`-joined
+        9  keys         one per row, "<name index>.<slot>.<hero>.<colour index>", 1-based into those dictionaries
+       10  times        the tooltip's own clock per column, in seconds, `.`-joined
+       11  series       one list per row, `.`-joined, one value per COLUMN, `""` where the row had no value — a player
+                         on zero is left out of the tooltip, and no value is not the same number as zero
+       12  total        the tooltip's own total, `.`-joined
+       13  len          the whole payload's length, so one cut short is refused instead of drawn
+     A VALUE IS AN INTEGER AND A SCALE: "2.33s" travels as 233 with unit "s" and scale 2, because `.`, `!` and `~` are
+     the separators. The division by 10^scale happens once, here, and nothing downstream knows the channel's arithmetic.
+
+     WHAT LANDS, AND WHAT IS ONLY KEPT. Two of the seventeen have a home on this page already. `soulsCollected` is the
+     two teams' souls at each column, so the band is drawn from it when the record has no per-second series of its own —
+     which is the whole point of the channel: that is the record read off the game's own scoreboard, where the box has
+     nothing and the band used to say `band needs the replay` for ever. `soulsBySource` is decoded and kept: it is the
+     panel's own labelled buckets and no pane here draws them yet, which is a decision about the page and not about the
+     channel. The other fifteen are kept the same way — available, unread — and nothing on screen claims otherwise.
+  */
+
+  var GRAPHS = { id: "", by: {}, count: 0, at: 0 };
+
+  /* ONE INTEGER FIELD, OR NaN. `Number("")` is 0, and every empty field in this payload means "not read", so a blank
+     must not become a number here. */
+  function graphInt(text){
+    var t = String(text === undefined || text === null ? "" : text);
+    if (!/^-?\d+$/.test(t)) return NaN;
+    return parseInt(t, 10);
+  }
+  function graphText(text){
+    var t = String(text === undefined || text === null ? "" : text);
+    if (!t) return "";
+    try { return decodeURIComponent(t); } catch (e) { return t; }
+  }
+  /* A field's entries, with an empty field read as no entries at all rather than one empty one. The positions in `names`
+     and `colours` are what the row keys index, so nothing here is ever filtered: order is the contract. */
+  function graphList(text, sep){
+    var t = String(text === undefined || text === null ? "" : text);
+    return t === "" ? [] : t.split(sep);
+  }
+
+  /* ONE PAYLOAD -> ONE SERIES, or null when it does not check out. EVERY refusal is whole: a series that arrived
+     damaged is not drawn in part, because a curve with a hole in it reads as data. */
+  function graphSeries(payload){
+    var raw = String(payload || "");
+    if (!raw) return null;
+    var p = raw.split("~");
+    if (p.length !== 14) return null;                       // the contract is fourteen fields; another one is another contract
+    if (String(p[0]) !== "2") return null;                  // a version this page does not know decodes nothing
+    if (graphInt(p[13]) !== raw.length) return null;        // the length counts itself: this is the truncation check
+    var key = String(p[1] || "");
+    if (!key) return null;
+    var scale = graphInt(p[6]);
+    if (!isFinite(scale) || scale < 0 || scale > 6) return null;
+    var factor = Math.pow(10, scale);
+    var times = graphList(p[10], ".").map(graphInt);
+    if (!times.length || times.some(function(t){ return !isFinite(t); })) return null;
+    var names = graphList(p[7], "!").map(graphText);
+    var colours = graphList(p[8], "!").map(graphText);
+    var keys = graphList(p[9], "!");
+    var lists = graphList(p[11], "!");
+    if (!keys.length || keys.length !== lists.length) return null;
+    var rows = [];
+    for (var i = 0; i < keys.length; i++){
+      var k = String(keys[i] || "").split(".");
+      var atName = graphInt(k[0]), slot = graphInt(k[1]), hero = graphInt(k[2]), atColour = graphInt(k[3]);
+      if (k.length !== 4 || !isFinite(atName) || !isFinite(slot) || !isFinite(hero) || !isFinite(atColour)) return null;
+      if (atName < 0 || atName > names.length || atColour < 0 || atColour > colours.length) return null;
+      var cells = String(lists[i] || "").split("."), values = [];
+      if (cells.length !== times.length) return null;       // one value per column, or this is not this series
+      for (var c = 0; c < cells.length; c++){
+        if (cells[c] === ""){ values.push(null); continue; } // no value is not zero
+        var v = graphInt(cells[c]);
+        if (!isFinite(v)) return null;
+        values.push(v / factor);
+      }
+      rows.push({ name: atName ? names[atName - 1] : "", slot: slot, hero: hero,
+        colour: atColour ? colours[atColour - 1] : "", values: values });
+    }
+    var total = [];
+    graphList(p[12], ".").forEach(function(n){ var v = graphInt(n); if (isFinite(v)) total.push(v / factor); });
+    return { v: "2", key: key, engineId: graphInt(p[2]), label: graphText(p[3]), kind: String(p[4] || ""),
+      unit: String(p[5] || ""), scale: scale, names: names, colours: colours, rows: rows, times: times, total: total,
+      chars: raw.length };
+  }
+
+  /* THE MATCH A SERIES BELONGS TO. A graph payload carries NO match id, on purpose — the pak only streams for the match
+     it is serving, so the two can never disagree — which leaves this page to name it. The record on screen first, then
+     the board a delivery just handed over (a delivery is announced before the load that follows it has set `MATCH`),
+     then the id the URL names. `GRAPHS` keeps one match's series at a time so a stray fragment cannot paint over
+     another match's band. */
+  function graphMatch(){
+    return String((MATCH && MATCH.id) || CURRENT || (GAME && GAME.id) || (HASH && HASH.m) || "");
+  }
+
+  function graphInHash(){
+    /* THE PAYLOAD NEVER CARRIES `&` — `~`, `!` and `.` are its separators — so this stops at the first one, and `gs=`
+       cannot be mistaken for the board's `g=` because that one needs its `=` immediately. */
+    var m = /(?:^|[#&])gs=([^&]+)/.exec(String(location.hash || ""));
+    return m ? m[1] : "";
+  }
+
+  /* ONE FRAGMENT -> ONE STORED SERIES, and the paint that follows if it is the band. Read on `hashchange`, and once at
+     boot for the case a client reloads on the fragment: the store is what makes both the same, and a reload then lands
+     its series in the ordinary load instead of drawing nothing. */
+  function deliverGraph(){
+    var raw = graphInHash();
+    if (!raw) return false;
+    var cut = raw.indexOf(":");
+    if (cut <= 0) return false;
+    var key = raw.slice(0, cut), body = raw.slice(cut + 1), series = null;
+    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(key)) return false;
+    try { series = graphSeries(body); } catch (e) { series = null; }
+    if (!series){
+      /* THE HOST THAT RE-ENCODES THE WHOLE FRAGMENT. The pak writes the payload as it stands — `~`, `!` and `.` are its
+         own separators and a name arrives already `%20`-escaped — and a URL that comes back percent-encoded whole has no
+         `~` left to split on. So the second reading is the decoded one. The length field counts the pak's characters,
+         which is exactly why this is two attempts and not one decode up front: decode first and a payload that arrived
+         intact is a known length short of what it claims, and refused. */
+      try { series = graphSeries(decodeURIComponent(body)); } catch (e) { series = null; }
+    }
+    if (!series){ noteLine("graph " + key + " refused: " + body.length + " chars did not check out"); return false; }
+    /* THE KEY IS NAMED TWICE, once by the fragment and once inside it. A payload under another series' name is a fault
+       in the channel and not data, so the two have to agree. */
+    if (series.key !== key){ noteLine("graph " + key + " refused: its payload calls itself " + series.key); return false; }
+    var id = graphMatch();
+    if (!id){ noteLine("graph " + key + " refused: this document names no match to put it on"); return false; }
+    if (GRAPHS.id !== id){ GRAPHS.id = id; GRAPHS.by = {}; GRAPHS.count = 0; }
+    GRAPHS.by[key] = series;
+    GRAPHS.count = Object.keys(GRAPHS.by).length;
+    GRAPHS.at = Date.now();
+    noteLine("graph " + key + " for " + id + ": " + series.rows.length + " row(s), " + series.times.length +
+      " column(s), " + series.chars + " chars, " + (series.unit || "no unit") +
+      (series.scale ? " at scale " + series.scale : ""));
+    landGraphBand();
+    return true;
+  }
+
+  /* IS THE BAND'S OWN SOURCE MISSING. The same test `startLoad` makes for `hasSeries`, and for the same reason: a
+     replay's board family is finer than forty hovers, so a graph fragment never replaces one — it fills the case that
+     has nothing, which is the board read off the game's own post-game screen. */
+  function bandMissing(){
+    if (MI && MI.timeline && MI.timeline.length) return false;
+    for (var i = 0; i < players.length; i++){
+      if (players[i] && players[i].stats && players[i].stats.length) return false;
+    }
+    return true;
+  }
+
+  /* The graph column whose clock is nearest this band column's. The band is forty columns over the record's duration and
+     the graph is the panel's own columns; where the two agree — forty and forty, which is what the reader reads — this is
+     the identity, and where they do not it takes the panel's nearest column rather than interpolating a number the
+     screen never printed. */
+  function graphColumnAt(times, t){
+    var best = 0, gap = Infinity;
+    for (var i = 0; i < times.length; i++){
+      var d = Math.abs(Number(times[i]) - t);
+      if (d < gap){ gap = d; best = i; }
+    }
+    return best;
+  }
+
+  /* THE BAND OUT OF THE PANEL'S OWN GRAPH. `soulsCollected` is `kind: "pair"`: two rows, the two teams, one value per
+     column, so the lead the band draws is the first minus the second — the same number the pak's `band` field carries,
+     and the one thing a scoreboard cannot have. A hole in either row voids the whole band: a lead drawn through a gap
+     looks like data and is not. */
+  function landGraphBand(){
+    var id = String((MATCH && MATCH.id) || CURRENT || "");
+    if (!id || GRAPHS.id !== id) return false;
+    var g = GRAPHS.by.soulsCollected;
+    if (!g || g.kind !== "pair" || g.rows.length < 2 || g.times.length < 2) return false;
+    if (!bandMissing()) return false;                       // a replay outranks forty hovers
+    if (!DURATION) return false;                            // no length, no columns to lay it over
+    var a = g.rows[0].values, b = g.rows[1].values, lead = [], one = [], two = [];
+    for (var c = 0; c < COLUMNS; c++){
+      var t = COL_T.length === COLUMNS ? COL_T[c] : (c / (COLUMNS - 1)) * DURATION;
+      var j = graphColumnAt(g.times, t), va = a[j], vb = b[j];
+      if (typeof va !== "number" || typeof vb !== "number") return false;   // a hole voids the field, as the pak's does
+      one.push(va); two.push(vb); lead.push(Math.round(va - vb));
+    }
+    for (c = 0; c < COLUMNS; c++){ SERIES.lead[c] = lead[c]; SERIES.w1[c] = one[c]; SERIES.w2[c] = two[c]; }
+    var tl = document.getElementById("tl"), note = document.getElementById("tlNote");
+    if (tl) tl.classList.remove("noseries");
+    if (note){
+      note.textContent = "band from the game's own graph";
+      note.title = "There is no replay for this match yet, so the lead is drawn from the game's own Souls Collected " +
+        "graph: " + g.times.length + " columns read off the post-game screen by the mod, each the two teams' souls at " +
+        "that moment. The replay replaces it when it lands.";
+    }
+    buildTimeline();
+    fitPlot();
+    paintTimeline();
+    noteLine("band from the graph: " + lead.length + " columns, largest lead " + Math.max.apply(null, lead));
+    return true;
+  }
+
+  /* ONE ASK, ONE STREAM. `2DPS:WANT:GRAPHS <id>` is the third request the pak answers and the only one that keeps
+     sending after it: one fragment per type as each is read, ~11 s for the whole menu and ~1.5 s for the two this page
+     draws. It is asked for on the same branch as the band — a board, and nothing per-second behind it — because that is
+     the case the channel exists for. */
+  function askGraphsOnce(id){
+    id = String(id || "");
+    if (!id) return;
+    if (GRAPHS.id === id && GRAPHS.by.soulsCollected) return;   // it has already landed: there is nothing to ask for
+    askPak("GRAPHS", id);
   }
 
   /* ---------------- which match? ----------------
@@ -14760,6 +14994,13 @@
            it is missing. It goes out after `2DPS:MATCH` has named the match, so the pak has already recorded what it
            served and can tell an answer from a request. */
         askBandOnce(id);
+        /* AND THE WHOLE GRAPH MENU, which is where that band comes from when the URL carried neither. One ask, then the
+           pak streams a fragment per type; `soulsCollected` is the first of the two this page draws and the pass reads
+           it first on purpose, so the band is one and a half seconds behind this line rather than eleven. */
+        askGraphsOnce(id);
+        /* A SERIES THAT ARRIVED BEFORE THIS LOAD STARTED LANDS HERE, which is the reload case: the fragment was read at
+           boot into `GRAPHS`, and this is the first moment the band has a duration and forty columns. */
+        landGraphBand();
         watchBox(id);
         paintNote(id, null);          // "asked", until the first /status answer has numbers in it
       } else if (demoMissing()){
@@ -14883,6 +15124,9 @@
        reveal be a crossfade instead of a reload. See `deliverBoard`. It runs first because a delivery that names its
        own match also names the page's next load, and doing it the other way would load twice. */
     deliverBoard();
+    /* AND THE SERIES THE PAK STREAMS BEHIND IT, one fragment per type. Same channel, same rule: applied in place, and
+       the record's own band outranks it. */
+    deliverGraph();
     var hv = /(?:^|[#&])v=([a-z]+)/.exec(location.hash), hm = /(?:^|[#&])m=(\d{6,20})/.exec(location.hash);
     if (hv && VIEWS[hv[1]]) setView(hv[1], false);
     if (hm && String(hm[1]) !== String(MATCH.id)) openMatch(hm[1], false);
@@ -14891,6 +15135,10 @@
   });
 
   uixApply();
+
+  /* A FRAGMENT THAT SURVIVED A RELOAD IS STILL A SERIES. Nothing here draws it: `GRAPHS` is the store, and the load that
+     `boot()` starts lands the band once the match has a duration and a set of columns to lay it over. */
+  deliverGraph();
 
   boot();
 })();
