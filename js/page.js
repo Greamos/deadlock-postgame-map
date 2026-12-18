@@ -15271,6 +15271,12 @@
       setMapReady(mapReady());
       seasonRecord();
       seekFromHash();
+      /* DEFAULT AT THE END (owner request 2026-12-18): a post-game board is read at its FINAL state — final souls,
+         every item bought — and both the board rows and the kit strip draw at the playhead, so a clock parked near
+         00:00 hid every late purchase (part of why items looked missing). Open at DURATION, paused, unless the URL
+         named a time (#t=) or this is an upgrade of a match already on screen (never yank a reader's clock).
+         Pressing Play at the end already seeks to 00:00 first (togglePlay), so play still replays from the start. */
+      if (!UPGRADE && !HASH.t && DURATION > 1) seekTo(DURATION);
       buildMarkers();
       /* THE BAND IS BUILT FROM A LENGTH AND A SERIES, and a record still on request has neither: `DURATION` is 0 and
          every player list is empty. Building it anyway would divide by zero for the playhead's position and lay forty
