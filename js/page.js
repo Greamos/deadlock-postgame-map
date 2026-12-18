@@ -10309,23 +10309,22 @@
   }
   function showWaiting(id, st){
     WAIT.id = id; WAIT.polls = 0;
-    /* THE PLATE IS THE ANSWER, SO THE WHEEL GOES. A box held by its provider window is not going to produce a roster in
-       the next second, and leaving twelve cards spinning over the plate that explains why is a spinner nobody can
-       cancel — the exact complaint the note was rewritten for. */
+    /* NO FULL-SCREEN PLATE OVER A READABLE BOARD (the owner, 2026-12-18 night): the wait used to take over the whole
+       panel with a 93%-opaque card, locking the reader out of a board the game had already drawn. The wait is now
+       the box's own note — the same auto-dismissing plate every other box message uses — plus the header line,
+       which keeps saying what is happening and that the map opens by itself. The poll below still runs, so the
+       match still opens on its own when the record lands; dismissing the note does not stop that, and the board
+       on screen stays usable throughout. */
     openingHide();
-    var card = document.getElementById("waitcard");
-    if (card) card.classList.add("on");
-    /* THE PLATE IS THE PAINT, SO THE GHOSTS GO. The old values were held through the load in case a record arrived to
-       dissolve into; a match that is going to wait has nothing to dissolve into, and its last scoreboard floating over
-       the waiting card would read as the thing that is loading. */
-    revealGhostClear();
+    hidePicker();
     var reason = document.getElementById("reason");
     if (reason) reason.classList.remove("on");
-    hidePicker();
     paintWait(id, st);
     waitSet(st);
+    paintNote(id, st);
     var line = document.getElementById("matchLine");
-    if (line) line.textContent = "Match " + id + " \u00b7 waiting for " + companionName();
+    if (line) line.textContent = "Match " + id + " \u00b7 waiting for " + companionName() +
+      " \u2014 the map opens by itself when it lands";
   }
   function stopWaiting(quiet){
     if (WAIT.timer){ clearTimeout(WAIT.timer); WAIT.timer = 0; }
@@ -15149,13 +15148,15 @@
     var lineup = [], a2, b2;
     for (a2 = 0; a2 < n; a2++) lineup.push(st.pending[a2] || "");
     for (b2 = 0; b2 < OROW - n; b2++) lineup.push(extras[b2] || "");
-    /* THE FACE SWAP IS COVERED (the owner's request: "swap while the box is not visible"). The track fades out in
-       .06s — faster than one frame at the in-game 12 fps, so the next painted frame is already covered — the faces
-       change while the track is at opacity 0, and it fades back in .14s. Old faces fade out, the swap happens
-       hidden, new faces fade in: no face is ever seen changing and no two faces are ever visible at once (same
-       cards, same positions, one track per row — no double rows). The geometry below (seam position, wind-down
-       clock) stays synchronous so rollFrame keeps its timing; only the faces wait for the cover. Without a view
-       (no row element) the swap applies immediately, as before. */
+    /* THE FACE SWAP IS COVERED, AND THE COVER IS FRAME-GATED (the owner saw the swap in game, 2026-12-18 night).
+       The old cover was a 70 ms wall-clock timer: at the in-game ~12 fps a painted frame is ~83 ms away, so the
+       timer could land the face change on a frame still painting the old faces — the swap was visible. Now the
+       swap waits for two PAINTED frames with the track measured at opacity ~0 (rAF runs once per painted frame),
+       with a 600 ms wall-clock cap so a starved panel cannot hang the wind-down. The fades stay .06s out / .14s
+       in: old faces fade out, the swap happens between fully covered frames, new faces fade in — no face is ever
+       seen changing and no two faces are ever visible at once (same cards, same positions, one track per row).
+       The geometry below (seam position, wind-down clock) stays synchronous so rollFrame keeps its timing; only
+       the faces wait for the cover. Without a view (no row element) the swap applies immediately, as before. */
     var view = st.rowEl ? st.rowEl.querySelector(".oview") : null;
     var applyFaces = function(){
       for (var c2 = 0; c2 < cards0.length && c2 < OROW * 2; c2++){
@@ -15177,11 +15178,20 @@
     if (view){
       st.track.style.transition = "opacity .06s linear";   /* replaces openingRoll's inline transition:none */
       view.classList.add("covering");
-      setTimeout(function(){
-        try { applyFaces(); } catch (e) { /* covered swap failed: the old faces stay */ }
-        st.track.style.transition = "opacity .14s linear";
-        view.classList.remove("covering");
-      }, 70);
+      var coveredAt = performance.now(), coverFrames = 0;
+      var uncover = function(){
+        coverFrames++;
+        var op = parseFloat(getComputedStyle(st.track).opacity);
+        /* two painted frames fully covered before the faces change, or the cap — whichever comes first */
+        if ((coverFrames >= 2 && !(op > 0.05)) || performance.now() - coveredAt > 600){
+          try { applyFaces(); } catch (e) { /* covered swap failed: the old faces stay */ }
+          st.track.style.transition = "opacity .14s linear";
+          view.classList.remove("covering");
+          return;
+        }
+        requestAnimationFrame(uncover);
+      };
+      requestAnimationFrame(uncover);
     } else {
       applyFaces();
     }
