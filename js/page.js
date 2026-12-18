@@ -14,6 +14,11 @@
     try { var m = /[?&]debug=([a-z]+)/.exec(String(location.search || "")); return m ? m[1] : ""; }
     catch (e) { return ""; }
   })();
+  /* THROTTLED (pak 98c3c0b): the pak appends &throttled=1 when the game shows Valve's match-details retry card.
+     The page then shows the honest note instead of a black/waiting panel — see showThrottleNote and CAUSE below. */
+  var THROTTLED = (function(){
+    try { return /[?&]throttled=1\b/.test(String(location.search || "")); } catch (e) { return false; }
+  })();
   function dbgLog(msg){
     if (!DEBUG) return;
     try { console.log("DEBUG " + msg); } catch (e) { /* no console */ }
@@ -1160,7 +1165,7 @@
        budgetId – the match id whose /seen answered 429 error:budget (the box's parse budget refused)
        starts   – the box's proactive parse-budget numbers {per_client_hour, client_used, per_hour, used} */
   var CANCEL = { tok: {} };
-  var CAUSE = { absent: {}, salt429: "", budgetId: "", starts: null };
+  var CAUSE = { absent: {}, salt429: "", budgetId: "", starts: null, throttled: false, throttleWait: 0, noId: false };
   /* SEND THE CANCEL on pagehide. The route wants a JSON content type, so the body is a Blob typed
      application/json — a plain string body would arrive as text/plain and be refused. The token is discarded as
      it is sent: the route is idempotent (204 not-held), and a stale token must never be re-sent on the next close.
@@ -10190,6 +10195,13 @@
     var state = String((st && st.state) || "");
     var wait = statusWait(st), bits = [];
     var id = WAIT.id;
+    /* THROTTLED (pak 98c3c0b): extends the cause plate — Valve is throttling match details, with the real wait when
+       one is available (provider 429 retry-after), and says so when the press carried no id. */
+    if (CAUSE.throttled){
+      bits.push("Valve is throttling match details right now — " +
+        (CAUSE.throttleWait > 0 ? "wait about " + waitWord(CAUSE.throttleWait) + " and press again" : "wait a minute, then press again") +
+        (CAUSE.noId ? " (this press reached the page with no match id)" : "") + ".");
+    }
     /* CAUSE (a): no replay exists anywhere — the one cause no retry fixes. Say it plainly and stop promising
        anything; every other branch below promises a wait that would never end. */
     if ((st && st.replay_absent) || CAUSE.absent[id]){
@@ -10262,6 +10274,38 @@
     }
     bits.push("This page asks " + companionName() + " only, every 2 seconds, and opens the match by itself when the record lands.");
     return bits.join(" ");
+  }
+  /* THROTTLED / NO-ID NOTE (pak 98c3c0b): when the URL carries throttled=1, the press arrived with no match id, or
+     the page's own provider fetch answered 429, the waiting area says so honestly instead of showing a black or
+     silently-waiting panel. Reuses the waiting plate's own elements (wTitle/wBody/wStep/wBar) — no parallel path.
+     No poll is started, so ?throttled=1 renders with zero network. The × close and ESC are the panel's own and are
+     untouched, so the reader can always get back. */
+  function showThrottleNote(id, waitSec, noId){
+    CAUSE.throttled = true;
+    CAUSE.noId = !!noId;
+    if (waitSec > 0) CAUSE.throttleWait = Math.round(waitSec);
+    openingHide();
+    revealGhostClear();
+    hidePicker();
+    var card = document.getElementById("waitcard");
+    if (card) card.classList.add("on");
+    var reason = document.getElementById("reason");
+    if (reason) reason.classList.remove("on");
+    var step = document.getElementById("wStep"), title = document.getElementById("wTitle"),
+        body = document.getElementById("wBody"), bar = document.getElementById("wBar");
+    if (step) step.textContent = "throttled";
+    if (title) title.textContent = noId ? "No match id reached this page" : "Valve is throttling match details";
+    if (body){
+      var w = CAUSE.throttleWait;
+      body.textContent = (noId ? "The press reached this page with no match id, so there is nothing to load. " : "") +
+        "Valve is throttling match details right now — " +
+        (w > 0 ? "wait about " + waitWord(w) + " and press again" : "wait a minute, then press again") +
+        ". The × at the top right or ESC closes this panel and takes you back.";
+    }
+    if (bar) bar.classList.add("unk");
+    var line = document.getElementById("matchLine");
+    if (line) line.textContent = (noId ? "No match id" : "Match " + id) + " · throttled by Valve";
+    dbgLog("throttled note shown" + (noId ? " (no id)" : " for " + id) + (CAUSE.throttleWait > 0 ? ", wait " + CAUSE.throttleWait + "s" : ""));
   }
   function showWaiting(id, st){
     WAIT.id = id; WAIT.polls = 0;
@@ -14659,7 +14703,12 @@
        So a capture in the URL is an id this page did not have to ask anybody for, and the picker's whole question is
        answered before it is asked. */
     if (!id && GAME) id = matchId(GAME.id);
+    /* THROTTLED (pak 98c3c0b): Valve's retry card is up, so say so in the waiting area instead of loading into a
+       black panel. No id at all is said out loud too — the pak logs the press, and the page should say what it got.
+       Returns before any load, so ?throttled=1 renders the note with zero network. */
+    if (THROTTLED){ showThrottleNote(id, 0, !id); watchClaims(); return; }
     if (!id){
+      CAUSE.noId = true;
       /* NO ID: THE PICKER IS STILL THE ANSWER, but it is no longer the last word. The card is put up first, exactly as
          it is today, and only then is the companion asked the one question that can take the page over — a match the
          HUD or the live state noted in the last twenty minutes. The card's own /recent call (recentLoad, inside
@@ -15918,6 +15967,10 @@
       // A 429 is not a missing match: the provider is well and asking us to slow down, which is a different thing to
       // say and a different thing to do about it. Both leave the Retry button useful.
       if (/HTTP 429/.test(why)){
+        /* CAUSE (throttled): the page's own provider fetch answered 429 — record it (with the real wait when the
+           answer carried one) so the waiting area can say Valve is throttling, with seconds when known. */
+        CAUSE.throttled = true;
+        if (e && e.quota && isFinite(+e.quota.wait) && +e.quota.wait > 0) CAUSE.throttleWait = Math.round(+e.quota.wait);
         failPage("THE PROVIDER ASKED US TO WAIT", rateLimitedBody(e), "rate-limited");
         preferCompanionWait(id, e);       // the companion knows when IT last asked: prefer its count, once
       } else if (/HTTP 404/.test(why)){
