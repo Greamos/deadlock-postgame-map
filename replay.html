@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Deadlock — replay map</title>
-<link rel="stylesheet" href="replay.css?v=230">
+<link rel="stylesheet" href="replay.css?v=234">
 </head>
 <body>
 <!-- the versus sheet: six a side, filled and animated by js/page.js on a loaded match -->
@@ -446,12 +446,11 @@
   <!-- What a player row shows. Three modes, one control: the purchases (what the card has always shown), the souls
        they earned and where from, or the damage they dealt and where from. Everything is read AT the clock, so the
        board answers "how much had he farmed by minute 20" as well as "at the end". -->
-  <div class="bview">
-    <!-- ONE BUTTON, LIKE THE WINDOW PICKER ON THE CAREER TAB: what the rows show and what they are ordered by are both
-         choices about the same list, so they live in one menu instead of six controls in the header. -->
-    <span class="cap">rows</span>
-        <span class="note" id="bviewNote">Purchases up to the clock &middot; build &middot; ability upgrades</span>
-  </div>
+  <!-- THE "ROWS / ITEMS" ROW IS GONE, and so is this div: its one menu moved into the tab bar above and its
+       caption sentence was dropped, which left an empty 22px row across the top of the board. The element is deleted
+       rather than hidden so that a second copy of the control cannot come back; page.js writes the caption into
+       #bviewNote only when it exists, so nothing misses it. -->
+
   <!-- The colours, named once for the whole board. A stack of eight slices per player, twelve players deep, with no key
        anywhere is a chart nobody can read: this is the key, and it follows the mode. -->
   <div class="blegend" id="bLegend"></div>

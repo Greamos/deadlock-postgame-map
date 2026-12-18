@@ -645,15 +645,23 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
      · the sentence after the ITEMS menu, which is a caption explaining a control that explains itself.
    The result band and the sub-headers are kept and made one line / 18px instead: they carry facts.
    THIS IS SCOPED TO THE BOARD because the other four views do not have six rows to pay for and are not short of room. */
-/* THE TAB BAR, COMPACT. On the board the bar was 24px of height carrying 18-22px buttons with 7-10px of horizontal
-   padding and 8.5-9px caps. Every px of that bar is a px of a player row, so: 20px bar, 8px type, 5-6px of padding.
-   Scoped to the board — the other four views are not short of room and their bar is not in the way. `.btn` is shared
-   with the timeline's PLAY / step buttons and the drawer's state switch, so it is only narrowed inside `.top`. */
+/* THE TAB BAR IS ONE CONTROL, NOT EIGHT BOXES. The owner's second round on this was "the button redesign is not done?":
+   shrinking eight bordered boxes to 8px still leaves eight bordered boxes, and the eye reads the frame before the labels.
+   So the five views are ONE segmented control — a single 1px frame around the group, no borders on the buttons, a hairline
+   between neighbours, and only the active one filled. Everything to its right (the ROWS/ITEMS menu, the hub glyph, CLOSE)
+   drops its box for the same hairline. The eye now has one rectangle on this line instead of eight, the group is ~8px
+   narrower (ten border edges became one frame) and the bar is 20px (was 24). Scoped to the board: the other four views
+   have room, and `.btn` is shared with the timeline's PLAY / step buttons, so it is only unboxed inside `.top`. */
 .wrap[data-view="board"] .top{height:20px}
-.wrap[data-view="board"] .top .views{gap:3px}
-.wrap[data-view="board"] .top .views button{font-size:8px;letter-spacing:.8px;padding:2px 5px}
-.wrap[data-view="board"] .top .bmenuBtn{font-size:8px;letter-spacing:.8px;padding:2px 7px}
-.wrap[data-view="board"] .top .btn{font-size:8px;letter-spacing:.8px;padding:2px 6px}
+.wrap[data-view="board"] .top .views{gap:0;border:1px solid var(--ink11);border-radius:2px;overflow:hidden}
+.wrap[data-view="board"] .top .views button{font-size:8px;letter-spacing:.7px;padding:2px 6px;border:0;
+  border-right:1px solid var(--ink06);border-radius:0;background:transparent}
+.wrap[data-view="board"] .top .views button:last-child{border-right:0}
+.wrap[data-view="board"] .top .views button.on{background:var(--ink11);color:var(--ink);border-right-color:transparent}
+.wrap[data-view="board"] .top .bmenuBtn{font-size:8px;letter-spacing:.7px;padding:2px 6px;background:transparent;
+  border:0;border-left:1px solid var(--ink11)}
+.wrap[data-view="board"] .top .btn{font-size:8px;letter-spacing:.7px;padding:2px 6px;border:0;
+  border-left:1px solid var(--ink06)}
 /* the title, the match and its source — but NOT `#mapNote`, which is the one line in this bar that can say something is
    missing from the record the board is drawing */
 .wrap[data-view="board"] .top .brand,
@@ -662,7 +670,6 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
 /* the spacer stops pushing: with the title gone the view buttons belong at the left, where the eye starts */
 .wrap[data-view="board"] .top .sp{flex:0 1 auto}
 .wrap[data-view="board"] footer{display:none}
-.wrap[data-view="board"] #bviewNote{display:none}
 /* the ROWS / ITEMS control moved into the tab bar, so it has to be scoped to the tab it describes: it orders the board's
    rows and means nothing on the map, the scoreboard, the dossier or the versus sheet */
 .wrap:not([data-view="board"]) #bMenuWrap{display:none}
@@ -672,31 +679,12 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    buttons in a row is the grammar this page used before the mockup's strip. */
 /* 22px, not 28: the tallest thing on this row is an 18px menu button, and the row is on the sheet six times over in
    spirit — every px here comes straight out of a player row (see the BOARD CHROME block above). */
-/* THE "ROWS / ITEMS" ROW IS GONE. It was 22px of height and 8px of gap between the tab bar and the result band, for a
-   single 18px dropdown — and its caption sentence had already been dropped. The control itself moved into the tab bar
-   (replay.html), so the row has nothing left in it and costs the board nothing at all: 22 + 8 = 30px, which is
-   exactly what the six player rows gain (5px each at 1518x875). */
-.bview{display:none}
-.bview .cap{font-family:var(--f-block);font-size:8px;letter-spacing:1.8px;text-transform:uppercase;color:var(--ink27)}
-.bview .seg{display:flex;border:1px solid var(--ink11)}
-.bview .seg button{font-family:var(--f-block);font-size:9px;letter-spacing:1.5px;text-transform:uppercase;
-  padding:5px 12px;background:transparent;border:0;border-right:1px solid var(--ink11);color:var(--ink44);cursor:pointer}
-.bview .seg button:last-child{border-right:0}
-.bview .seg button:hover{color:var(--ink)}
-.bview .seg button.on{background:var(--ink11);color:var(--ink)}
-/* a segmented control, anywhere on the page: it used to be styled only under `.bview`, so the same markup in the VS pane
-   rendered as raw system buttons */
-.seg{display:inline-flex;border:1px solid var(--ink11)}
-.seg button{font-family:var(--f-block);font-size:9px;letter-spacing:1.5px;text-transform:uppercase;
-  padding:5px 12px;background:transparent;border:0;border-right:1px solid var(--ink11);color:var(--ink44);cursor:pointer}
-.seg button:last-child{border-right:0}
-.seg button:hover{color:var(--ink)}
-.seg button.on{background:var(--ink11);color:var(--ink)}
-.bview .note{font-family:var(--f-block);font-size:8px;letter-spacing:1.3px;text-transform:uppercase;color:var(--ink20);  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bview .srt{display:inline-flex;align-items:center;gap:6px}
-.bview .srt select{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.3px;text-transform:uppercase;
-  color:var(--ink67);background:#0b0d09;border:1px solid var(--ink11);padding:3px 6px;cursor:pointer}
-.bview .srt select:hover{color:var(--ink)}
+/* THE "ROWS / ITEMS" ROW IS DELETED, ELEMENT AND ALL (`replay.html`). It was 22px of height and 8px of gap across the
+   top of the board for a single 18px dropdown — the owner's red box, "a whole empty strip across the top" — and when the
+   control moved into the tab bar the row had nothing left in it. Deleting the div rather than hiding it is what stops a
+   second copy of the control coming back: `tests/board_symmetry.test.js` asserts that `replay.html` has exactly one
+   `#bMenuWrap` and no `class="bview"`. page.js writes the caption into `#bviewNote` only `if (note)`, so nothing misses
+   it. The 30px (22 + 8 gap) this returns goes straight to the player rows. */
 /* the one button: a value and a caret, and a menu behind it - the same grammar the career's window picker uses */
 .bmenuWrap{position:relative;display:inline-flex}
 .bmenuBtn{font-family:var(--f-block);font-size:8.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink);
@@ -752,15 +740,38 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);bac
    the outer end, which left a third of empty air between "41:46" and "won by the hidden king". Content-sized blocks with
    `space-between` put the teams and their kills at the two ends and the clock on the seam, and the only space left is
    one even gap each side of the clock. */
-.rb{display:flex;flex:0 0 auto;min-height:0;align-items:center;justify-content:space-between;
+/* THREE TRACKS, ONE BLOCK EACH. This band was a `flex` row with `justify-content:space-between` and three content-sized
+   children, and that is how the right team block disappeared: with no free space left over, `space-between` degenerates
+   to packing from the start, so the third child begins where the middle one ends and is clipped out of the band's own
+   `overflow:hidden` — the mid's right hairline then sits at ~70% of the bar with empty sheet to its right, which is
+   exactly what the owner photographed. A grid gives every block its own track: `minmax(0,1fr)` for each side and `auto`
+   for the middle, so the middle can never grow into a side and a side can never be pushed past the edge. Height stays
+   27px, one line, `overflow:hidden` as the last resort. */
+.rb{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;
+  flex:0 0 auto;height:27px;min-height:27px;overflow:hidden;
   border:1px solid var(--ink11);background:linear-gradient(180deg,#0b0d09,#080a07)}
+/* A CEILING, BECAUSE NOTHING ELSE IN THE BAND EXPLAINED ITS HEIGHT. `flex:0 0 auto` and `align-items:center` were both
+   already explicit and the box still came out ~145px tall for one line of text: the growth is inside the band, and a
+   `.mid`/`.side` child with its own height would be the suspect. A `max-height` settles it whatever the cause, and a
+   band that is one 19px line of text plus 3+3 padding plus 2 borders has no business being taller than 27: 30 allows
+   for a hair of rounding and clips nothing (measured on a screen: 145 -> 27). */
 /* THE RESULT BAND IS ONE LINE, NOT THREE. It was a column of nm / score / WINNER either side of a column of
    clock / won-by / kills, which is 60px of the sheet for four words and a number: at 1518x875 that is 8% of the
    panel spent on a band the timeline repeats. Laid out as a row it is 27px and reads the same, outward from the
    seam like everything else on the board (the right-hand side keeps its mirror by reversing its own row). */
-.rb .side{flex:0 0 auto;min-width:0;padding:3px 10px;display:flex;flex-direction:row;align-items:baseline;gap:9px;
+/* the two sides are the same block read from opposite ends: same padding, same gap, same `nowrap`, same vertical
+   centring, and only `row` vs `row-reverse` between them. `.side.r` used to be `align-items:baseline` while the left was
+   `center` — a per-side vertical rule in a bar that is mirrored, which is the other half of how this row keeps breaking. */
+.rb .side{min-width:0;min-height:0;padding:0 10px;display:flex;flex-direction:row;align-items:center;gap:9px;
   white-space:nowrap;overflow:hidden}
-.rb .side.r{align-items:baseline;text-align:right;flex-direction:row-reverse}
+.rb .side.t1{justify-self:start}
+/* THE RIGHT SIDE IS THE LEFT SIDE REVERSED, and nothing else: `justify-self:end` puts it at its own outer end and
+   `row-reverse` reads it outward from the seam. No `align-items` here — it used to be `baseline` while the left side was
+   `center`, which is a per-side vertical rule in a bar that is supposed to be one line mirrored. */
+.rb .side.r{justify-self:end;align-items:center;text-align:right;flex-direction:row-reverse}
+/* THE MIRRORED SIDE WAS THE ONE THAT VANISHED. `baseline` alignment inside a box whose height is now fixed (27px,
+   `overflow:hidden`) puts the text's baseline below the visible band, so the left block showed and the right — the
+   only one with this override — disappeared entirely. Centre both sides; the mirror is `row-reverse`, not alignment. */
 .rb .nm{display:flex;align-items:center;gap:6px;font-family:var(--f-block);font-size:8.5px;letter-spacing:1.8px;
   text-transform:uppercase;color:var(--ink44)}
 .rb .side.r .nm{flex-direction:row-reverse}

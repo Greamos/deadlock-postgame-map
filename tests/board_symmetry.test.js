@@ -42,6 +42,7 @@ const path = require("node:path");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const RAW = fs.readFileSync(path.join(REPO_ROOT, "replay.css"), "utf8");
+const HTML = fs.readFileSync(path.join(REPO_ROOT, "replay.html"), "utf8");
 
 /* Comments are prose, not declarations: a `margin-left` quoted inside a comment must not fail check 5. */
 const CSS = RAW.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -325,11 +326,103 @@ test("the result band is one line tall, and the tab bar is not paying for it", (
      were stretched to the column: "why so much blank space?". `flex:0 0 auto` pins it to its content and
      `align-items:center` centres that content, so the band is its own 27px and every other px goes to a player row.
      A height, a `min-height`, or a `stretch` coming back here is the same bug and fails this. */
-  assert.equal(value(".rb", "flex"), "0 0 auto", "the band is exactly as tall as its own line");
-  assert.equal(value(".rb", "align-items"), "center", "and its content is centred in it, not pinned to the top");
-  assert.equal(value(".rb", "min-height"), "0", "nothing may give it a floor");
-  assert.equal(value(".rb", "height"), undefined, "and nothing may give it a fixed height either");
+  /* THE OWNER PINNED IT, so the pin is what this asserts. Two attempts at the parent (a floor, then `flex:0 0 auto`)
+     did nothing, because the growth was inside the band: its blocks were `align-items:stretch` children of a bar with no
+     height of its own. `height` + `min-height` + `overflow:hidden` + `align-items:center` is what finally held it at one
+     line, and this test is why it stays there. */
+  assert.equal(value(".rb", "flex"), "0 0 auto", "the band never grows into the column");
+  assert.equal(value(".rb", "height"), "27px", "one line: 19px of score through 0 padding and the two hairlines");
+  assert.equal(value(".rb", "min-height"), "27px", "and the same floor, so no content can open it up again");
+  assert.equal(value(".rb", "align-items"), "center", "content centred in the band, never stretched");
+  assert.equal(value(".rb", "overflow"), "hidden", "with the clip as the last resort");
   /* the tab bar on the board is thinner than the shared one, and it is the board's alone */
   assert.equal(value(".wrap[data-view=\"board\"] .top", "height"), "20px", "the board's tab bar");
   assert.equal(value(".top", "height"), "34px", "the shared bar, untouched for the other views");
+});
+
+/* ── 10. The board has ONE control row, and it is the tab bar ─────────────────────────────────────────────────── */
+
+test("the rows/items control exists once, and the board has no second control row", () => {
+  /* The owner's red box was a whole empty strip across the top of the board: `ROWS` and the `ITEMS` dropdown on a row of
+     their own, above the result band, with nothing to their right — and after the control moved into the tab bar there
+     were two copies of it. The row is now DELETED FROM THE MARKUP, not hidden, because a hidden row is a row that comes
+     back the moment some later rule wants it. These four assertions are what make a second copy a failing test rather
+     than something to notice in a screenshot. */
+  const wrappers = HTML.split('id="bMenuWrap"').length - 1;
+  const buttons = HTML.split('id="bMenuBtn"').length - 1;
+  assert.equal(wrappers, 1, "exactly one ROWS/ITEMS control in the page — a second copy is what the owner circled");
+  assert.equal(buttons, 1, "and exactly one button for it");
+  /* it lives in the tab bar, not in a row of its own under it */
+  const header = HTML.slice(HTML.indexOf('<header class="top">'), HTML.indexOf("</header>"));
+  assert.ok(header.includes('id="bMenuWrap"'), "the control is inside the tab bar");
+  /* and the strip it used to sit on does not exist at all — not `display:none`, not with its rules left behind */
+  assert.ok(!/class="bview"/.test(HTML), "no `.bview` row in the markup");
+  assert.equal(rulesFor(".bview").length, 0, "and no `.bview` rule in the stylesheet waiting for it");
+  assert.ok(!/\.bview\b/.test(CSS), "nothing at all in the stylesheet addresses `.bview` any more");
+});
+
+/* ── 11. The tab bar is one control, not eight boxes ────────────────────────────────────────────────────────── */
+
+test("the five views are one segmented control with a single frame", () => {
+  /* "The button redesign is not done?" — eight bordered boxes shrunk to 8px are still eight bordered boxes, and the eye
+     reads frames before labels. One frame around the group, no borders on the buttons, a hairline between neighbours.
+     This test does not want the frames back: it wants the group to keep ONE border and the buttons to keep none. */
+  const group = ".wrap[data-view=\"board\"] .top .views";
+  assert.match(value(group, "border") || "", /1px solid/, "the group owns the one frame");
+  assert.equal(value(group, "gap"), "0", "and the buttons touch, so the hairlines read as separators");
+  const btn = ".wrap[data-view=\"board\"] .top .views button";
+  assert.equal(value(btn, "border"), "0", "a button draws no box of its own");
+  assert.match(value(btn, "border-right") || "", /1px/, "only the hairline between neighbours");
+  assert.equal(value(btn, "border-radius"), "0", "and the frame's corners are the frame's");
+  assert.ok(value(".wrap[data-view=\"board\"] .top .bmenuBtn", "border").includes("0"),
+    "the ROWS/ITEMS menu gives up its filled chip for the same hairline");
+  assert.ok(value(".wrap[data-view=\"board\"] .top .btn", "border").includes("0"),
+    "and so does CLOSE — `.btn` is only unboxed inside `.top`, the timeline keeps its buttons");
+});
+
+/* ── 12. The result band: three tracks, two sides mirrored, nothing that can push a block out ─────────────────── */
+
+test("the band has three blocks, the sides mirror each other, and nothing in it can shove one out", () => {
+  /* THE RIGHT TEAM BLOCK DISAPPEARED, and this is the shape of that bug: the band was a `flex` row with
+     `justify-content:space-between` and three content-sized children. With no free space left, `space-between` packs from
+     the start, so the third child began where the middle one ended and was clipped by the band's own `overflow:hidden` —
+     leaving the middle block's right hairline at ~70% of the bar and empty sheet after it.
+     A grid cannot do that: each block owns a track. `minmax(0,1fr)` for a side means the track can be narrower than the
+     content (and the side clips its own overflow) but the middle can never grow into it, and a side can never be pushed
+     past the band's edge. */
+  assert.equal(value(".rb", "display"), "grid", "three tracks, one per block");
+  assert.equal(value(".rb", "grid-template-columns"), "minmax(0,1fr) auto minmax(0,1fr)",
+    "side · clock · side: the sides take the slack, the middle is its own content");
+  assert.equal(value(".rb", "height"), "27px", "and the band is still one line tall");
+  assert.equal(value(".rb", "align-items"), "center", "with its content centred in it");
+
+  /* THE SIDES ARE MIRRORS: same box, same gutter, same vertical centring; `row` and `row-reverse` between them. */
+  assert.equal(value(".rb .side", "flex-direction"), "row", "the left side reads outward from the seam");
+  assert.equal(value(".rb .side.r", "flex-direction"), "row-reverse", "and the right side reads outward from the seam");
+  assert.equal(value(".rb .side.t1", "justify-self"), "start", "the left block hugs its own outer end");
+  assert.equal(value(".rb .side.r", "justify-self"), "end", "and the right block hugs the other");
+  assert.equal(value(".rb .side", "align-items"), value(".rb .side.r", "align-items"),
+    "one vertical alignment for both sides — a per-side `align-items` is how the halves drift apart");
+  assert.equal(value(".rb .side", "padding"), "0 10px", "one horizontal padding, declared once");
+  assert.equal(value(".rb .side.r", "padding"), undefined,
+    "and the mirrored side inherits it — a per-side padding is the same drift in the inline axis");
+
+  /* NOTHING IN THE BAND MAY WRAP OR RESERVE WIDTH: `nowrap` is what keeps a block one line, and a `min-width` other than
+     0 is a block that can refuse to shrink and shove its neighbour out. Those two declarations are the bug in
+     miniature, so they are what this test forbids. */
+  for (const rule of RULES) {
+    if (!/^\.rb(\s|\.|$|:)/.test(rule.sel) && !rule.sel.split(",").some((x) => /^\.rb(\s|\.|$|:)/.test(x.trim()))) continue;
+    const d = decls(rule.body);
+    if (d["white-space"] !== undefined) {
+      assert.equal(d["white-space"], "nowrap", `${rule.sel} sets white-space:${d["white-space"]} — the band is one line`);
+    }
+    if (d["min-width"] !== undefined) {
+      assert.equal(d["min-width"], "0", `${rule.sel} sets min-width:${d["min-width"]} — a block that reserves width can push another out`);
+    }
+    /* and nothing in the band may GROW. With three tracks the middle cannot take a side's width, but a `flex-grow` here
+       is the shape of the bug that made the right block vanish once already. */
+    if (d["flex"] !== undefined) {
+      assert.match(d["flex"], /^0/, `${rule.sel} sets flex:${d["flex"]} — nothing in the band may grow`);
+    }
+  }
 });
