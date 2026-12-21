@@ -1078,7 +1078,7 @@
      `POST /salt` does nothing else, no queue and no store path — and then fetches the replay with no provider request.
      A refusal here changes nothing: `/seen` still asks the provider exactly as it did before. */
   function saltHandover(id){
-    var url = API + "/matches/" + id + "/salts";
+    var url = LOCAL_BASE + "/salts?m=" + id;
     /* THE BOX SAYS WHETHER IT ALREADY HOLDS ONE, AND ASKING IT COSTS THE READER NOTHING. `/match/{id}/status` carries
        `salt: {held, metadata, replay}` for exactly this — its own comment says "so a page need not spend its own
        provider window asking for one this box holds" — and this page asked the provider anyway. Measured on the live
