@@ -776,7 +776,21 @@
      still gets the trooper layer, the fog, the ziplines, the kill feed and the names. Empty string = no public source,
      which is exactly what this page did before it existed. Set it to the deployed helper's origin, no trailing slash
      (`docs/PUBLIC_HELPER.md` in DeadLockMods is where that box comes from). */
-  var PUBLIC_BASE = "https://2d-poststats.fly.dev";
+  var PUBLIC_BASES = ["https://2d-poststats.fly.dev", "https://2d-poststats-2.fly.dev"];
+  /* Round-robin between the two public boxes so each reader's requests spread across both IPs,
+     doubling the provider quota (2/hour per IP -> 4/hour total). localStorage remembers which box
+     was used last; this load picks the other one. Falls back to random if storage is unavailable.
+     If the preferred box is down, probeOnce() below fails over to the other automatically. */
+  var PUBLIC_BASE = (function(){
+    try {
+      var last = localStorage.getItem("ps2d_box") || "0";
+      var next = last === "0" ? "1" : "0";
+      localStorage.setItem("ps2d_box", next);
+      return PUBLIC_BASES[parseInt(next, 10)];
+    } catch (e) {
+      return PUBLIC_BASES[Math.floor(Math.random() * PUBLIC_BASES.length)];
+    }
+  })();
   // `home` says whether the base in use is the loopback one, because the header's sentence differs: "on this machine"
   // and "on the box that parses for everyone" are different claims and only one of them is true at a time.
   // `state` is what `/seen` said about this match: `fetching`, `cached` or `waiting`, read from the helper's own
@@ -1029,9 +1043,19 @@
     var home = LOCAL_BASE;
     LOCAL.home = true;
     return probeAt(home).then(function(ok){
-      if (ok || !PUBLIC_BASE || PUBLIC_BASE === home) return ok;
+      if (ok) return ok;
       LOCAL.home = false;
-      return probeAt(PUBLIC_BASE);
+      if (!PUBLIC_BASE || PUBLIC_BASE === home) return ok;
+      // Try the preferred public box first; if it is down, fail over to the other one.
+      return probeAt(PUBLIC_BASE).then(function(ok2){
+        if (ok2) return ok2;
+        var other = null;
+        for (var i = 0; i < PUBLIC_BASES.length; i++) {
+          if (PUBLIC_BASES[i] !== PUBLIC_BASE && PUBLIC_BASES[i] !== home) { other = PUBLIC_BASES[i]; break; }
+        }
+        if (other) { PUBLIC_BASE = other; return probeAt(other); }
+        return false;
+      });
     });
   }
   /* The honest last word is the last attempt's, so the wording above is left exactly as it was. */
